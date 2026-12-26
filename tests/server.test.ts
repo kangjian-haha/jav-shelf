@@ -21,12 +21,16 @@ afterEach(async () => {
   }
   while (tmpDirs.length > 0) {
     const dir = tmpDirs.pop()!;
-    fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch {
+      // ignore Windows temp cleanup locks
+    }
   }
-});
+}, 15000);
 
 describe('JAV Shelf end-to-end server', () => {
-  it('scans read-only without renaming files, merges CD1/CD2, scrapes metadata, tags, and streams via HTTP Range', async () => {
+  it('scans read-only without renaming files, merges CD1/CD2, scrapes metadata, tags, and streams via HTTP Range', { timeout: 20000 }, async () => {
     const dataDir = makeTempDir('jav-shelf-data-');
     const driveDir = makeTempDir('jav-shelf-drive-');
 

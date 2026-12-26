@@ -97,6 +97,9 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
     async stop() {
       scraper.stop();
       await scanner.closeAllWatchers();
+      if (typeof app.server.closeAllConnections === 'function') {
+        app.server.closeAllConnections();
+      }
       await app.close();
       db.close();
     },

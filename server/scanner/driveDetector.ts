@@ -41,7 +41,8 @@ export async function listWindowsVolumes(): Promise<SystemVolume[]> {
     const psScript =
       'Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID, VolumeName, VolumeSerialNumber | ConvertTo-Json -Compress';
     const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], {
-      timeout: 5000,
+      timeout: 4000,
+      windowsHide: true,
     });
     const trimmed = stdout.trim();
     if (!trimmed) return [];
@@ -59,16 +60,47 @@ export async function listWindowsVolumes(): Promise<SystemVolume[]> {
   }
 }
 
+async function inspectSingleWindowsDriveFast(driveLetter: string): Promise<{
+  volumeLabel: string | null;
+  volumeSerial: string | null;
+}> {
+  try {
+    const { stdout } = await execFileAsync('cmd.exe', ['/c', 'vol', driveLetter], {
+      timeout: 2000,
+      windowsHide: true,
+    });
+    const serialMatch = stdout.match(/([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4})/);
+    const lines = stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const firstLine = lines[0] ?? '';
+    let volumeLabel: string | null = null;
+    const enLabel = firstLine.match(/is\s+(.+)$/i);
+    const zhLabel = firstLine.match(/是\s+(.+)$/);
+    if (enLabel && !/has no label/i.test(firstLine)) {
+      volumeLabel = enLabel[1].trim();
+    } else if (zhLabel && !/没有卷标/.test(firstLine)) {
+      volumeLabel = zhLabel[1].trim();
+    }
+    return {
+      volumeLabel,
+      volumeSerial: serialMatch ? serialMatch[1].replace('-', '').toUpperCase() : null,
+    };
+  } catch {
+    return { volumeLabel: null, volumeSerial: null };
+  }
+}
+
 export async function inspectPathVolume(rootPath: string): Promise<VolumeInfo> {
   if (process.platform === 'win32') {
     const { driveLetter, relativeSubpath } = extractWindowsDriveParts(rootPath);
     if (driveLetter) {
-      const volumes = await listWindowsVolumes();
-      const match = volumes.find((v) => v.driveLetter === driveLetter);
+      const fast = await inspectSingleWindowsDriveFast(driveLetter);
       return {
         driveLetter,
-        volumeLabel: match?.volumeLabel ?? null,
-        volumeSerial: match?.volumeSerial ?? null,
+        volumeLabel: fast.volumeLabel,
+        volumeSerial: fast.volumeSerial,
         relativeSubpath,
       };
     }
