@@ -16,7 +16,7 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: "${productName}-${version}-${arch}-${target}.${ext}"
+  artifactName: "JAV-Shelf-${version}-${arch}-${target}.${ext}"
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
@@ -24,4 +24,4 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: JAV Shelf
 portable:
-  artifactName: "${productName}-${version}-${arch}-portable.${ext}"
+  artifactName: "JAV-Shelf-${version}-${arch}-portable.${ext}"

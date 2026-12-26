@@ -28,7 +28,8 @@ async function startEmbeddedServer(): Promise<number> {
   const webDistDir = path.resolve(__dirname, '../dist-web');
   const dataDir = path.join(app.getPath('userData'), 'library-data');
 
-  const mod = (await import(serverModulePath)) as {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const mod = require(serverModulePath) as {
     createAppServer: (opts: { dataDir?: string; webDistDir?: string }) => RunningServer;
   };
 
