@@ -1,0 +1,169 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export interface AppSettings {
+  playerMode: 'potplayer' | 'mpv' | 'vlc' | 'system' | 'browser';
+  potplayerPath: string;
+  customPlayerPath: string;
+  customPlayerArgs: string;
+  proxyEnabled: boolean;
+  proxyUrl: string;
+  scraperOrder: string[];
+  scraperDelayMs: number;
+  customScraperUrl: string;
+  lanEnabled: boolean;
+  lanPort: number;
+  ffmpegPath: string;
+  ffprobePath: string;
+  autoScrapeOnScan: boolean;
+  autoThumbnailFallback: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  playerMode: 'potplayer',
+  potplayerPath: 'C:\\Program Files\\DAUM\\PotPlayer\\PotPlayerMini64.exe',
+  customPlayerPath: '',
+  customPlayerArgs: '',
+  proxyEnabled: false,
+  proxyUrl: 'http://127.0.0.1:7890',
+  scraperOrder: ['javbus', 'javdb', 'custom'],
+  scraperDelayMs: 1200,
+  customScraperUrl: '',
+  lanEnabled: true,
+  lanPort: 9821,
+  ffmpegPath: 'ffmpeg',
+  ffprobePath: 'ffprobe',
+  autoScrapeOnScan: true,
+  autoThumbnailFallback: true,
+};
+
+export function openDatabase(dbPath: string): DatabaseSync {
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 5000;');
+  migrateSchema(db);
+  return db;
+}
+
+function migrateSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS drives (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      root_path TEXT NOT NULL UNIQUE,
+      volume_label TEXT,
+      volume_serial TEXT,
+      relative_subpath TEXT,
+      auto_watch INTEGER NOT NULL DEFAULT 1,
+      prefer_local_nfo INTEGER NOT NULL DEFAULT 1,
+      is_online INTEGER NOT NULL DEFAULT 1,
+      last_scanned_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS movies (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL,
+      raw_code TEXT,
+      title TEXT NOT NULL,
+      original_title TEXT,
+      plot TEXT,
+      studio TEXT,
+      label TEXT,
+      series TEXT,
+      director TEXT,
+      release_date TEXT,
+      year INTEGER,
+      duration_sec INTEGER,
+      rating REAL NOT NULL DEFAULT 0,
+      is_watched INTEGER NOT NULL DEFAULT 0,
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      play_count INTEGER NOT NULL DEFAULT 0,
+      last_played_at TEXT,
+      has_subtitle INTEGER NOT NULL DEFAULT 0,
+      is_uncensored INTEGER NOT NULL DEFAULT 0,
+      is_4k INTEGER NOT NULL DEFAULT 0,
+      resolution TEXT,
+      total_size_bytes INTEGER NOT NULL DEFAULT 0,
+      poster_path TEXT,
+      fanart_path TEXT,
+      extrafanart_json TEXT NOT NULL DEFAULT '[]',
+      scrape_status TEXT NOT NULL DEFAULT 'pending',
+      scrape_source TEXT,
+      scrape_error TEXT,
+      drive_id TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      added_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (drive_id) REFERENCES drives(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS movie_files (
+      id TEXT PRIMARY KEY,
+      movie_id TEXT NOT NULL,
+      drive_id TEXT NOT NULL,
+      relative_path TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      extension TEXT NOT NULL,
+      part_number INTEGER NOT NULL DEFAULT 1,
+      part_label TEXT,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      mtime_ms INTEGER NOT NULL DEFAULT 0,
+      width INTEGER,
+      height INTEGER,
+      duration_sec INTEGER,
+      video_codec TEXT,
+      audio_codec TEXT,
+      FOREIGN KEY (movie_id) REFERENCES movies(id) ON DELETE CASCADE,
+      FOREIGN KEY (drive_id) REFERENCES drives(id) ON DELETE CASCADE,
+      UNIQUE(drive_id, relative_path)
+    );
+
+    CREATE TABLE IF NOT EXISTS actors (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      aliases_json TEXT NOT NULL DEFAULT '[]',
+      avatar_path TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS movie_actors (
+      movie_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      PRIMARY KEY (movie_id, actor_id),
+      FOREIGN KEY (movie_id) REFERENCES movies(id) ON DELETE CASCADE,
+      FOREIGN KEY (actor_id) REFERENCES actors(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS tags (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'scraped' CHECK(kind IN ('scraped', 'custom')),
+      color TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(name, kind)
+    );
+
+    CREATE TABLE IF NOT EXISTS movie_tags (
+      movie_id TEXT NOT NULL,
+      tag_id TEXT NOT NULL,
+      PRIMARY KEY (movie_id, tag_id),
+      FOREIGN KEY (movie_id) REFERENCES movies(id) ON DELETE CASCADE,
+      FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_movies_code ON movies(code);
+    CREATE INDEX IF NOT EXISTS idx_movies_drive ON movies(drive_id);
+    CREATE INDEX IF NOT EXISTS idx_movies_release ON movies(release_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_movies_added ON movies(added_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_movies_scrape_status ON movies(scrape_status);
+    CREATE INDEX IF NOT EXISTS idx_movie_files_movie ON movie_files(movie_id);
+    CREATE INDEX IF NOT EXISTS idx_movie_actors_actor ON movie_actors(actor_id);
+    CREATE INDEX IF NOT EXISTS idx_movie_tags_tag ON movie_tags(tag_id);
+  `);
+}

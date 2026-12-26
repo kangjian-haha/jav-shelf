@@ -1,0 +1,152 @@
+import { useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Play, RefreshCw, Sparkles, Square } from 'lucide-react';
+import { api } from '../api/client';
+import type { LibraryStats, ScrapeQueueStatus } from '../types';
+
+interface ScrapeQueuePanelProps {
+  stats: LibraryStats | null;
+  onViewFailed: () => void;
+  onChanged: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: ScrapeQueuePanelProps) {
+  const [status, setStatus] = useState<ScrapeQueueStatus | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      try {
+        const s = await api.getScraperStatus();
+        if (alive) setStatus(s);
+      } catch {
+        // ignore
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 2000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const handleStart = async (includeFailed: boolean) => {
+    const res = await api.startScrape(includeFailed);
+    setStatus(res.status);
+    onChanged();
+    onNotify(res.queued > 0 ? `已将 ${res.queued} 部影片加入刮削队列` : '当前没有待刮削的影片');
+  };
+
+  const handleStop = async () => {
+    const res = await api.stopScrape();
+    setStatus(res.status);
+    onNotify('已停止刮削队列');
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22 }}>自动刮削中心</h1>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
+            按番号联网拉取高清封面、剧照、演员、厂牌与标签，全部缓存到软件独立目录
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-primary" onClick={() => void handleStart(false)}>
+            <Play size={14} fill="currentColor" /> 刮削待处理影片
+          </button>
+          <button className="btn btn-secondary" onClick={() => void handleStart(true)}>
+            <RefreshCw size={14} /> 重试全部失败项
+          </button>
+          {status?.running && (
+            <button className="btn btn-danger" onClick={() => void handleStop()}>
+              <Square size={14} /> 停止队列
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="stat-strip">
+        <div className="stat-box">
+          <div className="stat-num">{stats?.pendingScrape ?? 0}</div>
+          <div className="stat-label">待刮削影片</div>
+        </div>
+        <div className="stat-box">
+          <div className="stat-num" style={{ color: 'var(--accent-crimson)' }}>
+            {stats?.failedScrape ?? 0}
+          </div>
+          <div className="stat-label">刮削失败 / 未匹配</div>
+        </div>
+        <div className="stat-box">
+          <div className="stat-num" style={{ color: 'var(--accent-emerald)' }}>
+            {status?.completedCount ?? 0}
+          </div>
+          <div className="stat-label">本次会话成功</div>
+        </div>
+        <div className="stat-box">
+          <div className="stat-num">{status?.queuedCount ?? 0}</div>
+          <div className="stat-label">队列剩余</div>
+        </div>
+      </div>
+
+      {status?.running && (
+        <div className="panel-card" style={{ borderColor: 'var(--border-strong)', background: 'var(--accent-amber-soft)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, color: 'var(--accent-amber)' }}>
+            <Sparkles size={16} />
+            正在刮削：<span className="mono">{status.currentCode}</span>
+          </div>
+        </div>
+      )}
+
+      {(stats?.failedScrape ?? 0) > 0 && (
+        <div className="panel-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+            有 <strong>{stats?.failedScrape}</strong> 部影片未匹配到在线信息（可能是网络需要代理，或文件名番号不规范，可在详情页手动改番号重试）。
+          </div>
+          <button className="btn btn-secondary btn-sm" onClick={onViewFailed}>
+            查看全部失败影片
+          </button>
+        </div>
+      )}
+
+      <div className="panel-card">
+        <div style={{ fontWeight: 600, marginBottom: 12 }}>最近刮削日志</div>
+        {!status || status.recentLogs.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>暂无刮削记录</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {status.recentLogs.map((log, idx) => (
+              <div
+                key={`${log.timestamp}-${idx}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'var(--bg-rail)',
+                  fontSize: 13,
+                }}
+              >
+                {log.status === 'ok' ? (
+                  <CheckCircle2 size={15} color="var(--accent-emerald)" />
+                ) : (
+                  <AlertCircle size={15} color={log.status === 'fallback' ? 'var(--accent-amber)' : 'var(--accent-crimson)'} />
+                )}
+                <span className="mono" style={{ fontWeight: 600, minWidth: 110, color: 'var(--accent-amber)' }}>
+                  {log.code}
+                </span>
+                <span style={{ color: 'var(--text-secondary)', flex: 1 }}>{log.message}</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {new Date(log.timestamp).toLocaleTimeString()}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

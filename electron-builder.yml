@@ -1,0 +1,27 @@
+appId: com.javshelf.desktop
+productName: JAV Shelf
+copyright: Copyright © 2026 JAV Shelf
+directories:
+  output: release
+files:
+  - dist-electron/**/*
+  - dist-server/**/*
+  - dist-web/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-${arch}-${target}.${ext}"
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: JAV Shelf
+portable:
+  artifactName: "${productName}-${version}-${arch}-portable.${ext}"

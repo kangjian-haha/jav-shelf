@@ -1,0 +1,129 @@
+import * as cheerio from 'cheerio';
+import { fetchText, looksLikeAntiBotPage } from '../httpClient.js';
+import type { ScrapedMetadata, ScraperContext, ScraperProvider } from '../types.js';
+
+const BASE_URL = 'https://www.javbus.com';
+
+export class JavBusProvider implements ScraperProvider {
+  readonly id = 'javbus';
+  readonly name = 'JavBus';
+
+  async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
+    const normalized = code.trim().toUpperCase();
+    const url = `${BASE_URL}/${encodeURIComponent(normalized)}`;
+
+    const res = await fetchText(url, {
+      proxyEnabled: ctx.proxyEnabled,
+      proxyUrl: ctx.proxyUrl,
+      headers: {
+        Referer: `${BASE_URL}/`,
+        Cookie: 'existmag=all',
+      },
+    });
+
+    if (looksLikeAntiBotPage(res.status, res.body)) {
+      throw new Error('JavBus 触发访问限制，已自动跳过');
+    }
+    if (res.status !== 200) {
+      return null;
+    }
+
+    const $ = cheerio.load(res.body);
+    const titleRaw = $('h3').first().text().trim();
+    if (!titleRaw) return null;
+
+    const fanartSrc = $('.bigImage').first().attr('href') || $('.bigImage img').first().attr('src') || null;
+    const fanartUrl = fanartSrc ? resolveUrl(fanartSrc, BASE_URL) : null;
+
+    // Derive portrait poster URL when using standard cover naming, fallback to fanart
+    let posterUrl = fanartUrl;
+    if (fanartUrl && fanartUrl.includes('/cover/') && fanartUrl.endsWith('_b.jpg')) {
+      posterUrl = fanartUrl.replace('/cover/', '/thumb/').replace('_b.jpg', '.jpg');
+    }
+
+    let releaseDate: string | null = null;
+    let durationSec: number | null = null;
+    let director: string | null = null;
+    let studio: string | null = null;
+    let label: string | null = null;
+    let series: string | null = null;
+    const tags: string[] = [];
+    const actors: string[] = [];
+
+    $('.info p').each((_, el) => {
+      const text = $(el).text().trim();
+      const header = $(el).find('.header').text().trim();
+
+      if (header.includes('發行日期') || header.includes('发行日期') || header.includes('Release')) {
+        const m = text.match(/(\d{4}-\d{2}-\d{2})/);
+        if (m) releaseDate = m[1];
+      } else if (header.includes('長度') || header.includes('长度') || header.includes('Length')) {
+        const m = text.match(/(\d+)/);
+        if (m) durationSec = Number.parseInt(m[1], 10) * 60;
+      } else if (header.includes('導演') || header.includes('导演') || header.includes('Director')) {
+        director = $(el).find('a').first().text().trim() || null;
+      } else if (header.includes('製作商') || header.includes('制作商') || header.includes('Studio')) {
+        studio = $(el).find('a').first().text().trim() || null;
+      } else if (header.includes('發行商') || header.includes('发行商') || header.includes('Label')) {
+        label = $(el).find('a').first().text().trim() || null;
+      } else if (header.includes('系列') || header.includes('Series')) {
+        series = $(el).find('a').first().text().trim() || null;
+      }
+    });
+
+    $('.info .genre a').each((_, el) => {
+      const val = $(el).text().trim();
+      if (val && !tags.includes(val)) tags.push(val);
+    });
+
+    $('.star-name a').each((_, el) => {
+      const val = $(el).text().trim();
+      if (val && !actors.includes(val)) actors.push(val);
+    });
+
+    const extrafanartUrls: string[] = [];
+    $('#sample-waterfall a.sample-box').each((_, el) => {
+      const href = $(el).attr('href');
+      if (href) {
+        const resolved = resolveUrl(href, BASE_URL);
+        if (resolved && !extrafanartUrls.includes(resolved)) {
+          extrafanartUrls.push(resolved);
+        }
+      }
+    });
+
+    const cleanTitle = titleRaw.replace(new RegExp(`^${escapeRegExp(normalized)}\\s*`, 'i'), '').trim() || titleRaw;
+    const finalReleaseDate = releaseDate as string | null;
+    const year = finalReleaseDate ? Number.parseInt(finalReleaseDate.slice(0, 4), 10) : null;
+
+    return {
+      source: this.id,
+      code: normalized,
+      title: cleanTitle,
+      originalTitle: titleRaw,
+      studio,
+      label,
+      series,
+      director,
+      releaseDate,
+      year: year && Number.isFinite(year) ? year : null,
+      durationSec,
+      posterUrl,
+      fanartUrl,
+      extrafanartUrls: extrafanartUrls.slice(0, 12),
+      actors,
+      tags,
+      referer: `${BASE_URL}/`,
+    };
+  }
+}
+
+function resolveUrl(href: string, base: string): string {
+  if (href.startsWith('http://') || href.startsWith('https://')) return href;
+  if (href.startsWith('//')) return `https:${href}`;
+  return new URL(href, base).toString();
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

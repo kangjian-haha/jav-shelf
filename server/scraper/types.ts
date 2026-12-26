@@ -1,0 +1,47 @@
+export interface ScrapedMetadata {
+  source: string;
+  code: string;
+  title: string;
+  originalTitle?: string | null;
+  plot?: string | null;
+  studio?: string | null;
+  label?: string | null;
+  series?: string | null;
+  director?: string | null;
+  releaseDate?: string | null;
+  year?: number | null;
+  durationSec?: number | null;
+  posterUrl?: string | null;
+  fanartUrl?: string | null;
+  extrafanartUrls: string[];
+  actors: string[];
+  tags: string[];
+  referer?: string;
+}
+
+export interface ScraperContext {
+  proxyEnabled: boolean;
+  proxyUrl: string;
+  customScraperUrl: string;
+}
+
+export interface ScraperProvider {
+  readonly id: string;
+  readonly name: string;
+  scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null>;
+}
+
+export interface ScrapeQueueStatus {
+  running: boolean;
+  currentMovieId: string | null;
+  currentCode: string | null;
+  queuedCount: number;
+  completedCount: number;
+  failedCount: number;
+  recentLogs: {
+    timestamp: string;
+    code: string;
+    status: 'ok' | 'failed' | 'fallback';
+    message: string;
+  }[];
+}
