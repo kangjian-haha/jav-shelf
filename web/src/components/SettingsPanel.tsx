@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Check, FolderSearch, Globe, Play, Save, Wifi } from 'lucide-react';
-import { api } from '../api/client';
-import type { AppSettings } from '../types';
+import {
+  Check,
+  Database,
+  FolderOpen,
+  FolderSearch,
+  Globe,
+  Play,
+  RotateCcw,
+  Save,
+  Wifi,
+} from 'lucide-react';
+import { api, formatBytes } from '../api/client';
+import type { AppSettings, StorageInfo } from '../types';
 
 interface SettingsPanelProps {
   onNotify: (msg: string) => void;
@@ -9,10 +19,21 @@ interface SettingsPanelProps {
 
 export function SettingsPanel({ onNotify }: SettingsPanelProps) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
+  const [targetDataDir, setTargetDataDir] = useState('');
+  const [migrateExisting, setMigrateExisting] = useState(true);
+  const [migrating, setMigrating] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     api.getSettings().then(setSettings).catch(() => {});
+    api
+      .getStorageInfo()
+      .then((info) => {
+        setStorage(info);
+        setTargetDataDir(info.dataDir);
+      })
+      .catch(() => {});
   }, []);
 
   if (!settings) {
@@ -21,6 +42,57 @@ export function SettingsPanel({ onNotify }: SettingsPanelProps) {
 
   const update = <K extends keyof AppSettings>(key: K, val: AppSettings[K]) => {
     setSettings((prev) => (prev ? { ...prev, [key]: val } : prev));
+  };
+
+  const handlePickDataDir = async () => {
+    if (window.javShelfDesktop?.pickFolder) {
+      const picked = await window.javShelfDesktop.pickFolder();
+      if (picked) setTargetDataDir(picked);
+    }
+  };
+
+  const handleOpenDataDir = async () => {
+    try {
+      await api.openStorageDir();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '无法打开目录');
+    }
+  };
+
+  const handleApplyDataDir = async (resetToDefault = false) => {
+    const chosen = resetToDefault ? storage?.defaultDataDir : targetDataDir.trim();
+    if (!chosen) {
+      onNotify('请先填写或选择目标数据目录');
+      return;
+    }
+    setMigrating(true);
+    try {
+      const res = await api.changeStorageDir({
+        targetDir: chosen,
+        migrateExisting,
+        resetToDefault,
+      });
+      if (window.javShelfDesktop?.relaunchApp) {
+        onNotify(
+          res.migrated
+            ? '数据迁移完成，正在自动重启以切换到新数据目录...'
+            : '数据目录已更新，正在自动重启生效...',
+        );
+        setTimeout(() => {
+          void window.javShelfDesktop?.relaunchApp();
+        }, 900);
+      } else {
+        onNotify(
+          res.migrated
+            ? `已迁移现有数据到 ${res.targetDir}，重启服务端后生效`
+            : `已将新数据目录设为 ${res.targetDir}，重启服务端后生效`,
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '修改数据目录失败');
+    } finally {
+      setMigrating(false);
+    }
   };
 
   const handleDetectPlayers = async () => {
@@ -67,7 +139,7 @@ export function SettingsPanel({ onNotify }: SettingsPanelProps) {
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>系统设置</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-            配置 PotPlayer 路径、刮削代理、局域网串流端口与 FFmpeg
+            配置数据存储目录、PotPlayer 路径、刮削代理、局域网串流端口与 FFmpeg
           </div>
         </div>
         <button type="submit" className="btn btn-primary" disabled={saving}>
@@ -75,6 +147,86 @@ export function SettingsPanel({ onNotify }: SettingsPanelProps) {
           {saving ? '保存中...' : '保存设置'}
         </button>
       </div>
+
+      {/* Custom Data Directory */}
+      {storage && (
+        <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Database size={16} color="var(--accent-amber)" />
+              数据目录与封面缓存位置
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleOpenDataDir()}>
+              <FolderOpen size={14} /> 打开当前目录
+            </button>
+          </div>
+
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            用于存放 SQLite 数据库（片单、标签、评分、设置）及刮削缓存的封面/剧照，不会改动原视频文件。
+            当前占用：<strong style={{ color: 'var(--text-primary)' }}>{formatBytes(storage.totalSizeBytes)}</strong>
+            （数据库 {formatBytes(storage.dbSizeBytes)} · 封面缓存 {formatBytes(storage.mediaSizeBytes)}）
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 12, alignItems: 'center' }}>
+            <label style={{ fontSize: 13, color: 'var(--text-secondary)' }}>数据目录路径</label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                className="input mono"
+                style={{ flex: 1, minWidth: 240 }}
+                value={targetDataDir}
+                onChange={(e) => setTargetDataDir(e.target.value)}
+                placeholder="例如 D:\JAV-Shelf-Data"
+              />
+              {window.javShelfDesktop?.isElectron && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handlePickDataDir()}>
+                  选择目录
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={migrateExisting}
+                onChange={(e) => setMigrateExisting(e.target.checked)}
+              />
+              切换时自动迁移当前数据库与全部封面缓存到新目录
+            </label>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {storage.portableSuggestedDir && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setTargetDataDir(storage.portableSuggestedDir!)}
+                >
+                  设为便携版同级目录
+                </button>
+              )}
+              {storage.isCustom && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={migrating}
+                  onClick={() => void handleApplyDataDir(true)}
+                >
+                  <RotateCcw size={13} /> 恢复默认
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={migrating || targetDataDir.trim() === storage.dataDir}
+                onClick={() => void handleApplyDataDir(false)}
+              >
+                {migrating ? '正在迁移...' : '应用并切换目录'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Player Settings */}
       <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

@@ -26,14 +26,29 @@ function createTrayIcon() {
 async function startEmbeddedServer(): Promise<number> {
   const serverModulePath = path.resolve(__dirname, '../dist-server/app.js');
   const webDistDir = path.resolve(__dirname, '../dist-web');
-  const dataDir = path.join(app.getPath('userData'), 'library-data');
+  const userDataDir = app.getPath('userData');
+  const defaultDataDir = path.join(userDataDir, 'library-data');
+  const bootstrapPath = path.join(userDataDir, 'bootstrap.json');
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
+    ? path.resolve(process.env.PORTABLE_EXECUTABLE_DIR)
+    : null;
 
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const mod = require(serverModulePath) as {
-    createAppServer: (opts: { dataDir?: string; webDistDir?: string }) => RunningServer;
+    createAppServer: (opts: {
+      defaultDataDir?: string;
+      bootstrapPath?: string;
+      portableDir?: string | null;
+      webDistDir?: string;
+    }) => RunningServer;
   };
 
-  serverInstance = mod.createAppServer({ dataDir, webDistDir });
+  serverInstance = mod.createAppServer({
+    defaultDataDir,
+    bootstrapPath,
+    portableDir,
+    webDistDir,
+  });
   return serverInstance.start();
 }
 
@@ -122,6 +137,16 @@ function registerIpcHandlers(): void {
           : [{ name: 'All Files', extensions: ['*'] }],
     });
     return result.canceled ? null : result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle('jav-shelf:relaunch', async () => {
+    isQuitting = true;
+    if (serverInstance) {
+      await serverInstance.stop().catch(() => {});
+      serverInstance = null;
+    }
+    app.relaunch();
+    app.exit(0);
   });
 }
 

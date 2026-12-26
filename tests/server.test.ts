@@ -149,5 +149,23 @@ describe('JAV Shelf end-to-end server', () => {
     const lan = (await lanRes.json()) as { port: number; qrDataUrl: string };
     expect(lan.port).toBe(port);
     expect(lan.qrDataUrl.startsWith('data:image/png;base64,')).toBe(true);
+
+    // 6. Verify custom data directory inspection & migration
+    const storageRes = await fetch(`${baseUrl}/api/storage/info`);
+    const storageInfo = (await storageRes.json()) as { dataDir: string; dbSizeBytes: number };
+    expect(path.resolve(storageInfo.dataDir)).toBe(path.resolve(dataDir));
+    expect(storageInfo.dbSizeBytes).toBeGreaterThan(0);
+
+    const newDataDir = makeTempDir('jav-shelf-custom-data-');
+    const migrateRes = await fetch(`${baseUrl}/api/storage/change`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetDir: newDataDir, migrateExisting: true }),
+    });
+    expect(migrateRes.status).toBe(200);
+    const migrateBody = (await migrateRes.json()) as { ok: boolean; migrated: boolean; targetDir: string };
+    expect(migrateBody.ok).toBe(true);
+    expect(migrateBody.migrated).toBe(true);
+    expect(fs.existsSync(path.join(newDataDir, 'jav-shelf.sqlite'))).toBe(true);
   });
 });

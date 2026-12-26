@@ -132,6 +132,14 @@ type SqlRow = Record<string, unknown>;
 export class LibraryRepository {
   constructor(private readonly db: DatabaseSync) {}
 
+  checkpoint(): void {
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // ignore if checkpoint unsupported
+    }
+  }
+
   // ---------- Settings ----------
 
   getSettings(): AppSettings {

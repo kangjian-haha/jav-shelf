@@ -25,6 +25,9 @@ export interface ServerInstance {
 
 export interface CreateServerOptions {
   dataDir?: string;
+  defaultDataDir?: string;
+  bootstrapPath?: string;
+  portableDir?: string | null;
   webDistDir?: string;
   port?: number;
   host?: string;
@@ -33,7 +36,12 @@ export interface CreateServerOptions {
 }
 
 export function createAppServer(opts: CreateServerOptions = {}): ServerInstance {
-  const paths = initAppPaths(opts.dataDir);
+  const paths = initAppPaths({
+    customDir: opts.dataDir,
+    defaultDir: opts.defaultDataDir,
+    bootstrapPath: opts.bootstrapPath,
+    portableDir: opts.portableDir,
+  });
   const db = openDatabase(paths.dbPath);
   const repo = new LibraryRepository(db);
   const scraper = new ScrapeQueue(repo, paths, opts.customProviders);
@@ -51,7 +59,7 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
   const app = Fastify({ logger: false });
   void app.register(cors, { origin: true });
 
-  registerApiRoutes(app, repo, scanner, scraper);
+  registerApiRoutes(app, repo, scanner, scraper, paths);
   registerStreamAndMediaRoutes(app, repo, paths, () => activePort);
 
   // Serve built React frontend (for both Electron production & LAN mobile browsers)

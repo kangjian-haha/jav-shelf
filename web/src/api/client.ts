@@ -7,6 +7,7 @@ import type {
   MovieSummary,
   ScanProgress,
   ScrapeQueueStatus,
+  StorageInfo,
   TagRecord,
 } from '../types';
 
@@ -192,4 +193,15 @@ export const api = {
 
   detectPlayers: () =>
     request<{ potplayer: string | null; vlc: string | null; mpv: string | null }>('/api/player/detect'),
+
+  getStorageInfo: () => request<StorageInfo>('/api/storage/info'),
+
+  openStorageDir: () =>
+    request<{ ok: boolean }>('/api/storage/open', { method: 'POST', body: '{}' }),
+
+  changeStorageDir: (body: { targetDir?: string; migrateExisting?: boolean; resetToDefault?: boolean }) =>
+    request<{ ok: boolean; targetDir: string; migrated: boolean; requiresRestart: boolean }>('/api/storage/change', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

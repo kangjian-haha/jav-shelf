@@ -95,6 +95,26 @@ export function revealInFileExplorer(filePath: string): { ok: boolean; error?: s
   }
 }
 
+export function openDirectoryInExplorer(dirPath: string): { ok: boolean; error?: string } {
+  if (!fs.existsSync(dirPath)) {
+    return { ok: false, error: '目录不存在' };
+  }
+  try {
+    if (process.platform === 'win32') {
+      spawnDetached('explorer.exe', [dirPath]);
+      return { ok: true };
+    }
+    if (process.platform === 'darwin') {
+      spawnDetached('open', [dirPath]);
+      return { ok: true };
+    }
+    spawnDetached('xdg-open', [dirPath]);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 function launchSystemDefault(filePath: string): { launched: boolean; command: string } {
   if (process.platform === 'win32') {
     spawnDetached('cmd.exe', ['/c', 'start', '', filePath]);

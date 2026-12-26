@@ -6,13 +6,25 @@ import type { LibraryRepository, MovieQueryOptions } from '../db/repository.js';
 import type { LibraryScanner } from '../scanner/libraryScanner.js';
 import type { ScrapeQueue } from '../scraper/scrapeQueue.js';
 import { inspectPathVolume } from '../scanner/driveDetector.js';
-import { detectLocalPlayers, launchExternalPlayer, revealInFileExplorer } from '../player/externalPlayer.js';
+import {
+  detectLocalPlayers,
+  launchExternalPlayer,
+  openDirectoryInExplorer,
+  revealInFileExplorer,
+} from '../player/externalPlayer.js';
+import {
+  calculateDirectoryBytes,
+  copyDirectoryRecursive,
+  writeBootstrapConfig,
+  type AppPaths,
+} from '../utils/paths.js';
 
 export function registerApiRoutes(
   app: FastifyInstance,
   repo: LibraryRepository,
   scanner: LibraryScanner,
   scraper: ScrapeQueue,
+  paths: AppPaths,
 ): void {
   // ---------- Health & Stats ----------
 
@@ -329,4 +341,85 @@ export function registerApiRoutes(
   );
 
   app.get('/api/player/detect', async () => detectLocalPlayers());
+
+  // ---------- Storage / Custom Data Directory ----------
+
+  app.get('/api/storage/info', async () => {
+    const dbSizeBytes = fs.existsSync(paths.dbPath) ? fs.statSync(paths.dbPath).size : 0;
+    const mediaSizeBytes = calculateDirectoryBytes(paths.mediaDir);
+    return {
+      dataDir: paths.dataDir,
+      defaultDataDir: paths.defaultDataDir,
+      portableDir: paths.portableDir,
+      portableSuggestedDir: paths.portableDir ? path.join(paths.portableDir, 'JAV-Shelf-Data') : null,
+      isCustom: path.resolve(paths.dataDir) !== path.resolve(paths.defaultDataDir),
+      dbSizeBytes,
+      mediaSizeBytes,
+      totalSizeBytes: dbSizeBytes + mediaSizeBytes,
+    };
+  });
+
+  app.post('/api/storage/open', async (_request, reply) => {
+    const res = openDirectoryInExplorer(paths.dataDir);
+    if (!res.ok) return reply.code(409).send({ error: res.error || '无法打开数据目录' });
+    return { ok: true };
+  });
+
+  app.post<{ Body: { targetDir?: string; migrateExisting?: boolean; resetToDefault?: boolean } }>(
+    '/api/storage/change',
+    async (request, reply) => {
+      const resetToDefault = Boolean(request.body?.resetToDefault);
+      const rawTarget = resetToDefault ? paths.defaultDataDir : request.body?.targetDir?.trim();
+      if (!rawTarget) {
+        return reply.code(400).send({ error: '请输入或选择目标数据目录路径' });
+      }
+
+      const resolvedTarget = path.resolve(rawTarget);
+      const resolvedCurrent = path.resolve(paths.dataDir);
+
+      // Verify target directory can be created and written to
+      try {
+        fs.mkdirSync(resolvedTarget, { recursive: true });
+        const probeFile = path.join(resolvedTarget, `.jav-shelf-write-test-${Date.now()}`);
+        fs.writeFileSync(probeFile, 'ok');
+        fs.unlinkSync(probeFile);
+      } catch (err) {
+        return reply.code(400).send({
+          error: `目标目录不可写或无效：${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+
+      let migrated = false;
+      const shouldMigrate = request.body?.migrateExisting !== false;
+
+      if (shouldMigrate && resolvedTarget !== resolvedCurrent) {
+        try {
+          // Flush SQLite WAL into main database file before copying
+          repo.checkpoint();
+          if (fs.existsSync(paths.dbPath)) {
+            fs.copyFileSync(paths.dbPath, path.join(resolvedTarget, 'jav-shelf.sqlite'));
+          }
+          if (fs.existsSync(paths.mediaDir)) {
+            copyDirectoryRecursive(paths.mediaDir, path.join(resolvedTarget, 'media'));
+          }
+          migrated = true;
+        } catch (err) {
+          return reply.code(500).send({
+            error: `迁移现有数据失败：${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+      }
+
+      writeBootstrapConfig(paths.bootstrapPath, {
+        customDataDir: resetToDefault ? null : resolvedTarget,
+      });
+
+      return {
+        ok: true,
+        targetDir: resolvedTarget,
+        migrated,
+        requiresRestart: true,
+      };
+    },
+  );
 }

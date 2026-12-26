@@ -158,12 +158,24 @@ export interface LanInfo {
   qrDataUrl: string;
 }
 
+export interface StorageInfo {
+  dataDir: string;
+  defaultDataDir: string;
+  portableDir: string | null;
+  portableSuggestedDir: string | null;
+  isCustom: boolean;
+  dbSizeBytes: number;
+  mediaSizeBytes: number;
+  totalSizeBytes: number;
+}
+
 declare global {
   interface Window {
     javShelfDesktop?: {
       isElectron: boolean;
       pickFolder: () => Promise<string | null>;
       pickExecutable: () => Promise<string | null>;
+      relaunchApp: () => Promise<void>;
     };
   }
 }
