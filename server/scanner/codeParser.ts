@@ -8,6 +8,7 @@ export interface ParsedVideoInfo {
   hasSubtitle: boolean;
   isUncensored: boolean;
   is4k: boolean;
+  isLtx: boolean;
 }
 
 const NOISE_DOMAINS =
@@ -24,10 +25,12 @@ export function parseVideoFilename(fileName: string, parentDirName = ''): Parsed
     /(?:中文字幕|中字|字幕版|中文)/.test(fullContext);
 
   const isUncensored =
-    /(?:^|[-_.\s\[\(])(?:u|uc|uncensored|leaked|hack)(?:$|[-_.\s\]\)])/i.test(baseName) ||
+    /(?:^|[-_.\s\[\(])(?:u|uc|uncensored|leaked|hack|restored|wm)(?:$|[-_.\s\]\)])/i.test(baseName) ||
     /(?:无码|無碼|破解|流出)/.test(fullContext);
 
   const is4k = /(?:^|[-_.\s\[\(])(?:4k|2160p|uhd)(?:$|[-_.\s\]\)])/i.test(fullContext);
+
+  const isLtx = /(?:^|[-_.\s\[\(])ltx(?:$|[-_.\s\]\)])/i.test(fullContext);
 
   const { partNumber, partLabel, stripped } = extractPartInfo(baseName);
 
@@ -41,6 +44,7 @@ export function parseVideoFilename(fileName: string, parentDirName = ''): Parsed
       hasSubtitle,
       isUncensored,
       is4k,
+      isLtx,
     };
   }
 
@@ -54,6 +58,7 @@ export function parseVideoFilename(fileName: string, parentDirName = ''): Parsed
       hasSubtitle,
       isUncensored,
       is4k,
+      isLtx,
     };
   }
 
@@ -65,6 +70,7 @@ export function parseVideoFilename(fileName: string, parentDirName = ''): Parsed
     hasSubtitle,
     isUncensored,
     is4k,
+    isLtx,
   };
 }
 

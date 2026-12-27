@@ -1,7 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
+  Expand,
   ExternalLink,
   FolderOpen,
   HardDrive,
@@ -14,23 +19,35 @@ import {
   Star,
   Tag as TagIcon,
   Tv,
+  User,
   X,
 } from 'lucide-react';
 import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl } from '../api/client';
 import type { MovieSummary } from '../types';
+import { PosterImage } from './PosterImage';
+import { RescrapeModal } from './RescrapeModal';
+
+export interface OriginRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 interface MovieDetailProps {
   movie: MovieSummary;
+  originRect?: OriginRect | null;
   initialOpenWebPlayer?: boolean;
   onClose: () => void;
   onUpdated: (movie: MovieSummary) => void;
-  onFilterActor: (actorId: string) => void;
+  onFilterActor: (actor: { id: string; name: string; avatarPath: string | null }) => void;
   onFilterTag: (tagId: string) => void;
   onNotify: (msg: string) => void;
 }
 
 export function MovieDetail({
   movie,
+  originRect,
   initialOpenWebPlayer = false,
   onClose,
   onUpdated,
@@ -42,17 +59,128 @@ export function MovieDetail({
   const [showWebPlayer, setShowWebPlayer] = useState(initialOpenWebPlayer);
   const [useRemux, setUseRemux] = useState(false);
   const [newTag, setNewTag] = useState('');
-  const [manualCode, setManualCode] = useState(movie.code);
-  const [showRescrapeBox, setShowRescrapeBox] = useState(movie.scrapeStatus === 'failed');
-  const [rescraping, setRescraping] = useState(false);
+  const [showRescrapeModal, setShowRescrapeModal] = useState(false);
   const [notes, setNotes] = useState(movie.notes || '');
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
+  const wheelCooldownRef = useRef(0);
+
+  const modalOrigin = useMemo(() => {
+    if (!originRect || typeof window === 'undefined') {
+      return { x: 0, y: 28, scale: 0.9 };
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const targetW = Math.min(vw - 48, 1240);
+    const originCenterX = originRect.left + originRect.width / 2;
+    const originCenterY = originRect.top + originRect.height / 2;
+    const x = originCenterX - vw / 2;
+    const y = originCenterY - vh / 2;
+    const scale = Math.max(0.24, Math.min(0.62, originRect.width / Math.max(targetW, 320)));
+    return { x, y, scale };
+  }, [originRect]);
+
+  useEffect(() => {
+    if (lightboxIndex !== null || showRescrapeModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxIndex, showRescrapeModal, onClose]);
 
   const isDesktop = isLocalDesktopClient();
   const activeFile = movie.files.find((f) => f.id === selectedFileId) ?? movie.files[0];
 
   const coverUrl = mediaUrl(movie.posterPath || movie.fanartPath);
   const fanartUrl = mediaUrl(movie.fanartPath || movie.posterPath);
+  const stillUrls = useMemo(
+    () => movie.extrafanart.map((rel) => mediaUrl(rel)).filter((u): u is string => Boolean(u)),
+    [movie.extrafanart],
+  );
+  const galleryItems = useMemo(() => {
+    const items: { url: string; label: string }[] = [];
+    const seen = new Set<string>();
+    const add = (url: string | null, label: string) => {
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      items.push({ url, label });
+    };
+    add(fanartUrl, '完整封面');
+    add(coverUrl, '竖版海报');
+    stillUrls.forEach((url, i) => add(url, `剧照 ${i + 1}`));
+    return items;
+  }, [fanartUrl, coverUrl, stillUrls]);
+
+  const openLightboxUrl = useCallback(
+    (url: string | null) => {
+      if (!url) return;
+      const idx = galleryItems.findIndex((item) => item.url === url);
+      if (idx >= 0) setLightboxIndex(idx);
+    },
+    [galleryItems],
+  );
+
+  const showPrevStill = useCallback(() => {
+    setLightboxIndex((idx) => {
+      if (idx === null || galleryItems.length === 0) return idx;
+      return (idx - 1 + galleryItems.length) % galleryItems.length;
+    });
+  }, [galleryItems.length]);
+
+  const showNextStill = useCallback(() => {
+    setLightboxIndex((idx) => {
+      if (idx === null || galleryItems.length === 0) return idx;
+      return (idx + 1) % galleryItems.length;
+    });
+  }, [galleryItems.length]);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setLightboxIndex(null);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        showPrevStill();
+      } else if (e.key === 'ArrowRight' || e.key === ' ') {
+        e.preventDefault();
+        showNextStill();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxIndex, showPrevStill, showNextStill]);
+
+  useEffect(() => {
+    if (lightboxIndex === null || galleryItems.length <= 1) return;
+    const el = lightboxRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      // Allow normal horizontal scrolling when hovering the bottom thumbnail strip
+      if ((e.target as HTMLElement | null)?.closest('.lightbox-thumbs')) return;
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (Math.abs(delta) < 4) return;
+      e.preventDefault();
+
+      const now = Date.now();
+      if (now < wheelCooldownRef.current) return;
+      wheelCooldownRef.current = now + 150;
+
+      if (delta > 0) showNextStill();
+      else showPrevStill();
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [lightboxIndex, galleryItems.length, showNextStill, showPrevStill]);
 
   const streamRelativeUrl = activeFile
     ? useRemux
@@ -134,28 +262,40 @@ export function MovieDetail({
     onUpdated(res.movie);
   };
 
-  const handleRescrape = async () => {
-    setRescraping(true);
-    try {
-      const res = await api.rescrapeMovie(movie.id, manualCode);
-      onUpdated(res.movie);
-      if (res.ok) {
-        onNotify(`已成功刮削 ${res.movie.code}`);
-        setShowRescrapeBox(false);
-      } else {
-        onNotify(res.error || '未匹配到刮削结果');
-      }
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '刮削出错');
-    } finally {
-      setRescraping(false);
-    }
-  };
-
   const handleSaveNotes = async () => {
     const updated = await api.updateMovie(movie.id, { notes });
     onUpdated(updated);
     onNotify('备注已保存');
+  };
+
+  const copyMovieCode = async () => {
+    const text = movie.code;
+    if (!text) return;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 1600);
+      onNotify(`已复制番号：${text}`);
+    } else {
+      onNotify(`复制失败，请手动复制：${text}`);
+    }
   };
 
   const copyStreamUrl = async () => {
@@ -172,47 +312,188 @@ export function MovieDetail({
   const scrapedTags = movie.tags.filter((t) => t.kind === 'scraped');
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="detail-modal" onClick={(e) => e.stopPropagation()}>
+    <motion.div
+      className="modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      onClick={onClose}
+    >
+      <motion.div
+        className="detail-modal detail-modal-split"
+        initial={{
+          x: modalOrigin.x,
+          y: modalOrigin.y,
+          scale: modalOrigin.scale,
+          opacity: 0.25,
+        }}
+        animate={{
+          x: 0,
+          y: 0,
+          scale: 1,
+          opacity: 1,
+        }}
+        exit={{
+          x: modalOrigin.x,
+          y: modalOrigin.y,
+          scale: Math.max(0.2, modalOrigin.scale * 0.92),
+          opacity: 0,
+        }}
+        transition={{
+          type: 'spring',
+          stiffness: 270,
+          damping: 27,
+          mass: 0.88,
+        }}
+        style={{ willChange: 'transform, opacity' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <button className="detail-close" onClick={onClose} aria-label="关闭详情">
           <X size={18} />
         </button>
 
-        <div className="detail-scroll">
-          {/* Hero Header */}
-          <div className="detail-hero">
-            {fanartUrl && <div className="detail-hero-bg" style={{ backgroundImage: `url(${fanartUrl})` }} />}
-            <div className="detail-hero-content">
-              <div className="detail-poster">
-                {coverUrl ? (
-                  <img src={coverUrl} alt={movie.title} style={{ width: '100%', objectFit: 'cover' }} />
+        <div className="detail-split">
+          {/* LEFT PANE: Full Cover + Primary Playback + Quick Flags + File Info */}
+          <aside className="detail-left">
+            {fanartUrl && (
+              <div className="detail-left-bg" style={{ backgroundImage: `url(${fanartUrl})` }} />
+            )}
+            <div className="detail-left-content">
+              <div
+                className={`detail-cover-stage ${fanartUrl || coverUrl ? 'clickable' : ''}`}
+                title={fanartUrl || coverUrl ? '点击预览高清大图与剧照画廊' : undefined}
+                onClick={() => openLightboxUrl(fanartUrl || coverUrl)}
+              >
+                {fanartUrl || coverUrl ? (
+                  <>
+                    <PosterImage
+                      src={(fanartUrl || coverUrl)!}
+                      alt={movie.title}
+                      framing="landscape"
+                    />
+                    <span className="detail-cover-hint">
+                      <Expand size={12} />
+                      查看大图{galleryItems.length > 1 ? ` · ${galleryItems.length}张` : ''}
+                    </span>
+                  </>
                 ) : (
-                  <div className="poster-fallback" style={{ aspectRatio: '2/3' }}>
+                  <div className="poster-fallback">
                     <div className="poster-fallback-code">{movie.code}</div>
                     <div className="poster-fallback-sub">暂无封面</div>
                   </div>
                 )}
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingRight: 36 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span
-                    className="mono"
-                    style={{
-                      fontSize: 15,
-                      fontWeight: 700,
-                      color: 'var(--accent-amber)',
-                      background: 'rgba(12,13,16,0.65)',
-                      padding: '3px 10px',
-                      borderRadius: 6,
-                      border: '1px solid var(--border-strong)',
-                    }}
+              {/* Primary Play Controls */}
+              <div className="detail-actions-stack">
+                {isDesktop ? (
+                  <>
+                    <button
+                      className="btn btn-primary detail-play-primary"
+                      disabled={!movie.driveOnline}
+                      onClick={() => void handleDesktopPlay()}
+                    >
+                      <Play size={16} fill="currentColor" />
+                      用 PotPlayer 播放
+                    </button>
+                    <div className="detail-actions-row">
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        disabled={!movie.driveOnline}
+                        onClick={() => void handleOpenWebPlayer()}
+                      >
+                        <Tv size={14} />
+                        网页内预览
+                      </button>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        disabled={!movie.driveOnline}
+                        onClick={() => void handleRevealFolder()}
+                      >
+                        <FolderOpen size={14} />
+                        打开文件位置
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      className="btn btn-primary detail-play-primary"
+                      disabled={!movie.driveOnline}
+                      onClick={() => void handleOpenWebPlayer()}
+                    >
+                      <Play size={16} fill="currentColor" />
+                      手机立即播放
+                    </button>
+                    <button className="btn btn-secondary btn-sm" onClick={() => void copyStreamUrl()}>
+                      <Copy size={14} />
+                      复制播放直链
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Rating + Favorite + Watched + Rescrape */}
+              <div className="detail-quick-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>我的评分</span>
+                  <div style={{ display: 'inline-flex', gap: 3 }}>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        onClick={() => void handleRating(n)}
+                        title={`评 ${n} 星`}
+                        style={{ padding: 2 }}
+                      >
+                        <Star
+                          size={18}
+                          color={n <= movie.rating ? 'var(--accent)' : 'var(--text-muted)'}
+                          fill={n <= movie.rating ? 'var(--accent)' : 'none'}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    className={`btn btn-sm ${movie.isFavorite ? 'btn-danger' : 'btn-secondary'}`}
+                    style={{ flex: 1 }}
+                    onClick={() => void handleToggleFavorite()}
                   >
-                    {movie.code}
-                  </span>
-                  {movie.is4k && <span className="badge badge-4k">4K</span>}
-                  {movie.hasSubtitle && <span className="badge badge-sub">中文字幕</span>}
-                  {movie.isUncensored && <span className="badge badge-part">无码/破解</span>}
+                    <Heart size={13} fill={movie.isFavorite ? 'currentColor' : 'none'} />
+                    {movie.isFavorite ? '已收藏' : '收藏'}
+                  </button>
+
+                  <button
+                    className={`btn btn-sm ${movie.isWatched ? 'btn-secondary' : 'btn-secondary'}`}
+                    style={{
+                      flex: 1,
+                      ...(movie.isWatched
+                        ? { borderColor: 'var(--accent-emerald)', color: 'var(--accent-emerald)' }
+                        : {}),
+                    }}
+                    onClick={() => void handleToggleWatched()}
+                  >
+                    <CheckCircle2 size={13} />
+                    {movie.isWatched ? `已看 (${movie.playCount})` : '标记已看'}
+                  </button>
+                </div>
+
+                <button
+                  className="btn btn-ghost btn-sm"
+                  style={{ width: '100%', border: '1px dashed var(--border-default)' }}
+                  onClick={() => setShowRescrapeModal(true)}
+                >
+                  <RefreshCw size={13} />
+                  修正番号 / 多源重新刮削
+                </button>
+              </div>
+
+              {/* Multi-Part & File Info Box */}
+              <div className="detail-file-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span
                     className="badge"
                     style={{
@@ -226,51 +507,13 @@ export function MovieDetail({
                     {movie.driveOnline ? <HardDrive size={11} /> : <Unplug size={11} />}
                     {movie.driveName} · {movie.driveOnline ? '在线' : '离线'}
                   </span>
+                  <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                    {movie.resolution || '未知'} · {formatBytes(movie.totalSizeBytes)}
+                  </span>
                 </div>
 
-                <h1 style={{ margin: 0, fontSize: 21, lineHeight: 1.35, fontWeight: 700 }}>{movie.title}</h1>
-
-                {/* Star Rating + Quick Flags */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div style={{ display: 'inline-flex', gap: 3 }}>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <button
-                        key={n}
-                        onClick={() => void handleRating(n)}
-                        title={`评 ${n} 星`}
-                        style={{ padding: 2 }}
-                      >
-                        <Star
-                          size={18}
-                          color={n <= movie.rating ? 'var(--accent-amber)' : 'var(--text-muted)'}
-                          fill={n <= movie.rating ? 'var(--accent-amber)' : 'none'}
-                        />
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    className={`btn btn-sm ${movie.isFavorite ? 'btn-danger' : 'btn-secondary'}`}
-                    onClick={() => void handleToggleFavorite()}
-                  >
-                    <Heart size={13} fill={movie.isFavorite ? 'currentColor' : 'none'} />
-                    {movie.isFavorite ? '已收藏' : '收藏'}
-                  </button>
-
-                  <button
-                    className={`btn btn-sm ${movie.isWatched ? 'btn-secondary' : 'btn-ghost'}`}
-                    onClick={() => void handleToggleWatched()}
-                    style={movie.isWatched ? { borderColor: 'var(--accent-emerald)', color: 'var(--accent-emerald)' } : undefined}
-                  >
-                    <CheckCircle2 size={13} />
-                    {movie.isWatched ? `已看 (${movie.playCount}次)` : '标记已看'}
-                  </button>
-                </div>
-
-                {/* Multi-Part Selector */}
                 {movie.files.length > 1 && (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>选择分段：</span>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {movie.files.map((f, idx) => (
                       <button
                         key={f.id}
@@ -283,79 +526,54 @@ export function MovieDetail({
                   </div>
                 )}
 
-                {/* Primary Play Bar */}
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-                  {isDesktop ? (
-                    <>
-                      <button
-                        className="btn btn-primary"
-                        disabled={!movie.driveOnline}
-                        onClick={() => void handleDesktopPlay()}
-                      >
-                        <Play size={15} fill="currentColor" />
-                        用 PotPlayer 播放
-                      </button>
-                      <button
-                        className="btn btn-secondary"
-                        disabled={!movie.driveOnline}
-                        onClick={() => void handleOpenWebPlayer()}
-                      >
-                        <Tv size={15} />
-                        网页内预览
-                      </button>
-                      <button
-                        className="btn btn-secondary"
-                        disabled={!movie.driveOnline}
-                        onClick={() => void handleRevealFolder()}
-                      >
-                        <FolderOpen size={15} />
-                        打开文件位置
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        className="btn btn-primary"
-                        disabled={!movie.driveOnline}
-                        onClick={() => void handleOpenWebPlayer()}
-                      >
-                        <Play size={15} fill="currentColor" />
-                        手机立即播放
-                      </button>
-                      <button className="btn btn-secondary" onClick={() => void copyStreamUrl()}>
-                        <Copy size={15} />
-                        复制播放直链
-                      </button>
-                    </>
-                  )}
-
-                  <button
-                    className="btn btn-ghost"
-                    onClick={() => setShowRescrapeBox((v) => !v)}
-                  >
-                    <RefreshCw size={14} />
-                    修正番号/重新刮削
-                  </button>
-                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>原文件名（严格只读）</div>
+                <div className="mono detail-filename">{activeFile?.fileName || '--'}</div>
 
                 {!movie.driveOnline && (
                   <div
                     style={{
-                      fontSize: 12.5,
+                      fontSize: 12,
                       color: 'var(--accent-crimson)',
                       background: 'var(--accent-crimson-soft)',
-                      padding: '8px 12px',
-                      borderRadius: 8,
+                      padding: '7px 10px',
+                      borderRadius: 7,
                     }}
                   >
-                    原视频位于移动硬盘「{movie.driveName}」（当前离线），接入该硬盘后即可播放。
+                    原视频位于移动硬盘「{movie.driveName}」（离线），接入后即可播放。
                   </div>
                 )}
               </div>
             </div>
-          </div>
+          </aside>
 
-          <div className="detail-body">
+          {/* RIGHT PANE: Scrollable Metadata, Actors, Tags, Notes, Stills */}
+          <div className="detail-right">
+            <div className="detail-right-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingRight: 36 }}>
+                <button
+                  type="button"
+                  className={`mono detail-code-pill clickable ${codeCopied ? 'copied' : ''}`}
+                  onClick={() => void copyMovieCode()}
+                  title="点击复制番号"
+                >
+                  <span>{movie.code}</span>
+                  {codeCopied ? <Check size={13} /> : <Copy size={12} className="detail-code-copy-icon" />}
+                </button>
+                {movie.is4k && <span className="badge badge-4k">4K</span>}
+                {movie.hasSubtitle && <span className="badge badge-sub">中文字幕</span>}
+                {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
+                {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
+                {movie.scrapeSource && (
+                  <span className="badge badge-part" style={{ color: 'var(--text-muted)' }}>
+                    来源：{movie.scrapeSource}
+                  </span>
+                )}
+              </div>
+              <h1 style={{ margin: 0, fontSize: 20, lineHeight: 1.4, fontWeight: 700, paddingRight: 28 }}>
+                {movie.title}
+              </h1>
+            </div>
+
             {/* Built-in HTML5 Mobile/LAN Video Player */}
             {showWebPlayer && activeFile && movie.driveOnline && (
               <div className="web-player-box">
@@ -378,7 +596,7 @@ export function MovieDetail({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <Smartphone size={14} color="var(--accent-amber)" />
+                    <Smartphone size={14} color="var(--accent)" />
                     <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                       如果 {activeFile.extension.toUpperCase()} 无法出画/无声：
                     </span>
@@ -414,36 +632,34 @@ export function MovieDetail({
               </div>
             )}
 
-            {/* Manual Code & Rescrape Panel */}
-            {showRescrapeBox && (
-              <div className="panel-card" style={{ borderColor: 'var(--border-strong)' }}>
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>手动指定番号并重新在线刮削</div>
-                {movie.scrapeError && (
-                  <div style={{ fontSize: 12, color: 'var(--accent-crimson)', marginBottom: 10 }}>
-                    上次刮削提示：{movie.scrapeError}
-                  </div>
-                )}
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <input
-                    className="input mono"
-                    value={manualCode}
-                    onChange={(e) => setManualCode(e.target.value)}
-                    placeholder="输入正确番号，例如 SSIS-001"
-                    style={{ width: 240 }}
-                  />
-                  <button
-                    className="btn btn-primary"
-                    disabled={rescraping}
-                    onClick={() => void handleRescrape()}
-                  >
-                    <RefreshCw size={14} className={rescraping ? 'spin' : ''} />
-                    {rescraping ? '正在刮削...' : '立即刮削'}
-                  </button>
+            {/* Scrape Failure Hint Banner */}
+            {movie.scrapeStatus === 'failed' && movie.scrapeError && (
+              <div
+                className="panel-card"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                  padding: '12px 16px',
+                }}
+              >
+                <div style={{ fontSize: 12.5, color: 'var(--accent-crimson)' }}>
+                  上次刮削提示：{movie.scrapeError}
                 </div>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setShowRescrapeModal(true)}
+                >
+                  <RefreshCw size={13} />
+                  打开多源刮削预览
+                </button>
               </div>
             )}
 
-            {/* Metadata Info Grid */}
+            {/* Metadata Info Grid (3-column balanced grid) */}
             <div className="info-grid">
               <div>
                 <div className="info-label">发行日期</div>
@@ -454,46 +670,50 @@ export function MovieDetail({
                 <div className="info-value">{formatDuration(movie.durationSec)}</div>
               </div>
               <div>
-                <div className="info-label">制作商 / 厂牌</div>
-                <div className="info-value">{[movie.studio, movie.label].filter(Boolean).join(' / ') || '--'}</div>
+                <div className="info-label">制作商</div>
+                <div className="info-value">{movie.studio || '--'}</div>
+              </div>
+              <div>
+                <div className="info-label">厂牌</div>
+                <div className="info-value">{movie.label || '--'}</div>
               </div>
               <div>
                 <div className="info-label">系列</div>
                 <div className="info-value">{movie.series || '--'}</div>
               </div>
               <div>
-                <div className="info-label">分辨率 / 体积</div>
-                <div className="info-value">
-                  {movie.resolution || '未知'} · {formatBytes(movie.totalSizeBytes)}
-                </div>
-              </div>
-              <div>
-                <div className="info-label">原文件名（严格只读）</div>
-                <div className="info-value mono" style={{ fontSize: 11.5, wordBreak: 'break-all' }}>
-                  {activeFile?.fileName || '--'}
-                </div>
+                <div className="info-label">导演</div>
+                <div className="info-value">{movie.director || '--'}</div>
               </div>
             </div>
 
-            {/* Actors */}
+            {/* Actors with Mini Avatars */}
             <div>
-              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: 'var(--text-secondary)' }}>
-                出演演员
-              </div>
+              <div className="detail-section-title">出演演员</div>
               {movie.actors.length > 0 ? (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {movie.actors.map((actor) => (
-                    <button
-                      key={actor.id}
-                      className="chip"
-                      onClick={() => {
-                        onFilterActor(actor.id);
-                        onClose();
-                      }}
-                    >
-                      {actor.name}
-                    </button>
-                  ))}
+                  {movie.actors.map((actor) => {
+                    const av = mediaUrl(actor.avatarPath);
+                    return (
+                      <button
+                        key={actor.id}
+                        className="detail-actor-pill"
+                        onClick={() => {
+                          onFilterActor({ id: actor.id, name: actor.name, avatarPath: actor.avatarPath });
+                          onClose();
+                        }}
+                      >
+                        <span className="detail-actor-avatar">
+                          {av ? (
+                            <img src={av} alt={actor.name} />
+                          ) : (
+                            <User size={20} color="var(--text-muted)" />
+                          )}
+                        </span>
+                        <span>{actor.name}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>暂无演员信息</div>
@@ -502,11 +722,11 @@ export function MovieDetail({
 
             {/* Custom & Scraped Tags */}
             <div>
-              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <TagIcon size={14} color="var(--accent-amber)" />
+              <div className="detail-section-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <TagIcon size={14} color="var(--accent)" />
                 我的自定义标签
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
                 {customTags.map((tag) => (
                   <span key={tag.id} className="tag-pill custom">
                     <button
@@ -563,20 +783,34 @@ export function MovieDetail({
               )}
             </div>
 
+            {/* Preview Stills Gallery */}
+            {stillUrls.length > 0 && (
+              <div>
+                <div className="detail-section-title">预览剧照 ({stillUrls.length})</div>
+                <div className="stills-grid stills-grid-compact">
+                  {stillUrls.map((src, idx) => (
+                    <img
+                      key={src}
+                      src={src}
+                      alt={`剧照 ${idx + 1}`}
+                      loading="lazy"
+                      onClick={() => openLightboxUrl(src)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Plot & Personal Notes */}
             {movie.plot && (
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--text-secondary)' }}>
-                  简介
-                </div>
+                <div className="detail-section-title">简介</div>
                 <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.65 }}>{movie.plot}</p>
               </div>
             )}
 
             <div>
-              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--text-secondary)' }}>
-                个人备注
-              </div>
+              <div className="detail-section-title">个人备注</div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   className="input"
@@ -590,50 +824,126 @@ export function MovieDetail({
                 </button>
               </div>
             </div>
-
-            {/* Preview Stills Gallery */}
-            {movie.extrafanart.length > 0 && (
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: 'var(--text-secondary)' }}>
-                  预览剧照 ({movie.extrafanart.length})
-                </div>
-                <div className="stills-grid">
-                  {movie.extrafanart.map((imgRel) => {
-                    const src = mediaUrl(imgRel);
-                    if (!src) return null;
-                    return (
-                      <img
-                        key={imgRel}
-                        src={src}
-                        alt="剧照"
-                        loading="lazy"
-                        onClick={() => setLightboxUrl(src)}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
         </div>
-      </div>
+      </motion.div>
 
-      {lightboxUrl && (
-        <div
-          className="modal-backdrop"
-          style={{ zIndex: 80 }}
-          onClick={(e) => {
-            e.stopPropagation();
-            setLightboxUrl(null);
-          }}
-        >
-          <img
-            src={lightboxUrl}
-            alt="剧照大图"
-            style={{ maxWidth: '92vw', maxHeight: '90vh', borderRadius: 10, boxShadow: 'var(--shadow-modal)' }}
-          />
-        </div>
+      {showRescrapeModal && (
+        <RescrapeModal
+          movie={movie}
+          onClose={() => setShowRescrapeModal(false)}
+          onApplied={(updated) => onUpdated(updated)}
+          onNotify={onNotify}
+        />
       )}
-    </div>
+
+      <AnimatePresence>
+        {lightboxIndex !== null && galleryItems[lightboxIndex] && (
+          <motion.div
+            ref={lightboxRef}
+            className="modal-backdrop lightbox-backdrop"
+            style={{ zIndex: 80 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLightboxIndex(null);
+            }}
+            onTouchStart={(e) => {
+              touchStartXRef.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startX = touchStartXRef.current;
+              const endX = e.changedTouches[0]?.clientX ?? null;
+              touchStartXRef.current = null;
+              if (startX === null || endX === null) return;
+              const dx = endX - startX;
+              if (Math.abs(dx) > 40) {
+                if (dx < 0) showNextStill();
+                else showPrevStill();
+              }
+            }}
+          >
+            <div className="lightbox-topbar" onClick={(e) => e.stopPropagation()}>
+              <span className="lightbox-counter">
+                {galleryItems[lightboxIndex].label} · {lightboxIndex + 1} / {galleryItems.length}
+              </span>
+              <span className="hide-mobile" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                点击图片 / 滚轮切换 · 支持 ← → 键
+              </span>
+              <button
+                className="lightbox-close"
+                aria-label="关闭大图预览"
+                onClick={() => setLightboxIndex(null)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {galleryItems.length > 1 && (
+              <button
+                className="lightbox-nav lightbox-prev"
+                aria-label="上一张"
+                title="上一张 (←)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  showPrevStill();
+                }}
+              >
+                <ChevronLeft size={26} />
+              </button>
+            )}
+
+            <motion.img
+              key={galleryItems[lightboxIndex].url}
+              src={galleryItems[lightboxIndex].url}
+              alt={galleryItems[lightboxIndex].label}
+              className="lightbox-img"
+              title={galleryItems.length > 1 ? '点击查看下一张' : undefined}
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (galleryItems.length > 1) showNextStill();
+              }}
+            />
+
+            {galleryItems.length > 1 && (
+              <button
+                className="lightbox-nav lightbox-next"
+                aria-label="下一张"
+                title="下一张 (→)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  showNextStill();
+                }}
+              >
+                <ChevronRight size={26} />
+              </button>
+            )}
+
+            {galleryItems.length > 1 && (
+              <div className="lightbox-thumbs" onClick={(e) => e.stopPropagation()}>
+                {galleryItems.map((item, idx) => (
+                  <button
+                    key={item.url}
+                    className={`lightbox-thumb-btn ${idx === lightboxIndex ? 'active' : ''}`}
+                    onClick={() => setLightboxIndex(idx)}
+                    aria-label={`查看 ${item.label}`}
+                    title={item.label}
+                  >
+                    <img src={item.url} alt={item.label} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 }

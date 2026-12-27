@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
+  ArrowUpDown,
+  Building2,
+  Calendar,
   CheckSquare,
   Film,
   Grid2x2,
@@ -7,31 +13,60 @@ import {
   Heart,
   LayoutGrid,
   List,
+  Moon,
   QrCode,
   RefreshCw,
   Search,
   Settings,
   Sparkles,
+  Sun,
   Tag,
   Users,
   X,
 } from 'lucide-react';
-import { api, formatBytes, isLocalDesktopClient } from './api/client';
+import { api, formatBytes, isLocalDesktopClient, mediaUrl } from './api/client';
+import {
+  applyThemeConfig,
+  getBaseBgTheme,
+  getLastDarkBg,
+  getStoredThemeConfig,
+  isHexColor,
+  isValidBaseBgId,
+  runCircularThemeTransition,
+  saveLastDarkBg,
+  ACCENT_PRESETS,
+  type ThemeConfig,
+  type ThemeTransitionOrigin,
+} from './themes/themes';
 import type { DriveRecord, LibraryStats, MovieSummary, TagRecord } from './types';
+import { AppLogo } from './components/AppLogo';
+import { TitleBar } from './components/TitleBar';
 import { MovieCard } from './components/MovieCard';
-import { MovieDetail } from './components/MovieDetail';
+import { MovieDetail, type OriginRect } from './components/MovieDetail';
 import { ActorWall } from './components/ActorWall';
+import { ActorDetail } from './components/ActorDetail';
 import { DrivesPanel } from './components/DrivesPanel';
 import { ScrapeQueuePanel } from './components/ScrapeQueuePanel';
 import { LanConnectModal } from './components/LanConnectModal';
 import { SettingsPanel } from './components/SettingsPanel';
+import { CustomSelect } from './components/CustomSelect';
 
 type ActiveTab = 'library' | 'actors' | 'drives' | 'scraper' | 'settings';
 type ViewMode = 'poster' | 'landscape' | 'list';
 
+function getDefaultViewMode(): ViewMode {
+  if (typeof window === 'undefined') return 'landscape';
+  const isMobileUa = /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent);
+  const isNarrowScreen = window.matchMedia('(max-width: 900px)').matches;
+  return isMobileUa || isNarrowScreen ? 'poster' : 'landscape';
+}
+
 export function App() {
   const [tab, setTab] = useState<ActiveTab>('library');
-  const [viewMode, setViewMode] = useState<ViewMode>('poster');
+  const [viewingActorId, setViewingActorId] = useState<string | null>(null);
+  const [movieRefreshTick, setMovieRefreshTick] = useState(0);
+  const [viewMode, setViewMode] = useState<ViewMode>(getDefaultViewMode);
+  const [themeConfig, setThemeConfig] = useState<ThemeConfig>(getStoredThemeConfig);
   const [showLanModal, setShowLanModal] = useState(false);
 
   // Library state
@@ -44,17 +79,20 @@ export function App() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [driveId, setDriveId] = useState('');
-  const [actorId, setActorId] = useState('');
+  const [selectedActor, setSelectedActor] = useState<{ id: string; name: string; avatarPath: string | null } | null>(null);
+  const actorId = selectedActor?.id ?? '';
   const [tagId, setTagId] = useState('');
   const [studio, setStudio] = useState('');
   const [year, setYear] = useState('');
   const [onlineOnly, setOnlineOnly] = useState(false);
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [subtitleOnly, setSubtitleOnly] = useState(false);
+  const [ltxOnly, setLtxOnly] = useState(false);
+  const [uncensoredOnly, setUncensoredOnly] = useState(false);
   const [is4kOnly, setIs4kOnly] = useState(false);
   const [watched, setWatched] = useState<'all' | 'watched' | 'unwatched'>('all');
   const [scrapeStatus, setScrapeStatus] = useState('');
-  const [sortBy, setSortBy] = useState<'added_desc' | 'release_desc' | 'rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc'>('added_desc');
+  const [sortBy, setSortBy] = useState<'release_desc' | 'added_desc' | 'rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc'>('release_desc');
 
   // Batch tagging
   const [selectMode, setSelectMode] = useState(false);
@@ -69,11 +107,98 @@ export function App() {
   const [years, setYears] = useState<{ year: number; count: number }[]>([]);
 
   // Active detail modal
-  const [activeMovie, setActiveMovie] = useState<{ movie: MovieSummary; openWebPlayer?: boolean } | null>(null);
+  const [activeMovie, setActiveMovie] = useState<{
+    movie: MovieSummary;
+    openWebPlayer?: boolean;
+    originRect?: OriginRect | null;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const themeConfigRef = useRef<ThemeConfig>(themeConfig);
+  themeConfigRef.current = themeConfig;
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
+  }, []);
+
+  const openMovieWithRect = useCallback((movie: MovieSummary, rect?: DOMRect) => {
+    const originRect: OriginRect | null = rect
+      ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+      : null;
+    setActiveMovie({ movie, originRect });
+  }, []);
+
+  const handleChangeTheme = useCallback((patch: Partial<ThemeConfig>, origin?: ThemeTransitionOrigin) => {
+    const prev = themeConfigRef.current;
+    const next: ThemeConfig = {
+      bg: patch.bg ?? prev.bg,
+      accent: patch.accent ?? prev.accent,
+    };
+
+    if (next.bg !== 'paper') {
+      saveLastDarkBg(next.bg);
+    }
+
+    const bgChanged = patch.bg !== undefined && patch.bg !== prev.bg;
+    const commit = () => {
+      flushSync(() => {
+        setThemeConfig(next);
+      });
+      applyThemeConfig(next);
+    };
+
+    if (bgChanged && origin) {
+      const wasLight = Boolean(getBaseBgTheme(prev.bg).isLight);
+      const willBeLight = Boolean(getBaseBgTheme(next.bg).isLight);
+      runCircularThemeTransition({
+        origin,
+        isShrinking: wasLight && !willBeLight,
+        apply: commit,
+      });
+    } else {
+      setThemeConfig(next);
+      applyThemeConfig(next);
+    }
+
+    void api.updateSettings({ themeBg: next.bg, themeAccent: next.accent }).catch(() => {});
+  }, []);
+
+  const handleToggleDayNight = useCallback(
+    (origin?: ThemeTransitionOrigin) => {
+      const current = themeConfigRef.current;
+      const isLight = Boolean(getBaseBgTheme(current.bg).isLight);
+      if (isLight) {
+        handleChangeTheme({ bg: getLastDarkBg() }, origin);
+      } else {
+        saveLastDarkBg(current.bg);
+        handleChangeTheme({ bg: 'paper' }, origin);
+      }
+    },
+    [handleChangeTheme],
+  );
+
+  useEffect(() => {
+    applyThemeConfig(themeConfig);
+  }, [themeConfig]);
+
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((s) => {
+        const nextBg = isValidBaseBgId(s.themeBg) ? s.themeBg : undefined;
+        const nextAccent =
+          typeof s.themeAccent === 'string' &&
+          (ACCENT_PRESETS.some((p) => p.id === s.themeAccent) || isHexColor(s.themeAccent))
+            ? s.themeAccent
+            : undefined;
+        if (nextBg || nextAccent) {
+          setThemeConfig((prev) => {
+            const merged = { bg: nextBg ?? prev.bg, accent: nextAccent ?? prev.accent };
+            applyThemeConfig(merged);
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -116,6 +241,8 @@ export function App() {
         onlineOnly,
         favoriteOnly,
         subtitleOnly,
+        ltxOnly,
+        uncensoredOnly,
         is4kOnly,
         watched: watched === 'all' ? undefined : watched,
         scrapeStatus,
@@ -140,6 +267,8 @@ export function App() {
     onlineOnly,
     favoriteOnly,
     subtitleOnly,
+    ltxOnly,
+    uncensoredOnly,
     is4kOnly,
     watched,
     scrapeStatus,
@@ -180,6 +309,7 @@ export function App() {
   const handleMovieUpdated = (updated: MovieSummary) => {
     setMovies((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
     setActiveMovie((prev) => (prev && prev.movie.id === updated.id ? { ...prev, movie: updated } : prev));
+    setMovieRefreshTick((v) => v + 1);
     void loadMeta();
   };
 
@@ -201,13 +331,15 @@ export function App() {
   const clearFilters = () => {
     setSearch('');
     setDriveId('');
-    setActorId('');
+    setSelectedActor(null);
     setTagId('');
     setStudio('');
     setYear('');
     setOnlineOnly(false);
     setFavoriteOnly(false);
     setSubtitleOnly(false);
+    setLtxOnly(false);
+    setUncensoredOnly(false);
     setIs4kOnly(false);
     setWatched('all');
     setScrapeStatus('');
@@ -215,43 +347,92 @@ export function App() {
   };
 
   const hasActiveFilters = Boolean(
-    search || driveId || actorId || tagId || studio || year || onlineOnly || favoriteOnly || subtitleOnly || is4kOnly || watched !== 'all' || scrapeStatus,
+    search || driveId || actorId || tagId || studio || year || onlineOnly || favoriteOnly || subtitleOnly || ltxOnly || uncensoredOnly || is4kOnly || watched !== 'all' || scrapeStatus,
   );
 
+  const goHomeLibrary = useCallback(() => {
+    setDriveId('');
+    setSelectedActor(null);
+    setViewingActorId(null);
+    setActiveMovie(null);
+    setTab('library');
+    setPage(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const totalPages = Math.max(1, Math.ceil(totalMovies / 48));
+  const isLightMode = Boolean(getBaseBgTheme(themeConfig.bg).isLight);
+  const pageKey =
+    tab === 'actors' && viewingActorId
+      ? `actor-detail:${viewingActorId}`
+      : tab === 'library'
+        ? `library:${driveId || 'all'}`
+        : tab;
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pageKey]);
+
+  const renderNavBar = () => (
+    <motion.span
+      layoutId="sidebar-active-bar"
+      className="nav-active-bar"
+      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+    />
+  );
 
   return (
-    <div className="app-shell">
-      {/* Desktop Sidebar */}
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">JS</div>
-          <div>
-            <div className="brand-title">JAV Shelf</div>
-            <div className="brand-sub">本地影库 · 局域网影院</div>
+    <div className="app-frame">
+      <TitleBar
+        themeConfig={themeConfig}
+        onChangeTheme={handleChangeTheme}
+        onToggleDayNight={handleToggleDayNight}
+        onGoHome={goHomeLibrary}
+      />
+      <div className="app-shell">
+        {/* Desktop Sidebar */}
+        <aside className="sidebar">
+          <div className="brand-wrap">
+            <button type="button" className="brand brand-clickable" onClick={goHomeLibrary} title="返回全部影片">
+              <AppLogo size={38} className="brand-logo" />
+              <div style={{ textAlign: 'left' }}>
+                <div className="brand-title">JAV Shelf</div>
+                <div className="brand-sub">本地影库 · 局域网影院</div>
+              </div>
+            </button>
           </div>
-        </div>
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
           <button
-            className={`nav-item ${tab === 'library' && !driveId ? 'active' : ''}`}
+            className={`nav-item ${tab === 'library' && !driveId && !selectedActor ? 'active' : ''}`}
             onClick={() => {
               setDriveId('');
+              setSelectedActor(null);
               setTab('library');
+              setPage(1);
             }}
           >
+            {tab === 'library' && !driveId && !selectedActor && renderNavBar()}
             <Film size={17} />
             <span>全部影片</span>
             <span className="nav-badge">{stats?.totalMovies ?? 0}</span>
           </button>
 
-          <button className={`nav-item ${tab === 'actors' ? 'active' : ''}`} onClick={() => setTab('actors')}>
+          <button
+            className={`nav-item ${tab === 'actors' ? 'active' : ''}`}
+            onClick={() => {
+              setViewingActorId(null);
+              setTab('actors');
+            }}
+          >
+            {tab === 'actors' && renderNavBar()}
             <Users size={17} />
             <span>演员墙</span>
             <span className="nav-badge">{stats?.totalActors ?? 0}</span>
           </button>
 
           <button className={`nav-item ${tab === 'drives' ? 'active' : ''}`} onClick={() => setTab('drives')}>
+            {tab === 'drives' && renderNavBar()}
             <HardDrive size={17} />
             <span>硬盘管理</span>
             <span className="nav-badge">
@@ -260,6 +441,7 @@ export function App() {
           </button>
 
           <button className={`nav-item ${tab === 'scraper' ? 'active' : ''}`} onClick={() => setTab('scraper')}>
+            {tab === 'scraper' && renderNavBar()}
             <Sparkles size={17} />
             <span>刮削队列</span>
             {((stats?.pendingScrape ?? 0) + (stats?.failedScrape ?? 0)) > 0 && (
@@ -268,6 +450,7 @@ export function App() {
           </button>
 
           <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+            {tab === 'settings' && renderNavBar()}
             <Settings size={17} />
             <span>设置</span>
           </button>
@@ -289,6 +472,7 @@ export function App() {
               }}
               title={d.rootPath}
             >
+              {tab === 'library' && driveId === d.id && renderNavBar()}
               <span className={`status-dot ${d.isOnline ? 'online' : 'offline'}`} />
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
                 {d.name}
@@ -301,8 +485,18 @@ export function App() {
           )}
         </div>
 
-        {/* Footer LAN QR & Storage summary */}
-        <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {/* Footer LAN QR & Day/Night Switch & Storage summary */}
+        <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ width: '100%' }}
+            onClick={(e) => handleToggleDayNight({ x: e.clientX, y: e.clientY })}
+            title={isLightMode ? '切换至夜间模式' : '切换至日间模式'}
+          >
+            {isLightMode ? <Moon size={15} color="var(--accent)" /> : <Sun size={15} color="var(--accent)" />}
+            {isLightMode ? '切换夜间模式' : '切换日间模式'}
+          </button>
           <button className="btn btn-secondary" style={{ width: '100%' }} onClick={() => setShowLanModal(true)}>
             <QrCode size={15} color="var(--accent-amber)" />
             手机扫码观看
@@ -318,13 +512,24 @@ export function App() {
       <div className="main-area">
         {/* Mobile Header */}
         <header className="mobile-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <div className="brand-mark" style={{ width: 28, height: 28, fontSize: 11 }}>
-              JS
-            </div>
+          <button
+            type="button"
+            onClick={goHomeLibrary}
+            title="返回全部影片"
+            style={{ display: 'flex', alignItems: 'center', gap: 9 }}
+          >
+            <AppLogo size={28} />
             <span style={{ fontWeight: 700, fontSize: 15 }}>JAV Shelf</span>
-          </div>
+          </button>
           <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={(e) => handleToggleDayNight({ x: e.clientX, y: e.clientY })}
+              title={isLightMode ? '切换至夜间模式' : '切换至日间模式'}
+            >
+              {isLightMode ? <Moon size={15} color="var(--accent)" /> : <Sun size={15} color="var(--accent)" />}
+            </button>
             <button className="btn btn-ghost btn-sm" onClick={() => void loadMeta()}>
               <RefreshCw size={15} />
             </button>
@@ -335,8 +540,16 @@ export function App() {
         </header>
 
         {/* Sticky Filter Bar for Library Tab */}
-        {tab === 'library' && (
-          <div className="filter-bar">
+        <AnimatePresence initial={false}>
+          {tab === 'library' && (
+            <motion.div
+              key="library-filter-bar"
+              className="filter-bar"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            >
             <div className="filter-row">
               <div className="search-box">
                 <Search size={15} />
@@ -348,69 +561,90 @@ export function App() {
                 />
               </div>
 
-              <select
-                className="select"
+              <CustomSelect
                 value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value as typeof sortBy);
+                icon={<ArrowUpDown size={13} />}
+                menuMinWidth={160}
+                options={[
+                  { value: 'release_desc', label: '发行日期' },
+                  { value: 'added_desc', label: '最新入库' },
+                  { value: 'rating_desc', label: '评分最高' },
+                  { value: 'code_asc', label: '番号排序' },
+                  { value: 'size_desc', label: '文件体积' },
+                  { value: 'plays_desc', label: '常看优先' },
+                ]}
+                onChange={(val) => {
+                  setSortBy(val);
                   setPage(1);
                 }}
-              >
-                <option value="added_desc">最新入库</option>
-                <option value="release_desc">发行日期</option>
-                <option value="rating_desc">评分最高</option>
-                <option value="code_asc">番号排序</option>
-                <option value="size_desc">文件体积</option>
-                <option value="plays_desc">常看优先</option>
-              </select>
+              />
 
-              <select
-                className="select hide-mobile"
+              <CustomSelect
+                className="hide-mobile"
                 value={tagId}
-                onChange={(e) => {
-                  setTagId(e.target.value);
+                icon={<Tag size={13} />}
+                highlightWhenSet
+                menuMinWidth={230}
+                searchPlaceholder="搜索标签..."
+                style={{ minWidth: 132, maxWidth: 200 }}
+                options={[
+                  { value: '', label: '全部标签' },
+                  ...tags.map((t) => ({
+                    value: t.id,
+                    label: t.name,
+                    tag: t.kind === 'custom' ? '自定义' : undefined,
+                    badge: t.movieCount ?? 0,
+                  })),
+                ]}
+                onChange={(val) => {
+                  setTagId(val);
                   setPage(1);
                 }}
-              >
-                <option value="">全部标签</option>
-                {tags.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.kind === 'custom' ? `★ ${t.name}` : t.name} ({t.movieCount ?? 0})
-                  </option>
-                ))}
-              </select>
+              />
 
-              <select
-                className="select hide-mobile"
+              <CustomSelect
+                className="hide-mobile"
                 value={studio}
-                onChange={(e) => {
-                  setStudio(e.target.value);
+                icon={<Building2 size={13} />}
+                highlightWhenSet
+                menuMinWidth={230}
+                searchPlaceholder="搜索片商..."
+                style={{ minWidth: 132, maxWidth: 210 }}
+                options={[
+                  { value: '', label: '全部片商' },
+                  ...studios.map((s) => ({
+                    value: s.name,
+                    label: s.name,
+                    badge: s.count,
+                  })),
+                ]}
+                onChange={(val) => {
+                  setStudio(val);
                   setPage(1);
                 }}
-              >
-                <option value="">全部片商</option>
-                {studios.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name} ({s.count})
-                  </option>
-                ))}
-              </select>
+              />
 
-              <select
-                className="select hide-mobile"
+              <CustomSelect
+                className="hide-mobile"
                 value={year}
-                onChange={(e) => {
-                  setYear(e.target.value);
+                icon={<Calendar size={13} />}
+                highlightWhenSet
+                menuMinWidth={150}
+                searchPlaceholder="搜索年份..."
+                style={{ minWidth: 112 }}
+                options={[
+                  { value: '', label: '全部年份' },
+                  ...years.map((y) => ({
+                    value: String(y.year),
+                    label: `${y.year} 年`,
+                    badge: y.count,
+                  })),
+                ]}
+                onChange={(val) => {
+                  setYear(val);
                   setPage(1);
                 }}
-              >
-                <option value="">全部年份</option>
-                {years.map((y) => (
-                  <option key={y.year} value={String(y.year)}>
-                    {y.year} ({y.count})
-                  </option>
-                ))}
-              </select>
+              />
 
               <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
@@ -488,6 +722,24 @@ export function App() {
                 中字
               </button>
               <button
+                className={`chip ${ltxOnly ? 'active' : ''}`}
+                onClick={() => {
+                  setLtxOnly((v) => !v);
+                  setPage(1);
+                }}
+              >
+                LTX
+              </button>
+              <button
+                className={`chip ${uncensoredOnly ? 'active' : ''}`}
+                onClick={() => {
+                  setUncensoredOnly((v) => !v);
+                  setPage(1);
+                }}
+              >
+                无码/破解
+              </button>
+              <button
                 className={`chip ${is4kOnly ? 'active' : ''}`}
                 onClick={() => {
                   setIs4kOnly((v) => !v);
@@ -496,6 +748,21 @@ export function App() {
               >
                 4K
               </button>
+
+              {selectedActor && (
+                <button
+                  className="chip active"
+                  onClick={() => {
+                    setSelectedActor(null);
+                    setPage(1);
+                  }}
+                  title="点击取消该演员筛选"
+                >
+                  <Users size={12} />
+                  演员：{selectedActor.name}
+                  <X size={12} />
+                </button>
+              )}
 
               {hasActiveFilters && (
                 <button className="chip" style={{ color: 'var(--accent-crimson)' }} onClick={clearFilters}>
@@ -533,12 +800,66 @@ export function App() {
                 </button>
               </div>
             )}
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <main className="page-content">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={pageKey}
+              initial={{ opacity: 0, y: 14, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.992 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: 'transform, opacity' }}
+            >
           {tab === 'library' && (
             <>
+              {selectedActor && (
+                <div className="actor-filter-banner">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                    <div className="actor-filter-avatar">
+                      {mediaUrl(selectedActor.avatarPath) ? (
+                        <img
+                          src={mediaUrl(selectedActor.avatarPath)!}
+                          alt={selectedActor.name}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 20%' }}
+                        />
+                      ) : (
+                        <Users size={20} color="var(--accent-amber)" />
+                      )}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>当前按演员筛选</div>
+                      <div style={{ fontSize: 18, fontWeight: 700, display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                        <span>{selectedActor.name}</span>
+                        <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-secondary)' }}>
+                          共 {totalMovies} 部影片
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <button className="btn btn-secondary btn-sm" onClick={() => setTab('actors')}>
+                      <ArrowLeft size={14} />
+                      返回演员墙
+                    </button>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setSelectedActor(null);
+                        setPage(1);
+                      }}
+                    >
+                      <X size={14} />
+                      查看全部影片
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {loading ? (
                 <div style={{ padding: 64, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载影库...</div>
               ) : movies.length === 0 ? (
@@ -583,7 +904,7 @@ export function App() {
                             prev.includes(movie.id) ? prev.filter((id) => id !== movie.id) : [...prev, movie.id],
                           )
                         }
-                        onOpen={() => setActiveMovie({ movie })}
+                        onOpen={(rect) => openMovieWithRect(movie, rect)}
                         onQuickPlay={() => void handleQuickPlay(movie)}
                       />
                     ))}
@@ -615,15 +936,30 @@ export function App() {
             </>
           )}
 
-          {tab === 'actors' && (
-            <ActorWall
-              onSelectActor={(id) => {
-                setActorId(id);
-                setTab('library');
-                setPage(1);
-              }}
-            />
-          )}
+          {tab === 'actors' &&
+            (viewingActorId ? (
+              <ActorDetail
+                actorId={viewingActorId}
+                initialViewMode={viewMode}
+                onBack={() => setViewingActorId(null)}
+                onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
+                onQuickPlay={(m) => void handleQuickPlay(m)}
+                onNotify={notify}
+                onActorsChanged={() => {
+                  void loadMeta();
+                  void loadMovies();
+                }}
+                movieRefreshTick={movieRefreshTick}
+              />
+            ) : (
+              <ActorWall
+                onSelectActor={(actor) => {
+                  setViewingActorId(actor.id);
+                  setTab('actors');
+                }}
+                onNotify={notify}
+              />
+            ))}
 
           {tab === 'drives' && (
             <DrivesPanel
@@ -652,7 +988,16 @@ export function App() {
             />
           )}
 
-          {tab === 'settings' && <SettingsPanel onNotify={notify} />}
+          {tab === 'settings' && (
+            <SettingsPanel
+              themeConfig={themeConfig}
+              onChangeTheme={handleChangeTheme}
+              onToggleDayNight={handleToggleDayNight}
+              onNotify={notify}
+            />
+          )}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 
@@ -662,7 +1007,13 @@ export function App() {
           <Film size={20} />
           <span>影库</span>
         </button>
-        <button className={`mobile-nav-btn ${tab === 'actors' ? 'active' : ''}`} onClick={() => setTab('actors')}>
+        <button
+          className={`mobile-nav-btn ${tab === 'actors' ? 'active' : ''}`}
+          onClick={() => {
+            setViewingActorId(null);
+            setTab('actors');
+          }}
+        >
           <Users size={20} />
           <span>演员</span>
         </button>
@@ -681,29 +1032,33 @@ export function App() {
       </nav>
 
       {/* Modals */}
-      {activeMovie && (
-        <MovieDetail
-          movie={activeMovie.movie}
-          initialOpenWebPlayer={activeMovie.openWebPlayer}
-          onClose={() => setActiveMovie(null)}
-          onUpdated={handleMovieUpdated}
-          onFilterActor={(id) => {
-            setActorId(id);
-            setTab('library');
-            setPage(1);
-          }}
-          onFilterTag={(id) => {
-            setTagId(id);
-            setTab('library');
-            setPage(1);
-          }}
-          onNotify={notify}
-        />
-      )}
+      <AnimatePresence>
+        {activeMovie && (
+          <MovieDetail
+            key={activeMovie.movie.id}
+            movie={activeMovie.movie}
+            originRect={activeMovie.originRect}
+            initialOpenWebPlayer={activeMovie.openWebPlayer}
+            onClose={() => setActiveMovie(null)}
+            onUpdated={handleMovieUpdated}
+            onFilterActor={(actor) => {
+              setViewingActorId(actor.id);
+              setTab('actors');
+            }}
+            onFilterTag={(id) => {
+              setTagId(id);
+              setTab('library');
+              setPage(1);
+            }}
+            onNotify={notify}
+          />
+        )}
+      </AnimatePresence>
 
       {showLanModal && <LanConnectModal onClose={() => setShowLanModal(false)} onNotify={notify} />}
 
       {toast && <div className="toast">{toast}</div>}
+      </div>
     </div>
   );
 }

@@ -15,14 +15,53 @@ export interface ScrapedMetadata {
   fanartUrl?: string | null;
   extrafanartUrls: string[];
   actors: string[];
+  actorAvatars?: Record<string, string>;
   tags: string[];
   referer?: string;
 }
 
+export type SessionFetchText = (
+  url: string,
+  opts?: {
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+  },
+) => Promise<{ status: number; body: string }>;
+
+export type SessionDownloadBinary = (
+  url: string,
+  destPath: string,
+  opts?: {
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+  },
+) => Promise<boolean>;
+
+export type SessionFetchBuffer = (
+  url: string,
+  opts?: {
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+  },
+) => Promise<{ contentType: string; data: Buffer } | null>;
+
 export interface ScraperContext {
   proxyEnabled: boolean;
   proxyUrl: string;
+  javbusBaseUrl?: string;
+  javbusCookie?: string;
+  javdbBaseUrl?: string;
+  javdbCookie?: string;
   customScraperUrl: string;
+  javdbFetchText?: SessionFetchText;
+  javdbDownloadBinary?: SessionDownloadBinary;
+  javdbFetchBuffer?: SessionFetchBuffer;
 }
 
 export interface ScraperProvider {

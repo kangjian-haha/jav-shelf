@@ -1,46 +1,164 @@
-:root {
-  /* Warm Obsidian Film-Room Palette */
-  --bg-canvas: #0c0d10;
-  --bg-rail: #111317;
-  --bg-surface: #16181e;
-  --bg-surface-hover: #1e2129;
-  --bg-elevated: #222630;
-  --bg-overlay: rgba(8, 9, 12, 0.84);
+:root,
+:root[data-bg='obsidian'] {
+  /* Pure Obsidian (Default Base) */
+  --bg-canvas: #09090b;
+  --bg-rail: #111114;
+  --bg-titlebar: #0d0d10;
+  --bg-surface: #18181c;
+  --bg-surface-hover: #212127;
+  --bg-elevated: #27272f;
+  --bg-header-glass: rgba(9, 9, 11, 0.85);
+  --bg-overlay: rgba(4, 4, 6, 0.86);
 
-  /* Hairlines & Elevation */
-  --border-subtle: rgba(243, 239, 230, 0.07);
-  --border-default: rgba(243, 239, 230, 0.13);
-  --border-strong: rgba(224, 164, 88, 0.35);
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(244, 114, 182, 0.38);
 
-  /* Typography Colors */
-  --text-primary: #f3efe6;
-  --text-secondary: #a7a39a;
-  --text-muted: #6e6c66;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
 
-  /* Curated Warm Accents (Amber Gold, Coral Crimson, Sage Emerald) */
-  --accent-amber: #e0a458;
-  --accent-amber-hover: #ebb772;
-  --accent-amber-soft: rgba(224, 164, 88, 0.14);
-  --accent-crimson: #df5b57;
-  --accent-crimson-soft: rgba(223, 91, 87, 0.16);
-  --accent-emerald: #4fb477;
-  --accent-emerald-soft: rgba(79, 180, 119, 0.16);
-  --accent-sky: #6ea8d8;
-  --accent-sky-soft: rgba(110, 168, 216, 0.15);
+  /* Sakura Rose Accent Defaults (overridden live by applyThemeConfig) */
+  --accent: #f472b6;
+  --accent-hover: #f68bc3;
+  --accent-deep: #af5283;
+  --accent-soft: rgba(244, 114, 182, 0.15);
+  --accent-ring: rgba(244, 114, 182, 0.34);
+  --accent-contrast: #0e1118;
+  --accent-glow-1: rgba(244, 114, 182, 0.11);
+  --accent-glow-2: rgba(244, 114, 182, 0.05);
+
+  /* Backwards-compatible aliases */
+  --accent-amber: var(--accent);
+  --accent-amber-hover: var(--accent-hover);
+  --accent-amber-soft: var(--accent-soft);
+
+  /* Semantic Status Colors */
+  --accent-crimson: #f06565;
+  --accent-crimson-soft: rgba(240, 101, 101, 0.16);
+  --accent-emerald: #34d399;
+  --accent-emerald-soft: rgba(52, 211, 153, 0.15);
+  --accent-sky: #38bdf8;
+  --accent-sky-soft: rgba(56, 189, 248, 0.16);
 
   /* Typography */
   --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Radii & Shadows */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
-  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.38);
-  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.68);
+  --radius-sm: 7px;
+  --radius-md: 11px;
+  --radius-lg: 15px;
+  --radius-xl: 20px;
+  --shadow-card: 0 12px 30px rgba(0, 0, 0, 0.44);
+  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.72);
 
   /* Layout */
-  --sidebar-width: 248px;
+  --titlebar-height: 0px;
+  --sidebar-width: 252px;
   --mobile-nav-height: 64px;
+}
+
+:root.electron-app {
+  --titlebar-height: 36px;
+}
+
+:root[data-bg='midnight'] {
+  --bg-canvas: #0a0c13;
+  --bg-rail: #0f121c;
+  --bg-titlebar: #0c0f18;
+  --bg-surface: #151926;
+  --bg-surface-hover: #1d2233;
+  --bg-elevated: #22283c;
+  --bg-header-glass: rgba(10, 12, 19, 0.84);
+  --bg-overlay: rgba(6, 8, 14, 0.84);
+
+  --border-subtle: rgba(226, 232, 255, 0.075);
+  --border-default: rgba(226, 232, 255, 0.135);
+
+  --text-primary: #eef1f9;
+  --text-secondary: #a1a9c0;
+  --text-muted: #6b748f;
+}
+
+:root[data-bg='slate'] {
+  --bg-canvas: #11151c;
+  --bg-rail: #161b24;
+  --bg-titlebar: #131820;
+  --bg-surface: #1e2531;
+  --bg-surface-hover: #273040;
+  --bg-elevated: #2d3749;
+  --bg-header-glass: rgba(17, 21, 28, 0.86);
+  --bg-overlay: rgba(10, 13, 18, 0.84);
+
+  --border-subtle: rgba(226, 232, 240, 0.085);
+  --border-default: rgba(226, 232, 240, 0.15);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #a7b4c7;
+  --text-muted: #75849c;
+}
+
+:root[data-bg='warm'] {
+  --bg-canvas: #100e0d;
+  --bg-rail: #161311;
+  --bg-titlebar: #13100e;
+  --bg-surface: #1f1b18;
+  --bg-surface-hover: #292420;
+  --bg-elevated: #302a25;
+  --bg-header-glass: rgba(16, 14, 13, 0.86);
+  --bg-overlay: rgba(10, 8, 7, 0.85);
+
+  --border-subtle: rgba(245, 237, 226, 0.08);
+  --border-default: rgba(245, 237, 226, 0.14);
+
+  --text-primary: #f5efe7;
+  --text-secondary: #b0a69b;
+  --text-muted: #7b7268;
+}
+
+:root[data-bg='ocean'] {
+  --bg-canvas: #081016;
+  --bg-rail: #0d1821;
+  --bg-titlebar: #0a141c;
+  --bg-surface: #13222e;
+  --bg-surface-hover: #1a2d3d;
+  --bg-elevated: #20374a;
+  --bg-header-glass: rgba(8, 16, 22, 0.85);
+  --bg-overlay: rgba(4, 10, 15, 0.85);
+
+  --border-subtle: rgba(214, 240, 255, 0.08);
+  --border-default: rgba(214, 240, 255, 0.145);
+
+  --text-primary: #ecf5fa;
+  --text-secondary: #98b2c4;
+  --text-muted: #627d91;
+}
+
+:root[data-bg='paper'] {
+  --bg-canvas: #f3f5f9;
+  --bg-rail: #ffffff;
+  --bg-titlebar: #eaeef5;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #eef2f8;
+  --bg-elevated: #ffffff;
+  --bg-header-glass: rgba(243, 245, 249, 0.88);
+  --bg-overlay: rgba(15, 23, 42, 0.45);
+
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-default: rgba(15, 23, 42, 0.14);
+
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+
+  --accent-crimson: #dc2626;
+  --accent-crimson-soft: rgba(220, 38, 38, 0.12);
+  --accent-emerald: #059669;
+  --accent-emerald-soft: rgba(5, 150, 105, 0.12);
+  --accent-sky: #0284c7;
+  --accent-sky-soft: rgba(2, 132, 199, 0.12);
+
+  --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --shadow-modal: 0 24px 60px rgba(15, 23, 42, 0.22);
 }

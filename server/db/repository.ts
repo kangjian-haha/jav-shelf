@@ -51,6 +51,55 @@ export interface ActorRecord {
   avatarPath: string | null;
   movieCount: number;
   samplePoster: string | null;
+  birthday: string | null;
+  heightCm: number | null;
+  cup: string | null;
+  measurements: string | null;
+  birthplace: string | null;
+  bloodType: string | null;
+  debutYear: string | null;
+  hobbies: string | null;
+  bio: string | null;
+  javbusUrl: string | null;
+  wikiUrl: string | null;
+  profileUpdatedAt: string | null;
+}
+
+export interface ActorProfilePatch {
+  name?: string;
+  aliases?: string[];
+  birthday?: string | null;
+  heightCm?: number | null;
+  cup?: string | null;
+  measurements?: string | null;
+  birthplace?: string | null;
+  bloodType?: string | null;
+  debutYear?: string | null;
+  hobbies?: string | null;
+  bio?: string | null;
+  javbusUrl?: string | null;
+  wikiUrl?: string | null;
+  profileUpdatedAt?: string | null;
+}
+
+export function normalizeActorLookupKey(raw: string): string {
+  return raw.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+}
+
+export function dedupeActorAliases(canonicalName: string, aliases: string[]): string[] {
+  const canonicalKey = normalizeActorLookupKey(canonicalName);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of aliases) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = normalizeActorLookupKey(trimmed);
+    if (!key || key === canonicalKey || seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= 30) break;
+  }
+  return out;
 }
 
 export interface MovieSummary {
@@ -75,6 +124,7 @@ export interface MovieSummary {
   hasSubtitle: boolean;
   isUncensored: boolean;
   is4k: boolean;
+  isLtx: boolean;
   resolution: string | null;
   totalSizeBytes: number;
   posterPath: string | null;
@@ -106,7 +156,9 @@ export interface MovieQueryOptions {
   watched?: 'all' | 'watched' | 'unwatched';
   favoriteOnly?: boolean;
   subtitleOnly?: boolean;
+  uncensoredOnly?: boolean;
   is4kOnly?: boolean;
+  ltxOnly?: boolean;
   scrapeStatus?: string;
   sortBy?: 'added_desc' | 'release_desc' | 'rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc';
   page?: number;
@@ -322,6 +374,7 @@ export class LibraryRepository {
     hasSubtitle?: boolean;
     isUncensored?: boolean;
     is4k?: boolean;
+    isLtx?: boolean;
     resolution?: string | null;
     durationSec?: number | null;
     totalSizeBytes?: number;
@@ -332,9 +385,9 @@ export class LibraryRepository {
     this.db
       .prepare(
         `INSERT INTO movies (
-          id, code, raw_code, title, drive_id, has_subtitle, is_uncensored, is_4k,
+          id, code, raw_code, title, drive_id, has_subtitle, is_uncensored, is_4k, is_ltx,
           resolution, duration_sec, total_size_bytes, scrape_status, added_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -345,6 +398,7 @@ export class LibraryRepository {
         input.hasSubtitle ? 1 : 0,
         input.isUncensored ? 1 : 0,
         input.is4k ? 1 : 0,
+        input.isLtx ? 1 : 0,
         input.resolution ?? null,
         input.durationSec ?? null,
         input.totalSizeBytes ?? 0,
@@ -512,6 +566,7 @@ export class LibraryRepository {
       hasSubtitle?: boolean;
       isUncensored?: boolean;
       is4k?: boolean;
+      isLtx?: boolean;
       posterPath?: string | null;
       fanartPath?: string | null;
       extrafanart?: string[];
@@ -548,6 +603,7 @@ export class LibraryRepository {
     if (patch.hasSubtitle !== undefined) add('has_subtitle', patch.hasSubtitle ? 1 : 0);
     if (patch.isUncensored !== undefined) add('is_uncensored', patch.isUncensored ? 1 : 0);
     if (patch.is4k !== undefined) add('is_4k', patch.is4k ? 1 : 0);
+    if (patch.isLtx !== undefined) add('is_ltx', patch.isLtx ? 1 : 0);
     if (patch.posterPath !== undefined) add('poster_path', patch.posterPath);
     if (patch.fanartPath !== undefined) add('fanart_path', patch.fanartPath);
     if (patch.extrafanart !== undefined) add('extrafanart_json', JSON.stringify(patch.extrafanart));
@@ -587,9 +643,51 @@ export class LibraryRepository {
     return this.getMovie(movieId);
   }
 
+  findActorIdByNameOrAlias(rawName: string, excludeActorId?: string): string | null {
+    const trimmed = rawName.trim();
+    const targetKey = normalizeActorLookupKey(trimmed);
+    if (!targetKey) return null;
+
+    const exact = this.db
+      .prepare('SELECT id FROM actors WHERE name = ?')
+      .get(trimmed) as { id: string } | undefined;
+    if (exact && exact.id !== excludeActorId) {
+      return exact.id;
+    }
+
+    const rows = this.db
+      .prepare('SELECT id, name, aliases_json FROM actors')
+      .all() as { id: string; name: string; aliases_json: string }[];
+
+    for (const row of rows) {
+      if (row.id === excludeActorId) continue;
+      if (normalizeActorLookupKey(row.name) === targetKey) {
+        return row.id;
+      }
+      const aliases = safeJsonArray(row.aliases_json);
+      if (aliases.some((a) => normalizeActorLookupKey(a) === targetKey)) {
+        return row.id;
+      }
+    }
+    return null;
+  }
+
+  findActorConflicts(actorId: string, candidateNames: string[]): ActorRecord[] {
+    const conflictIds = new Set<string>();
+    for (const raw of candidateNames) {
+      const hitId = this.findActorIdByNameOrAlias(raw, actorId);
+      if (hitId) conflictIds.add(hitId);
+    }
+    const out: ActorRecord[] = [];
+    for (const id of conflictIds) {
+      const rec = this.getActor(id);
+      if (rec) out.push(rec);
+    }
+    return out;
+  }
+
   setMovieActors(movieId: string, actorNames: string[]): void {
     this.db.prepare('DELETE FROM movie_actors WHERE movie_id = ?').run(movieId);
-    const findActor = this.db.prepare('SELECT id FROM actors WHERE name = ?');
     const insertActor = this.db.prepare(
       'INSERT INTO actors (id, name, created_at) VALUES (?, ?, ?)',
     );
@@ -601,13 +699,12 @@ export class LibraryRepository {
     for (const raw of actorNames) {
       const name = raw.trim();
       if (!name) continue;
-      let actor = findActor.get(name) as { id: string } | undefined;
-      if (!actor) {
-        const newId = crypto.randomUUID();
-        insertActor.run(newId, name, now);
-        actor = { id: newId };
+      let actorId = this.findActorIdByNameOrAlias(name);
+      if (!actorId) {
+        actorId = crypto.randomUUID();
+        insertActor.run(actorId, name, now);
       }
-      linkActor.run(movieId, actor.id);
+      linkActor.run(movieId, actorId);
     }
   }
 
@@ -711,6 +808,8 @@ export class LibraryRepository {
     const rows = this.db
       .prepare(
         `SELECT a.id, a.name, a.aliases_json, a.avatar_path,
+                a.birthday, a.height_cm, a.cup, a.measurements, a.birthplace,
+                a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.wiki_url, a.profile_updated_at,
                 COUNT(DISTINCT ma.movie_id) AS movie_count,
                 (SELECT m.poster_path FROM movies m
                  JOIN movie_actors ma2 ON ma2.movie_id = m.id
@@ -724,14 +823,220 @@ export class LibraryRepository {
       )
       .all(...params) as SqlRow[];
 
-    return rows.map((r) => ({
+    return rows.map((r) => this.mapActor(r));
+  }
+
+  private mapActor(r: SqlRow): ActorRecord {
+    return {
       id: String(r.id),
       name: String(r.name),
       aliases: safeJsonArray(r.aliases_json),
       avatarPath: r.avatar_path ? String(r.avatar_path) : null,
       movieCount: Number(r.movie_count ?? 0),
       samplePoster: r.sample_poster ? String(r.sample_poster) : null,
-    }));
+      birthday: r.birthday ? String(r.birthday) : null,
+      heightCm: r.height_cm != null ? Number(r.height_cm) : null,
+      cup: r.cup ? String(r.cup) : null,
+      measurements: r.measurements ? String(r.measurements) : null,
+      birthplace: r.birthplace ? String(r.birthplace) : null,
+      bloodType: r.blood_type ? String(r.blood_type) : null,
+      debutYear: r.debut_year ? String(r.debut_year) : null,
+      hobbies: r.hobbies ? String(r.hobbies) : null,
+      bio: r.bio ? String(r.bio) : null,
+      javbusUrl: r.javbus_url ? String(r.javbus_url) : null,
+      wikiUrl: r.wiki_url ? String(r.wiki_url) : null,
+      profileUpdatedAt: r.profile_updated_at ? String(r.profile_updated_at) : null,
+    };
+  }
+
+  getActor(actorId: string): ActorRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT a.id, a.name, a.aliases_json, a.avatar_path,
+                a.birthday, a.height_cm, a.cup, a.measurements, a.birthplace,
+                a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.wiki_url, a.profile_updated_at,
+                COUNT(DISTINCT ma.movie_id) AS movie_count,
+                (SELECT m.poster_path FROM movies m
+                 JOIN movie_actors ma2 ON ma2.movie_id = m.id
+                 WHERE ma2.actor_id = a.id AND m.poster_path IS NOT NULL
+                 ORDER BY m.release_date DESC LIMIT 1) AS sample_poster
+         FROM actors a
+         LEFT JOIN movie_actors ma ON ma.actor_id = a.id
+         WHERE a.id = ?
+         GROUP BY a.id`,
+      )
+      .get(actorId) as SqlRow | undefined;
+    return row ? this.mapActor(row) : null;
+  }
+
+  updateActorProfile(actorId: string, patch: ActorProfilePatch): ActorRecord | null {
+    const existing = this.getActor(actorId);
+    if (!existing) return null;
+
+    const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+    if (!nextName) {
+      throw new Error('演员主名不能为空');
+    }
+
+    const sets: string[] = [];
+    const params: (string | number | null)[] = [];
+    const add = (col: string, val: string | number | null) => {
+      sets.push(`${col} = ?`);
+      params.push(val);
+    };
+
+    if (patch.name !== undefined && nextName !== existing.name) {
+      add('name', nextName);
+    }
+
+    if (patch.aliases !== undefined || (patch.name !== undefined && nextName !== existing.name)) {
+      const rawAliases = patch.aliases ?? existing.aliases;
+      const cleaned = dedupeActorAliases(nextName, rawAliases);
+      add('aliases_json', JSON.stringify(cleaned));
+    }
+
+    if (patch.birthday !== undefined) add('birthday', patch.birthday);
+    if (patch.heightCm !== undefined) add('height_cm', patch.heightCm);
+    if (patch.cup !== undefined) add('cup', patch.cup);
+    if (patch.measurements !== undefined) add('measurements', patch.measurements);
+    if (patch.birthplace !== undefined) add('birthplace', patch.birthplace);
+    if (patch.bloodType !== undefined) add('blood_type', patch.bloodType);
+    if (patch.debutYear !== undefined) add('debut_year', patch.debutYear);
+    if (patch.hobbies !== undefined) add('hobbies', patch.hobbies);
+    if (patch.bio !== undefined) add('bio', patch.bio);
+    if (patch.javbusUrl !== undefined) add('javbus_url', patch.javbusUrl);
+    if (patch.wikiUrl !== undefined) add('wiki_url', patch.wikiUrl);
+    if (patch.profileUpdatedAt !== undefined) add('profile_updated_at', patch.profileUpdatedAt);
+
+    if (sets.length > 0) {
+      params.push(actorId);
+      this.db.prepare(`UPDATE actors SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+    }
+    return this.getActor(actorId);
+  }
+
+  mergeActors(
+    targetActorId: string,
+    sourceActorIds: string[],
+  ): { target: ActorRecord; mergedCount: number; movedMoviesCount: number } {
+    const target = this.getActor(targetActorId);
+    if (!target) {
+      throw new Error('目标保留演员不存在');
+    }
+
+    const uniqueSourceIds = Array.from(
+      new Set(sourceActorIds.map((id) => id.trim()).filter((id) => id && id !== targetActorId)),
+    );
+    if (uniqueSourceIds.length === 0) {
+      throw new Error('请至少选择一位需要合并的重复演员');
+    }
+
+    const sources: ActorRecord[] = [];
+    for (const sid of uniqueSourceIds) {
+      const s = this.getActor(sid);
+      if (s) sources.push(s);
+    }
+    if (sources.length === 0) {
+      throw new Error('未找到可合并的演员记录');
+    }
+
+    const mergedAliases = dedupeActorAliases(target.name, [
+      ...target.aliases,
+      ...sources.flatMap((s) => [s.name, ...s.aliases]),
+    ]);
+
+    const firstNonEmpty = <K extends keyof ActorRecord>(key: K): ActorRecord[K] => {
+      if (target[key]) return target[key];
+      for (const s of sources) {
+        if (s[key]) return s[key];
+      }
+      return target[key];
+    };
+
+    let movedMoviesCount = 0;
+    this.db.exec('BEGIN');
+    try {
+      const insertLink = this.db.prepare(
+        `INSERT OR IGNORE INTO movie_actors (movie_id, actor_id)
+         SELECT movie_id, ? FROM movie_actors WHERE actor_id = ?`,
+      );
+      const deleteActor = this.db.prepare('DELETE FROM actors WHERE id = ?');
+
+      for (const src of sources) {
+        const res = insertLink.run(targetActorId, src.id);
+        movedMoviesCount += Number(res.changes ?? 0);
+        deleteActor.run(src.id);
+      }
+
+      this.db
+        .prepare(
+          `UPDATE actors
+           SET aliases_json = ?,
+               avatar_path = ?,
+               birthday = ?,
+               height_cm = ?,
+               cup = ?,
+               measurements = ?,
+               birthplace = ?,
+               blood_type = ?,
+               debut_year = ?,
+               hobbies = ?,
+               bio = ?,
+               javbus_url = ?,
+               wiki_url = ?
+           WHERE id = ?`,
+        )
+        .run(
+          JSON.stringify(mergedAliases),
+          firstNonEmpty('avatarPath') ?? null,
+          firstNonEmpty('birthday') ?? null,
+          firstNonEmpty('heightCm') ?? null,
+          firstNonEmpty('cup') ?? null,
+          firstNonEmpty('measurements') ?? null,
+          firstNonEmpty('birthplace') ?? null,
+          firstNonEmpty('bloodType') ?? null,
+          firstNonEmpty('debutYear') ?? null,
+          firstNonEmpty('hobbies') ?? null,
+          firstNonEmpty('bio') ?? null,
+          firstNonEmpty('javbusUrl') ?? null,
+          firstNonEmpty('wikiUrl') ?? null,
+          targetActorId,
+        );
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const updated = this.getActor(targetActorId);
+    if (!updated) {
+      throw new Error('合并后读取演员信息失败');
+    }
+    return {
+      target: updated,
+      mergedCount: sources.length,
+      movedMoviesCount,
+    };
+  }
+
+  getActorByName(name: string): { id: string; name: string; aliases: string[]; avatarPath: string | null } | null {
+    const id = this.findActorIdByNameOrAlias(name);
+    if (!id) return null;
+    const row = this.db
+      .prepare('SELECT id, name, aliases_json, avatar_path FROM actors WHERE id = ?')
+      .get(id) as SqlRow | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      name: String(row.name),
+      aliases: safeJsonArray(row.aliases_json),
+      avatarPath: row.avatar_path ? String(row.avatar_path) : null,
+    };
+  }
+
+  updateActorAvatar(actorId: string, avatarPath: string | null): void {
+    this.db.prepare('UPDATE actors SET avatar_path = ? WHERE id = ?').run(avatarPath, actorId);
   }
 
   listStudios(): { name: string; count: number }[] {
@@ -808,8 +1113,14 @@ export class LibraryRepository {
     if (opts.subtitleOnly) {
       conditions.push('m.has_subtitle = 1');
     }
+    if (opts.uncensoredOnly) {
+      conditions.push('m.is_uncensored = 1');
+    }
     if (opts.is4kOnly) {
       conditions.push('m.is_4k = 1');
+    }
+    if (opts.ltxOnly) {
+      conditions.push('m.is_ltx = 1');
     }
     if (opts.scrapeStatus) {
       conditions.push('m.scrape_status = ?');
@@ -819,7 +1130,7 @@ export class LibraryRepository {
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const orderMap: Record<NonNullable<MovieQueryOptions['sortBy']>, string> = {
       added_desc: 'm.added_at DESC',
-      release_desc: 'COALESCE(m.release_date, "") DESC, m.added_at DESC',
+      release_desc: "COALESCE(m.release_date, '') DESC, m.added_at DESC",
       rating_desc: 'm.rating DESC, m.added_at DESC',
       code_asc: 'm.code ASC',
       size_desc: 'm.total_size_bytes DESC',
@@ -976,6 +1287,7 @@ export class LibraryRepository {
       hasSubtitle: Boolean(row.has_subtitle),
       isUncensored: Boolean(row.is_uncensored),
       is4k: Boolean(row.is_4k),
+      isLtx: Boolean(row.is_ltx),
       resolution: row.resolution ? String(row.resolution) : null,
       totalSizeBytes: Number(row.total_size_bytes ?? 0),
       posterPath: row.poster_path ? String(row.poster_path) : null,

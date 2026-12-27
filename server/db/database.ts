@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { parseVideoFilename } from '../scanner/codeParser.js';
 
 export interface AppSettings {
   playerMode: 'potplayer' | 'mpv' | 'vlc' | 'system' | 'browser';
@@ -9,6 +11,10 @@ export interface AppSettings {
   proxyUrl: string;
   scraperOrder: string[];
   scraperDelayMs: number;
+  javbusBaseUrl: string;
+  javbusCookie: string;
+  javdbBaseUrl: string;
+  javdbCookie: string;
   customScraperUrl: string;
   lanEnabled: boolean;
   lanPort: number;
@@ -16,6 +22,9 @@ export interface AppSettings {
   ffprobePath: string;
   autoScrapeOnScan: boolean;
   autoThumbnailFallback: boolean;
+  theme: string;
+  themeBg: string;
+  themeAccent: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -27,6 +36,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   proxyUrl: 'http://127.0.0.1:7890',
   scraperOrder: ['javbus', 'javdb', 'custom'],
   scraperDelayMs: 1200,
+  javbusBaseUrl: 'https://www.javbus.com',
+  javbusCookie: '',
+  javdbBaseUrl: 'https://javdb.com',
+  javdbCookie: '',
   customScraperUrl: '',
   lanEnabled: true,
   lanPort: 9821,
@@ -34,6 +47,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ffprobePath: 'ffprobe',
   autoScrapeOnScan: true,
   autoThumbnailFallback: true,
+  theme: 'rose',
+  themeBg: 'obsidian',
+  themeAccent: 'rose',
 };
 
 export function openDatabase(dbPath: string): DatabaseSync {
@@ -83,6 +99,7 @@ function migrateSchema(db: DatabaseSync): void {
       has_subtitle INTEGER NOT NULL DEFAULT 0,
       is_uncensored INTEGER NOT NULL DEFAULT 0,
       is_4k INTEGER NOT NULL DEFAULT 0,
+      is_ltx INTEGER NOT NULL DEFAULT 0,
       resolution TEXT,
       total_size_bytes INTEGER NOT NULL DEFAULT 0,
       poster_path TEXT,
@@ -166,4 +183,66 @@ function migrateSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_movie_actors_actor ON movie_actors(actor_id);
     CREATE INDEX IF NOT EXISTS idx_movie_tags_tag ON movie_tags(tag_id);
   `);
+
+  // Incremental schema migrations for existing databases
+  const movieCols = db.prepare('PRAGMA table_info(movies)').all() as { name: string }[];
+  if (!movieCols.some((c) => c.name === 'is_ltx')) {
+    db.exec('ALTER TABLE movies ADD COLUMN is_ltx INTEGER NOT NULL DEFAULT 0;');
+  }
+
+  const actorCols = new Set(
+    (db.prepare('PRAGMA table_info(actors)').all() as { name: string }[]).map((c) => c.name),
+  );
+  const actorMigrations: [string, string][] = [
+    ['birthday', 'TEXT'],
+    ['height_cm', 'INTEGER'],
+    ['cup', 'TEXT'],
+    ['measurements', 'TEXT'],
+    ['birthplace', 'TEXT'],
+    ['blood_type', 'TEXT'],
+    ['debut_year', 'TEXT'],
+    ['hobbies', 'TEXT'],
+    ['bio', 'TEXT'],
+    ['javbus_url', 'TEXT'],
+    ['wiki_url', 'TEXT'],
+    ['profile_updated_at', 'TEXT'],
+  ];
+  for (const [col, type] of actorMigrations) {
+    if (!actorCols.has(col)) {
+      db.exec(`ALTER TABLE actors ADD COLUMN ${col} ${type};`);
+    }
+  }
+
+  // Backfill is_ltx and newly recognized uncensored/restored markers for existing movies
+  const candidateFiles = db
+    .prepare(
+      `SELECT mf.movie_id, mf.file_name, mf.relative_path, m.is_ltx, m.is_uncensored
+       FROM movie_files mf
+       JOIN movies m ON m.id = mf.movie_id
+       WHERE (m.is_ltx = 0 AND (mf.file_name LIKE '%ltx%' OR mf.relative_path LIKE '%ltx%'))
+          OR (m.is_uncensored = 0 AND (
+                mf.file_name LIKE '%restored%' OR mf.relative_path LIKE '%restored%'
+                OR mf.file_name LIKE '%wm%' OR mf.relative_path LIKE '%wm%'
+             ))`,
+    )
+    .all() as { movie_id: string; file_name: string; relative_path: string; is_ltx: number; is_uncensored: number }[];
+
+  if (candidateFiles.length > 0) {
+    const markLtx = db.prepare('UPDATE movies SET is_ltx = 1 WHERE id = ?');
+    const markUnc = db.prepare('UPDATE movies SET is_uncensored = 1 WHERE id = ?');
+    const markedLtx = new Set<string>();
+    const markedUnc = new Set<string>();
+    for (const row of candidateFiles) {
+      const parentDir = path.basename(path.dirname(row.relative_path));
+      const parsed = parseVideoFilename(row.file_name, parentDir === '.' ? '' : parentDir);
+      if (parsed.isLtx && !row.is_ltx && !markedLtx.has(row.movie_id)) {
+        markLtx.run(row.movie_id);
+        markedLtx.add(row.movie_id);
+      }
+      if (parsed.isUncensored && !row.is_uncensored && !markedUnc.has(row.movie_id)) {
+        markUnc.run(row.movie_id);
+        markedUnc.add(row.movie_id);
+      }
+    }
+  }
 }

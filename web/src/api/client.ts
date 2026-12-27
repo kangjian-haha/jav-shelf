@@ -1,4 +1,7 @@
 import type {
+  ActorAvatarCandidate,
+  ActorAvatarSyncStatus,
+  ActorDetailResponse,
   ActorRecord,
   AppSettings,
   DriveRecord,
@@ -6,6 +9,7 @@ import type {
   LibraryStats,
   MovieSummary,
   ScanProgress,
+  ScrapedMetadataPreview,
   ScrapeQueueStatus,
   StorageInfo,
   TagRecord,
@@ -26,6 +30,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export function mediaUrl(relPath: string | null | undefined): string | null {
   if (!relPath) return null;
   return `/media/${relPath.replace(/^\/+/, '')}`;
+}
+
+export function previewImageUrl(url: string, source?: string): string {
+  const params = new URLSearchParams({ url });
+  if (source) params.set('source', source);
+  return `/api/scraper/preview-image?${params.toString()}`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -99,10 +109,37 @@ export const api = {
       body: JSON.stringify({ fileId }),
     }),
 
-  rescrapeMovie: (id: string, code?: string) =>
+  rescrapeMovie: (id: string, code?: string, provider?: string) =>
     request<{ ok: boolean; error?: string; movie: MovieSummary }>(`/api/movies/${id}/rescrape`, {
       method: 'POST',
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, provider }),
+    }),
+
+  previewScrapeMovie: (id: string, code: string, provider: string) =>
+    request<{ ok: boolean; error?: string; metadata?: ScrapedMetadataPreview; triedProviders: string[] }>(
+      `/api/movies/${id}/scrape-preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ code, provider }),
+      },
+    ),
+
+  applyScrapedMovie: (id: string, metadata: ScrapedMetadataPreview) =>
+    request<{ ok: boolean; error?: string; movie: MovieSummary }>(`/api/movies/${id}/scrape-apply`, {
+      method: 'POST',
+      body: JSON.stringify({ metadata }),
+    }),
+
+  testScraperProvider: (body: {
+    provider: string;
+    baseUrl?: string;
+    cookie?: string;
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+  }) =>
+    request<{ ok: boolean; status?: number; latencyMs: number; message: string }>('/api/scraper/test-provider', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 
   addMovieTag: (id: string, name: string) =>
@@ -164,6 +201,91 @@ export const api = {
 
   listActors: (search?: string) =>
     request<ActorRecord[]>(`/api/actors${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+
+  getActorDetail: (id: string) =>
+    request<ActorDetailResponse>(`/api/actors/${id}`),
+
+  fetchActorProfile: (id: string) =>
+    request<{
+      ok: boolean;
+      actor: ActorRecord | null;
+      sources: string[];
+      externalLinks: { javbusUrl: string; javdbUrl: string; wikiUrl: string | null };
+    }>(`/api/actors/${id}/fetch-profile`, {
+      method: 'POST',
+      body: '{}',
+    }),
+
+  getActorAvatarCandidates: (id: string, refresh = false) =>
+    request<{ candidates: ActorAvatarCandidate[]; total: number }>(
+      `/api/actors/${id}/avatar-candidates${refresh ? '?refresh=1' : ''}`,
+    ),
+
+  applyActorAvatar: (
+    id: string,
+    payload: { url?: string; source?: string; referer?: string; dataUrl?: string },
+  ) =>
+    request<{ ok: boolean; actor: ActorRecord }>(`/api/actors/${id}/avatar`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateActor: async (
+    id: string,
+    patch: {
+      name?: string;
+      aliases?: string[];
+      birthday?: string | null;
+      heightCm?: number | null;
+      cup?: string | null;
+      measurements?: string | null;
+      birthplace?: string | null;
+      bloodType?: string | null;
+      debutYear?: string | null;
+      hobbies?: string | null;
+      bio?: string | null;
+    },
+  ): Promise<
+    | { ok: true; actor: ActorRecord }
+    | { ok: false; conflict: true; error: string; conflictActors: ActorRecord[] }
+  > => {
+    const res = await fetch(`/api/actors/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.status === 409 && Array.isArray(data.conflictActors)) {
+      return {
+        ok: false,
+        conflict: true,
+        error: String(data.error || '存在同名或同别名演员'),
+        conflictActors: data.conflictActors as ActorRecord[],
+      };
+    }
+    if (!res.ok) {
+      throw new Error(String(data.error || `请求失败 (${res.status})`));
+    }
+    return { ok: true, actor: data as unknown as ActorRecord };
+  },
+
+  mergeActors: (targetActorId: string, sourceActorIds: string[]) =>
+    request<{ ok: boolean; target: ActorRecord; mergedCount: number; movedMoviesCount: number }>(
+      `/api/actors/${targetActorId}/merge`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ sourceActorIds }),
+      },
+    ),
+
+  getActorAvatarSyncStatus: () =>
+    request<ActorAvatarSyncStatus>('/api/actors/avatars/status'),
+
+  syncActorAvatars: (opts?: { force?: boolean; refreshIndex?: boolean; actorIds?: string[] }) =>
+    request<{ started: boolean; status: ActorAvatarSyncStatus }>('/api/actors/avatars/sync', {
+      method: 'POST',
+      body: JSON.stringify(opts ?? {}),
+    }),
 
   listTags: () => request<TagRecord[]>('/api/tags'),
 

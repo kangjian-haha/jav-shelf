@@ -101,6 +101,56 @@ export async function downloadBinaryFile(
   }
 }
 
+export async function fetchBinaryBuffer(
+  url: string,
+  opts: HttpFetchOptions = {},
+): Promise<{ contentType: string; data: Buffer } | null> {
+  const headers: Record<string, string> = {
+    'User-Agent': DEFAULT_UA,
+    Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    ...(opts.headers ?? {}),
+  };
+
+  const proxy = opts.proxyEnabled && opts.proxyUrl?.trim() ? opts.proxyUrl.trim() : null;
+
+  try {
+    if (proxy && proxy.toLowerCase().startsWith('socks')) {
+      const res = await nodeSocksRequest(url, proxy, headers, opts.timeoutMs ?? 15000);
+      if (res.status >= 200 && res.status < 300 && res.data.length > 100) {
+        return { contentType: 'image/jpeg', data: res.data };
+      }
+      return null;
+    }
+
+    const dispatcher = proxy ? new ProxyAgent(proxy) : undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 15000);
+
+    try {
+      const res = await undiciFetch(url, {
+        headers,
+        dispatcher,
+        signal: controller.signal,
+        redirect: 'follow',
+      });
+      if (!res.ok) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 100) return null;
+      return {
+        contentType: res.headers.get('content-type') || 'image/jpeg',
+        data: buf,
+      };
+    } finally {
+      clearTimeout(timer);
+      if (dispatcher) {
+        await dispatcher.close().catch(() => {});
+      }
+    }
+  } catch {
+    return null;
+  }
+}
+
 function nodeSocksRequest(
   url: string,
   proxyUrl: string,

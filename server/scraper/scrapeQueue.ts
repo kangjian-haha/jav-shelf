@@ -4,11 +4,20 @@ import type { LibraryRepository } from '../db/repository.js';
 import type { AppPaths } from '../utils/paths.js';
 import { sanitizeFilename } from '../utils/paths.js';
 import { captureVideoThumbnail } from '../scanner/ffprobe.js';
-import { downloadBinaryFile } from './httpClient.js';
+import { downloadBinaryFile, fetchBinaryBuffer, fetchText, looksLikeAntiBotPage } from './httpClient.js';
 import { JavBusProvider } from './providers/javbus.js';
 import { JavDbProvider } from './providers/javdb.js';
 import { CustomJsonProvider } from './providers/customJson.js';
-import type { ScrapedMetadata, ScrapeQueueStatus, ScraperProvider } from './types.js';
+import type { GfriendsAvatarService } from './gfriendsAvatar.js';
+import type {
+  ScrapedMetadata,
+  ScrapeQueueStatus,
+  ScraperContext,
+  ScraperProvider,
+  SessionDownloadBinary,
+  SessionFetchBuffer,
+  SessionFetchText,
+} from './types.js';
 
 export class ScrapeQueue {
   private readonly providers = new Map<string, ScraperProvider>();
@@ -25,6 +34,12 @@ export class ScrapeQueue {
     private readonly repo: LibraryRepository,
     private readonly paths: AppPaths,
     customProviders?: ScraperProvider[],
+    private readonly avatarService?: GfriendsAvatarService,
+    private readonly sessionHooks?: {
+      javdbFetchText?: SessionFetchText;
+      javdbDownloadBinary?: SessionDownloadBinary;
+      javdbFetchBuffer?: SessionFetchBuffer;
+    },
   ) {
     const defaults: ScraperProvider[] = customProviders ?? [
       new JavBusProvider(),
@@ -72,7 +87,27 @@ export class ScrapeQueue {
     this.queue = [];
   }
 
-  async scrapeMovieNow(movieId: string, overrideCode?: string): Promise<{ ok: boolean; error?: string }> {
+  private buildContext(): ScraperContext {
+    const settings = this.repo.getSettings();
+    return {
+      proxyEnabled: settings.proxyEnabled,
+      proxyUrl: settings.proxyUrl,
+      javbusBaseUrl: settings.javbusBaseUrl,
+      javbusCookie: settings.javbusCookie,
+      javdbBaseUrl: settings.javdbBaseUrl,
+      javdbCookie: settings.javdbCookie,
+      customScraperUrl: settings.customScraperUrl,
+      javdbFetchText: this.sessionHooks?.javdbFetchText,
+      javdbDownloadBinary: this.sessionHooks?.javdbDownloadBinary,
+      javdbFetchBuffer: this.sessionHooks?.javdbFetchBuffer,
+    };
+  }
+
+  async scrapeMovieNow(
+    movieId: string,
+    overrideCode?: string,
+    providerId?: string,
+  ): Promise<{ ok: boolean; error?: string }> {
     const movie = this.repo.getMovie(movieId);
     if (!movie) return { ok: false, error: '影片不存在' };
 
@@ -81,7 +116,223 @@ export class ScrapeQueue {
       this.repo.updateMovieMetadata(movieId, { code: targetCode });
     }
 
-    return this.executeScrape(movieId, targetCode);
+    return this.executeScrape(movieId, targetCode, providerId);
+  }
+
+  /**
+   * Preview scraping metadata from a specific provider or enabled priority order
+   * WITHOUT modifying the database or writing any files to disk.
+   */
+  async previewScrape(
+    code: string,
+    providerId?: string,
+  ): Promise<{ ok: boolean; error?: string; metadata?: ScrapedMetadata; triedProviders: string[] }> {
+    const targetCode = code.trim().toUpperCase();
+    if (!targetCode) {
+      return { ok: false, error: '请输入有效番号', triedProviders: [] };
+    }
+
+    const settings = this.repo.getSettings();
+    const ctx = this.buildContext();
+    const providerIds =
+      providerId && providerId !== 'auto'
+        ? [providerId]
+        : settings.scraperOrder.length > 0
+          ? settings.scraperOrder
+          : ['javbus', 'javdb', 'custom'];
+
+    const errors: string[] = [];
+    const triedProviders: string[] = [];
+
+    for (const id of providerIds) {
+      const provider = this.providers.get(id);
+      if (!provider) continue;
+      triedProviders.push(id);
+      try {
+        const result = await provider.scrape(targetCode, ctx);
+        if (result) {
+          return { ok: true, metadata: result, triedProviders };
+        }
+      } catch (err) {
+        errors.push(`${provider.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    const errorMsg =
+      errors.length > 0
+        ? errors.join('；')
+        : providerId && providerId !== 'auto'
+          ? `未在 ${this.providers.get(providerId)?.name ?? providerId} 中找到番号 ${targetCode}`
+          : `未在已启用的数据源中匹配到番号 ${targetCode}`;
+
+    return { ok: false, error: errorMsg, triedProviders };
+  }
+
+  /**
+   * Commit user-confirmed preview metadata to a movie (downloading artwork and syncing actor avatars).
+   */
+  async applyScrapedMetadata(
+    movieId: string,
+    metadata: ScrapedMetadata,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const movie = this.repo.getMovie(movieId);
+    if (!movie) return { ok: false, error: '影片不存在' };
+
+    const ctx = this.buildContext();
+    const normalizedCode = (metadata.code || movie.code).trim().toUpperCase();
+    const artwork = await this.cacheArtwork(movieId, { ...metadata, code: normalizedCode }, ctx);
+
+    this.repo.updateMovieMetadata(movieId, {
+      code: normalizedCode,
+      title: metadata.title || normalizedCode,
+      originalTitle: metadata.originalTitle ?? null,
+      plot: metadata.plot ?? null,
+      studio: metadata.studio ?? null,
+      label: metadata.label ?? null,
+      series: metadata.series ?? null,
+      director: metadata.director ?? null,
+      releaseDate: metadata.releaseDate ?? null,
+      year: metadata.year ?? null,
+      durationSec: metadata.durationSec ?? undefined,
+      posterPath: artwork.posterPath ?? undefined,
+      fanartPath: artwork.fanartPath ?? undefined,
+      extrafanart: artwork.extrafanart,
+      actors: Array.isArray(metadata.actors) ? metadata.actors : [],
+      scrapedTags: Array.isArray(metadata.tags) ? metadata.tags : [],
+      scrapeStatus: 'done',
+      scrapeSource: metadata.source || 'manual',
+      scrapeError: null,
+    });
+
+    if (this.avatarService && Array.isArray(metadata.actors) && metadata.actors.length > 0) {
+      void this.avatarService.syncActorsForMovie(metadata.actors, metadata.actorAvatars, metadata.referer);
+    }
+
+    this.pushLog(normalizedCode, 'ok', `已确认应用来自 ${metadata.source || '手动选择'} 的刮削资料`);
+    return { ok: true };
+  }
+
+  async testProvider(
+    providerId: string,
+    override?: { baseUrl?: string; cookie?: string; proxyEnabled?: boolean; proxyUrl?: string },
+  ): Promise<{ ok: boolean; status?: number; latencyMs: number; message: string }> {
+    const settings = this.repo.getSettings();
+    const proxyEnabled = override?.proxyEnabled ?? settings.proxyEnabled;
+    const proxyUrl = override?.proxyUrl ?? settings.proxyUrl;
+    const started = Date.now();
+
+    try {
+      if (providerId === 'javbus') {
+        const base = (override?.baseUrl?.trim() || settings.javbusBaseUrl || 'https://www.javbus.com').replace(/\/+$/, '');
+        const rawCookie = (override?.cookie ?? settings.javbusCookie ?? '').trim();
+        const cookie = rawCookie
+          ? /\bexistmag=/i.test(rawCookie)
+            ? rawCookie
+            : `${rawCookie}; existmag=all`
+          : 'existmag=all';
+        const res = await fetchText(`${base}/`, {
+          proxyEnabled,
+          proxyUrl,
+          timeoutMs: 10000,
+          headers: { Referer: `${base}/`, Cookie: cookie },
+        });
+        const latencyMs = Date.now() - started;
+        if (looksLikeAntiBotPage(res.status, res.body)) {
+          return { ok: false, status: res.status, latencyMs, message: '触发反爬或访问限制，请检查代理或更换备用域名' };
+        }
+        return res.status >= 200 && res.status < 400
+          ? { ok: true, status: res.status, latencyMs, message: `连通正常 (${latencyMs}ms)` }
+          : { ok: false, status: res.status, latencyMs, message: `HTTP ${res.status}` };
+      }
+
+      if (providerId === 'javdb') {
+        const base = (override?.baseUrl?.trim() || settings.javdbBaseUrl || 'https://javdb.com').replace(/\/+$/, '');
+        const rawCookie = (override?.cookie ?? settings.javdbCookie ?? '').trim();
+        const useSession = Boolean(this.sessionHooks?.javdbFetchText);
+        const fetcher = this.sessionHooks?.javdbFetchText ?? fetchText;
+        const headers: Record<string, string> = { Referer: `${base}/` };
+        if (rawCookie) {
+          headers.Cookie = rawCookie;
+        } else if (!useSession) {
+          headers.Cookie = 'over18=1; locale=zh';
+        }
+        const res = await fetcher(`${base}/`, {
+          proxyEnabled,
+          proxyUrl,
+          timeoutMs: 12000,
+          headers,
+        });
+        const latencyMs = Date.now() - started;
+        if (looksLikeAntiBotPage(res.status, res.body)) {
+          return {
+            ok: false,
+            status: res.status,
+            latencyMs,
+            message: useSession
+              ? '触发访问限制，请点击「打开 JavDB 登录窗口」手动完成后再试'
+              : '触发 Cloudflare 访问限制（请在 Electron 桌面端登录 JavDB）',
+          };
+        }
+        return res.status >= 200 && res.status < 400
+          ? { ok: true, status: res.status, latencyMs, message: `连通正常 (${latencyMs}ms)` }
+          : { ok: false, status: res.status, latencyMs, message: `HTTP ${res.status}` };
+      }
+
+      if (providerId === 'custom') {
+        const rawUrl = override?.baseUrl?.trim() || settings.customScraperUrl?.trim();
+        if (!rawUrl) {
+          return { ok: false, latencyMs: 0, message: '请先填写自定义 JSON API 地址' };
+        }
+        const testUrl = rawUrl.includes('{code}') ? rawUrl.replace(/\{code\}/g, 'TEST-001') : rawUrl;
+        const res = await fetchText(testUrl, { proxyEnabled, proxyUrl, timeoutMs: 10000 });
+        const latencyMs = Date.now() - started;
+        return res.status >= 200 && res.status < 500
+          ? { ok: true, status: res.status, latencyMs, message: `接口可达 (HTTP ${res.status}, ${latencyMs}ms)` }
+          : { ok: false, status: res.status, latencyMs, message: `接口返回 HTTP ${res.status}` };
+      }
+
+      return { ok: false, latencyMs: 0, message: '未知数据源' };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        message: `连接失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  async fetchPreviewImage(
+    imageUrl: string,
+    source?: string,
+  ): Promise<{ contentType: string; data: Buffer } | null> {
+    let parsed: URL;
+    try {
+      parsed = new URL(imageUrl);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+
+    const settings = this.repo.getSettings();
+    const referer =
+      source === 'javdb'
+        ? `${(settings.javdbBaseUrl || 'https://javdb.com').replace(/\/+$/, '')}/`
+        : source === 'javbus'
+          ? `${(settings.javbusBaseUrl || 'https://www.javbus.com').replace(/\/+$/, '')}/`
+          : undefined;
+
+    const opts = {
+      proxyEnabled: settings.proxyEnabled,
+      proxyUrl: settings.proxyUrl,
+      headers: referer ? { Referer: referer } : undefined,
+      timeoutMs: 15000,
+    };
+
+    if (source === 'javdb' && this.sessionHooks?.javdbFetchBuffer) {
+      const fromSession = await this.sessionHooks.javdbFetchBuffer(imageUrl, opts);
+      if (fromSession) return fromSession;
+    }
+    return fetchBinaryBuffer(imageUrl, opts);
   }
 
   private async processLoop(): Promise<void> {
@@ -117,21 +368,23 @@ export class ScrapeQueue {
     }
   }
 
-  private async executeScrape(movieId: string, code: string): Promise<{ ok: boolean; error?: string }> {
+  private async executeScrape(
+    movieId: string,
+    code: string,
+    providerId?: string,
+  ): Promise<{ ok: boolean; error?: string }> {
     const settings = this.repo.getSettings();
     this.repo.updateMovieMetadata(movieId, { scrapeStatus: 'scraping', scrapeError: null });
 
-    const ctx = {
-      proxyEnabled: settings.proxyEnabled,
-      proxyUrl: settings.proxyUrl,
-      customScraperUrl: settings.customScraperUrl,
-    };
+    const ctx = this.buildContext();
+    const providerIds =
+      providerId && providerId !== 'auto' ? [providerId] : settings.scraperOrder;
 
     const errors: string[] = [];
     let metadata: ScrapedMetadata | null = null;
 
-    for (const providerId of settings.scraperOrder) {
-      const provider = this.providers.get(providerId);
+    for (const id of providerIds) {
+      const provider = this.providers.get(id);
       if (!provider) continue;
       try {
         const result = await provider.scrape(code, ctx);
@@ -168,6 +421,10 @@ export class ScrapeQueue {
         scrapeError: null,
       });
 
+      if (this.avatarService && metadata.actors.length > 0) {
+        void this.avatarService.syncActorsForMovie(metadata.actors, metadata.actorAvatars, metadata.referer);
+      }
+
       this.pushLog(code, 'ok', `已从 ${metadata.source} 刮削完成`);
       return { ok: true };
     }
@@ -201,6 +458,10 @@ export class ScrapeQueue {
     const prefix = sanitizeFilename(`${metadata.code}-${movieId.slice(0, 8)}`);
     const headers = metadata.referer ? { Referer: metadata.referer } : undefined;
     const dlOpts = { proxyEnabled: ctx.proxyEnabled, proxyUrl: ctx.proxyUrl, headers };
+    const downloader =
+      metadata.source === 'javdb' && this.sessionHooks?.javdbDownloadBinary
+        ? this.sessionHooks.javdbDownloadBinary
+        : downloadBinaryFile;
 
     let fanartPath: string | null = null;
     let posterPath: string | null = null;
@@ -208,13 +469,13 @@ export class ScrapeQueue {
 
     if (metadata.fanartUrl) {
       const targetName = `${prefix}.jpg`;
-      const ok = await downloadBinaryFile(metadata.fanartUrl, path.join(this.paths.fanartDir, targetName), dlOpts);
+      const ok = await downloader(metadata.fanartUrl, path.join(this.paths.fanartDir, targetName), dlOpts);
       if (ok) fanartPath = `fanart/${targetName}`;
     }
 
     if (metadata.posterUrl && metadata.posterUrl !== metadata.fanartUrl) {
       const targetName = `${prefix}.jpg`;
-      const ok = await downloadBinaryFile(metadata.posterUrl, path.join(this.paths.postersDir, targetName), dlOpts);
+      const ok = await downloader(metadata.posterUrl, path.join(this.paths.postersDir, targetName), dlOpts);
       if (ok) posterPath = `posters/${targetName}`;
     }
 
@@ -225,7 +486,7 @@ export class ScrapeQueue {
     for (let i = 0; i < maxExtras; i++) {
       const url = metadata.extrafanartUrls[i];
       const targetName = `${prefix}-${i + 1}.jpg`;
-      const ok = await downloadBinaryFile(url, path.join(this.paths.extrafanartDir, targetName), dlOpts);
+      const ok = await downloader(url, path.join(this.paths.extrafanartDir, targetName), dlOpts);
       if (ok) extrafanart.push(`extrafanart/${targetName}`);
     }
 

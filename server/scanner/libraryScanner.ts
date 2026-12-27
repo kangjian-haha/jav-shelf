@@ -236,6 +236,12 @@ export class LibraryScanner {
     const existingMovie = this.repo.findMovieByDriveAndCode(drive.id, parsed.code);
     if (existingMovie) {
       movieId = existingMovie.id;
+      if (parsed.isLtx || parsed.isUncensored) {
+        this.repo.updateMovieMetadata(movieId, {
+          ...(parsed.isLtx ? { isLtx: true } : {}),
+          ...(parsed.isUncensored ? { isUncensored: true } : {}),
+        });
+      }
     } else {
       isNewMovie = true;
       movieId = this.repo.createMovie({
@@ -246,6 +252,7 @@ export class LibraryScanner {
         hasSubtitle: parsed.hasSubtitle,
         isUncensored: parsed.isUncensored,
         is4k: parsed.is4k || Boolean(mediaInfo?.is4k),
+        isLtx: parsed.isLtx,
         resolution: mediaInfo?.resolution ?? (parsed.is4k ? '4K' : null),
         durationSec: mediaInfo?.durationSec ?? null,
         totalSizeBytes: stat.size,

@@ -2,27 +2,46 @@ import * as cheerio from 'cheerio';
 import { fetchText, looksLikeAntiBotPage } from '../httpClient.js';
 import type { ScrapedMetadata, ScraperContext, ScraperProvider } from '../types.js';
 
-const BASE_URL = 'https://javdb.com';
+const DEFAULT_BASE_URL = 'https://javdb.com';
 
 export class JavDbProvider implements ScraperProvider {
   readonly id = 'javdb';
   readonly name = 'JavDB';
 
   async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
+    const baseUrl = (ctx.javdbBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
     const normalized = code.trim().toUpperCase();
-    const searchUrl = `${BASE_URL}/search?q=${encodeURIComponent(normalized)}&f=all`;
+    const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(normalized)}&f=all`;
+    const fetcher = ctx.javdbFetchText ?? fetchText;
+    const useElectronSession = Boolean(ctx.javdbFetchText);
+    const blockedHint = useElectronSession
+      ? 'JavDB 触发访问限制或登录已过期，请在「设置 / 刮削中心」点击「打开 JavDB 登录窗口」手动完成后重试'
+      : 'JavDB 触发访问限制，请在 Electron 桌面端打开 JavDB 登录窗口后重试';
 
-    const searchRes = await fetchText(searchUrl, {
+    const userCookie = ctx.javdbCookie?.trim() || '';
+    const cookieHeader = userCookie
+      ? [
+          userCookie,
+          /\bover18=/i.test(userCookie) ? '' : 'over18=1',
+          /\blocale=/i.test(userCookie) ? '' : 'locale=zh',
+        ]
+          .filter(Boolean)
+          .join('; ')
+      : 'over18=1; locale=zh';
+
+    const searchHeaders: Record<string, string> = { Referer: `${baseUrl}/` };
+    if (!useElectronSession || userCookie) {
+      searchHeaders.Cookie = cookieHeader;
+    }
+
+    const searchRes = await fetcher(searchUrl, {
       proxyEnabled: ctx.proxyEnabled,
       proxyUrl: ctx.proxyUrl,
-      headers: {
-        Referer: `${BASE_URL}/`,
-        Cookie: 'over18=1; locale=zh',
-      },
+      headers: searchHeaders,
     });
 
     if (looksLikeAntiBotPage(searchRes.status, searchRes.body)) {
-      throw new Error('JavDB 触发访问限制，已自动跳过');
+      throw new Error(blockedHint);
     }
     if (searchRes.status !== 200) return null;
 
@@ -37,19 +56,21 @@ export class JavDbProvider implements ScraperProvider {
     });
 
     if (!detailHref) return null;
-    const detailUrl = new URL(detailHref, BASE_URL).toString();
+    const detailUrl = new URL(detailHref, baseUrl).toString();
 
-    const detailRes = await fetchText(detailUrl, {
+    const detailHeaders: Record<string, string> = { Referer: searchUrl };
+    if (!useElectronSession || userCookie) {
+      detailHeaders.Cookie = cookieHeader;
+    }
+
+    const detailRes = await fetcher(detailUrl, {
       proxyEnabled: ctx.proxyEnabled,
       proxyUrl: ctx.proxyUrl,
-      headers: {
-        Referer: searchUrl,
-        Cookie: 'over18=1; locale=zh',
-      },
+      headers: detailHeaders,
     });
 
     if (looksLikeAntiBotPage(detailRes.status, detailRes.body)) {
-      throw new Error('JavDB 详情页触发访问限制，已自动跳过');
+      throw new Error(blockedHint);
     }
     if (detailRes.status !== 200) return null;
 
@@ -128,7 +149,7 @@ export class JavDbProvider implements ScraperProvider {
       extrafanartUrls: extrafanartUrls.slice(0, 12),
       actors,
       tags,
-      referer: `${BASE_URL}/`,
+      referer: `${baseUrl}/`,
     };
   }
 }

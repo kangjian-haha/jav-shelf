@@ -47,6 +47,58 @@ export interface ActorRecord {
   avatarPath: string | null;
   movieCount: number;
   samplePoster: string | null;
+  birthday?: string | null;
+  heightCm?: number | null;
+  cup?: string | null;
+  measurements?: string | null;
+  birthplace?: string | null;
+  bloodType?: string | null;
+  debutYear?: string | null;
+  hobbies?: string | null;
+  bio?: string | null;
+  javbusUrl?: string | null;
+  wikiUrl?: string | null;
+  profileUpdatedAt?: string | null;
+}
+
+export interface ActorDetailResponse {
+  actor: ActorRecord;
+  stats: {
+    totalMovies: number;
+    onlineMovies: number;
+    watchedMovies: number;
+    favoriteMovies: number;
+    totalSizeBytes: number;
+    topStudios: { name: string; count: number }[];
+  };
+  externalLinks: {
+    javbusUrl: string;
+    javdbUrl: string;
+    wikiUrl: string | null;
+  };
+}
+
+export interface ActorAvatarCandidate {
+  id: string;
+  url: string;
+  source: 'gfriends' | 'javbus' | 'wikipedia';
+  sourceLabel: string;
+  sourceDetail: string;
+  isAiFix?: boolean;
+  referer?: string;
+}
+
+export interface ActorAvatarSyncStatus {
+  running: boolean;
+  stage: 'idle' | 'loading_index' | 'downloading';
+  total: number;
+  processed: number;
+  matched: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  indexCount: number;
+  lastError: string | null;
 }
 
 export interface MovieSummary {
@@ -71,6 +123,7 @@ export interface MovieSummary {
   hasSubtitle: boolean;
   isUncensored: boolean;
   is4k: boolean;
+  isLtx: boolean;
   resolution: string | null;
   totalSizeBytes: number;
   posterPath: string | null;
@@ -100,6 +153,10 @@ export interface AppSettings {
   proxyUrl: string;
   scraperOrder: string[];
   scraperDelayMs: number;
+  javbusBaseUrl: string;
+  javbusCookie: string;
+  javdbBaseUrl: string;
+  javdbCookie: string;
   customScraperUrl: string;
   lanEnabled: boolean;
   lanPort: number;
@@ -107,6 +164,9 @@ export interface AppSettings {
   ffprobePath: string;
   autoScrapeOnScan: boolean;
   autoThumbnailFallback: boolean;
+  theme?: string;
+  themeBg?: string;
+  themeAccent?: string;
 }
 
 export interface LibraryStats {
@@ -169,6 +229,36 @@ export interface StorageInfo {
   totalSizeBytes: number;
 }
 
+export interface ScrapedMetadataPreview {
+  source: string;
+  code: string;
+  title: string;
+  originalTitle?: string | null;
+  plot?: string | null;
+  studio?: string | null;
+  label?: string | null;
+  series?: string | null;
+  director?: string | null;
+  releaseDate?: string | null;
+  year?: number | null;
+  durationSec?: number | null;
+  posterUrl?: string | null;
+  fanartUrl?: string | null;
+  extrafanartUrls: string[];
+  actors: string[];
+  actorAvatars?: Record<string, string>;
+  tags: string[];
+  referer?: string;
+}
+
+export interface JavDbSessionStatus {
+  available: boolean;
+  loggedIn: boolean;
+  hasSession: boolean;
+  cookieCount: number;
+  windowOpen: boolean;
+}
+
 declare global {
   interface Window {
     javShelfDesktop?: {
@@ -176,6 +266,15 @@ declare global {
       pickFolder: () => Promise<string | null>;
       pickExecutable: () => Promise<string | null>;
       relaunchApp: () => Promise<void>;
+      openJavDbLogin?: () => Promise<JavDbSessionStatus>;
+      getJavDbSessionStatus?: () => Promise<JavDbSessionStatus>;
+      clearJavDbSession?: () => Promise<JavDbSessionStatus>;
+      setTitleBarTheme?: (theme: {
+        color: string;
+        symbolColor: string;
+        backgroundColor?: string;
+      }) => Promise<void>;
+      openExternal?: (url: string) => Promise<{ ok: boolean }>;
     };
   }
 }

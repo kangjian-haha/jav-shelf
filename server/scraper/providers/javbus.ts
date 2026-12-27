@@ -2,22 +2,30 @@ import * as cheerio from 'cheerio';
 import { fetchText, looksLikeAntiBotPage } from '../httpClient.js';
 import type { ScrapedMetadata, ScraperContext, ScraperProvider } from '../types.js';
 
-const BASE_URL = 'https://www.javbus.com';
+const DEFAULT_BASE_URL = 'https://www.javbus.com';
 
 export class JavBusProvider implements ScraperProvider {
   readonly id = 'javbus';
   readonly name = 'JavBus';
 
   async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
+    const baseUrl = (ctx.javbusBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
     const normalized = code.trim().toUpperCase();
-    const url = `${BASE_URL}/${encodeURIComponent(normalized)}`;
+    const url = `${baseUrl}/${encodeURIComponent(normalized)}`;
+
+    const userCookie = ctx.javbusCookie?.trim() || '';
+    const cookieParts = [userCookie];
+    if (!/\bexistmag=/i.test(userCookie)) cookieParts.push('existmag=all');
+    if (!/\bage=/i.test(userCookie)) cookieParts.push('age=verified');
+    if (!/\bdv=/i.test(userCookie)) cookieParts.push('dv=1');
+    const cookieHeader = cookieParts.filter(Boolean).join('; ');
 
     const res = await fetchText(url, {
       proxyEnabled: ctx.proxyEnabled,
       proxyUrl: ctx.proxyUrl,
       headers: {
-        Referer: `${BASE_URL}/`,
-        Cookie: 'existmag=all',
+        Referer: `${baseUrl}/`,
+        Cookie: cookieHeader,
       },
     });
 
@@ -33,13 +41,11 @@ export class JavBusProvider implements ScraperProvider {
     if (!titleRaw) return null;
 
     const fanartSrc = $('.bigImage').first().attr('href') || $('.bigImage img').first().attr('src') || null;
-    const fanartUrl = fanartSrc ? resolveUrl(fanartSrc, BASE_URL) : null;
+    const fanartUrl = fanartSrc ? resolveUrl(fanartSrc, baseUrl) : null;
 
-    // Derive portrait poster URL when using standard cover naming, fallback to fanart
-    let posterUrl = fanartUrl;
-    if (fanartUrl && fanartUrl.includes('/cover/') && fanartUrl.endsWith('_b.jpg')) {
-      posterUrl = fanartUrl.replace('/cover/', '/thumb/').replace('_b.jpg', '.jpg');
-    }
+    // Keep the full high-res cover instead of downgrading to JavBus's 147x200 /thumb/ image.
+    // Portrait views smartly crop the right half (front cover) at full resolution.
+    const posterUrl = fanartUrl;
 
     let releaseDate: string | null = null;
     let durationSec: number | null = null;
@@ -49,6 +55,7 @@ export class JavBusProvider implements ScraperProvider {
     let series: string | null = null;
     const tags: string[] = [];
     const actors: string[] = [];
+    const actorAvatars: Record<string, string> = {};
 
     $('.info p').each((_, el) => {
       const text = $(el).text().trim();
@@ -76,6 +83,14 @@ export class JavBusProvider implements ScraperProvider {
       if (val && !tags.includes(val)) tags.push(val);
     });
 
+    $('.avatar-box').each((_, el) => {
+      const name = $(el).find('span').first().text().trim() || $(el).find('img').first().attr('title')?.trim() || '';
+      const imgSrc = $(el).find('img').first().attr('src');
+      if (name && imgSrc && !imgSrc.includes('nowprinting')) {
+        actorAvatars[name] = resolveUrl(imgSrc, baseUrl);
+      }
+    });
+
     $('.star-name a').each((_, el) => {
       const val = $(el).text().trim();
       if (val && !actors.includes(val)) actors.push(val);
@@ -85,7 +100,7 @@ export class JavBusProvider implements ScraperProvider {
     $('#sample-waterfall a.sample-box').each((_, el) => {
       const href = $(el).attr('href');
       if (href) {
-        const resolved = resolveUrl(href, BASE_URL);
+        const resolved = resolveUrl(href, baseUrl);
         if (resolved && !extrafanartUrls.includes(resolved)) {
           extrafanartUrls.push(resolved);
         }
@@ -112,8 +127,9 @@ export class JavBusProvider implements ScraperProvider {
       fanartUrl,
       extrafanartUrls: extrafanartUrls.slice(0, 12),
       actors,
+      actorAvatars,
       tags,
-      referer: `${BASE_URL}/`,
+      referer: `${baseUrl}/`,
     };
   }
 }

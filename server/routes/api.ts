@@ -5,6 +5,9 @@ import type { AppSettings } from '../db/database.js';
 import type { LibraryRepository, MovieQueryOptions } from '../db/repository.js';
 import type { LibraryScanner } from '../scanner/libraryScanner.js';
 import type { ScrapeQueue } from '../scraper/scrapeQueue.js';
+import type { ScrapedMetadata } from '../scraper/types.js';
+import type { GfriendsAvatarService } from '../scraper/gfriendsAvatar.js';
+import { fetchAndSaveActorProfile } from '../scraper/actorProfileScraper.js';
 import { inspectPathVolume } from '../scanner/driveDetector.js';
 import {
   detectLocalPlayers,
@@ -24,6 +27,7 @@ export function registerApiRoutes(
   repo: LibraryRepository,
   scanner: LibraryScanner,
   scraper: ScrapeQueue,
+  avatars: GfriendsAvatarService,
   paths: AppPaths,
 ): void {
   // ---------- Health & Stats ----------
@@ -142,7 +146,9 @@ export function registerApiRoutes(
       watched?: 'all' | 'watched' | 'unwatched';
       favoriteOnly?: string;
       subtitleOnly?: string;
+      uncensoredOnly?: string;
       is4kOnly?: string;
+      ltxOnly?: string;
       scrapeStatus?: string;
       sortBy?: MovieQueryOptions['sortBy'];
       page?: string;
@@ -161,7 +167,9 @@ export function registerApiRoutes(
       watched: q.watched,
       favoriteOnly: q.favoriteOnly === 'true' || q.favoriteOnly === '1',
       subtitleOnly: q.subtitleOnly === 'true' || q.subtitleOnly === '1',
+      uncensoredOnly: q.uncensoredOnly === 'true' || q.uncensoredOnly === '1',
       is4kOnly: q.is4kOnly === 'true' || q.is4kOnly === '1',
+      ltxOnly: q.ltxOnly === 'true' || q.ltxOnly === '1',
       scrapeStatus: q.scrapeStatus || undefined,
       sortBy: q.sortBy,
       page: q.page ? Number.parseInt(q.page, 10) : 1,
@@ -192,6 +200,7 @@ export function registerApiRoutes(
       isFavorite?: boolean;
       hasSubtitle?: boolean;
       isUncensored?: boolean;
+      isLtx?: boolean;
       notes?: string;
       actors?: string[];
     };
@@ -251,13 +260,42 @@ export function registerApiRoutes(
     },
   );
 
-  // Rescrape single movie (optionally with manually corrected code)
-  app.post<{ Params: { id: string }; Body: { code?: string } }>(
+  // Rescrape single movie (optionally with manually corrected code & provider)
+  app.post<{ Params: { id: string }; Body: { code?: string; provider?: string } }>(
     '/api/movies/:id/rescrape',
     async (request, reply) => {
       const movie = repo.getMovie(request.params.id);
       if (!movie) return reply.code(404).send({ error: '影片不存在' });
-      const res = await scraper.scrapeMovieNow(movie.id, request.body?.code);
+      const res = await scraper.scrapeMovieNow(movie.id, request.body?.code, request.body?.provider);
+      return {
+        ...res,
+        movie: repo.getMovie(movie.id),
+      };
+    },
+  );
+
+  // Two-step rescrape: preview metadata from chosen source without saving yet
+  app.post<{ Params: { id: string }; Body: { code?: string; provider?: string } }>(
+    '/api/movies/:id/scrape-preview',
+    async (request, reply) => {
+      const movie = repo.getMovie(request.params.id);
+      if (!movie) return reply.code(404).send({ error: '影片不存在' });
+      const targetCode = request.body?.code?.trim() || movie.code;
+      return scraper.previewScrape(targetCode, request.body?.provider);
+    },
+  );
+
+  // Two-step rescrape: commit user-confirmed metadata to movie
+  app.post<{ Params: { id: string }; Body: { metadata?: ScrapedMetadata } }>(
+    '/api/movies/:id/scrape-apply',
+    async (request, reply) => {
+      const movie = repo.getMovie(request.params.id);
+      if (!movie) return reply.code(404).send({ error: '影片不存在' });
+      const metadata = request.body?.metadata;
+      if (!metadata || typeof metadata !== 'object' || !metadata.title) {
+        return reply.code(400).send({ error: '缺少有效的刮削预览数据' });
+      }
+      const res = await scraper.applyScrapedMetadata(movie.id, metadata);
       return {
         ...res,
         movie: repo.getMovie(movie.id),
@@ -302,6 +340,210 @@ export function registerApiRoutes(
     repo.listActors(request.query.search),
   );
 
+  app.get<{ Params: { id: string } }>('/api/actors/:id', async (request, reply) => {
+    const actor = repo.getActor(request.params.id);
+    if (!actor) return reply.code(404).send({ error: '演员不存在' });
+
+    const { items: movies } = repo.queryMovies({
+      actorId: actor.id,
+      sortBy: 'release_desc',
+      page: 1,
+      pageSize: 200,
+    });
+
+    const settings = repo.getSettings();
+    const javbusBase = (settings.javbusBaseUrl?.trim() || 'https://www.javbus.com').replace(/\/+$/, '');
+    const javdbBase = (settings.javdbBaseUrl?.trim() || 'https://javdb.com').replace(/\/+$/, '');
+
+    const studioCounts = new Map<string, number>();
+    let totalSizeBytes = 0;
+    let watchedCount = 0;
+    let favoriteCount = 0;
+    let onlineCount = 0;
+
+    for (const m of movies) {
+      totalSizeBytes += m.totalSizeBytes;
+      if (m.isWatched) watchedCount++;
+      if (m.isFavorite) favoriteCount++;
+      if (m.driveOnline) onlineCount++;
+      if (m.studio) studioCounts.set(m.studio, (studioCounts.get(m.studio) ?? 0) + 1);
+    }
+
+    const topStudios = Array.from(studioCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name, count]) => ({ name, count }));
+
+    return {
+      actor,
+      stats: {
+        totalMovies: movies.length,
+        onlineMovies: onlineCount,
+        watchedMovies: watchedCount,
+        favoriteMovies: favoriteCount,
+        totalSizeBytes,
+        topStudios,
+      },
+      externalLinks: {
+        javbusUrl: actor.javbusUrl || `${javbusBase}/searchstar/${encodeURIComponent(actor.name)}`,
+        javdbUrl: `${javdbBase}/search?q=${encodeURIComponent(actor.name)}&f=actor`,
+        wikiUrl: actor.wikiUrl,
+      },
+    };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/actors/:id/fetch-profile', async (request, reply) => {
+    const actor = repo.getActor(request.params.id);
+    if (!actor) return reply.code(404).send({ error: '演员不存在' });
+    const res = await fetchAndSaveActorProfile(actor.id, repo);
+    const settings = repo.getSettings();
+    const javbusBase = (settings.javbusBaseUrl?.trim() || 'https://www.javbus.com').replace(/\/+$/, '');
+    const javdbBase = (settings.javdbBaseUrl?.trim() || 'https://javdb.com').replace(/\/+$/, '');
+    return {
+      ...res,
+      externalLinks: {
+        javbusUrl: res.actor?.javbusUrl || `${javbusBase}/searchstar/${encodeURIComponent(actor.name)}`,
+        javdbUrl: `${javdbBase}/search?q=${encodeURIComponent(actor.name)}&f=actor`,
+        wikiUrl: res.actor?.wikiUrl ?? null,
+      },
+    };
+  });
+
+  app.patch<{
+    Params: { id: string };
+    Body: {
+      name?: string;
+      aliases?: string[];
+      birthday?: string | null;
+      heightCm?: number | null;
+      cup?: string | null;
+      measurements?: string | null;
+      birthplace?: string | null;
+      bloodType?: string | null;
+      debutYear?: string | null;
+      hobbies?: string | null;
+      bio?: string | null;
+      javbusUrl?: string | null;
+      wikiUrl?: string | null;
+    };
+  }>('/api/actors/:id', async (request, reply) => {
+    const actor = repo.getActor(request.params.id);
+    if (!actor) return reply.code(404).send({ error: '演员不存在' });
+
+    const body = request.body ?? {};
+    const namesToCheck: string[] = [];
+    if (typeof body.name === 'string' && body.name.trim()) {
+      namesToCheck.push(body.name.trim());
+    }
+    if (Array.isArray(body.aliases)) {
+      for (const a of body.aliases) {
+        if (typeof a === 'string' && a.trim()) namesToCheck.push(a.trim());
+      }
+    }
+
+    if (namesToCheck.length > 0) {
+      const conflicts = repo.findActorConflicts(actor.id, namesToCheck);
+      if (conflicts.length > 0) {
+        const names = conflicts.map((c) => `${c.name}（${c.movieCount}部作品）`).join('、');
+        return reply.code(409).send({
+          error: `名称或别名与片库中已有演员冲突：${names}`,
+          conflictActors: conflicts,
+        });
+      }
+    }
+
+    try {
+      const updated = repo.updateActorProfile(request.params.id, body);
+      if (!updated) return reply.code(404).send({ error: '演员不存在' });
+      return updated;
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : '更新演员资料失败',
+      });
+    }
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { sourceActorIds: string[] };
+  }>('/api/actors/:id/merge', async (request, reply) => {
+    const sourceActorIds = Array.isArray(request.body?.sourceActorIds)
+      ? request.body.sourceActorIds
+      : [];
+    if (sourceActorIds.length === 0) {
+      return reply.code(400).send({ error: '请至少选择一位要合并的重复演员' });
+    }
+    try {
+      const result = repo.mergeActors(request.params.id, sourceActorIds);
+      return { ok: true, ...result };
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : '合并演员失败',
+      });
+    }
+  });
+
+  app.get('/api/actors/avatars/status', async () => avatars.getStatus());
+
+  app.get<{ Params: { id: string }; Querystring: { refresh?: string } }>(
+    '/api/actors/:id/avatar-candidates',
+    async (request, reply) => {
+      const actor = repo.getActor(request.params.id);
+      if (!actor) return reply.code(404).send({ error: '演员不存在' });
+      const refreshIndex = request.query.refresh === '1' || request.query.refresh === 'true';
+      const candidates = await avatars.getAvatarCandidates(actor, { refreshIndex });
+      return { candidates, total: candidates.length };
+    },
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { url?: string; source?: string; referer?: string; dataUrl?: string };
+  }>(
+    '/api/actors/:id/avatar',
+    { bodyLimit: 12 * 1024 * 1024 },
+    async (request, reply) => {
+      const actor = repo.getActor(request.params.id);
+      if (!actor) return reply.code(404).send({ error: '演员不存在' });
+
+      const body = request.body ?? {};
+      try {
+        let updated = null;
+        if (typeof body.dataUrl === 'string' && body.dataUrl.trim()) {
+          updated = avatars.applyAvatarFromDataUrl(actor.id, body.dataUrl.trim());
+        } else if (typeof body.url === 'string' && body.url.trim()) {
+          updated = await avatars.applyAvatarFromUrl(
+            actor.id,
+            body.url.trim(),
+            body.source,
+            body.referer,
+          );
+        } else {
+          return reply.code(400).send({ error: '请提供候选图片地址或上传本地图片' });
+        }
+
+        if (!updated) return reply.code(404).send({ error: '演员不存在' });
+        return { ok: true, actor: updated };
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : '更换头像失败',
+        });
+      }
+    },
+  );
+
+  app.post<{ Body: { force?: boolean; refreshIndex?: boolean; actorIds?: string[] } }>(
+    '/api/actors/avatars/sync',
+    async (request) => {
+      const body = request.body ?? {};
+      return avatars.startSync({
+        force: Boolean(body.force),
+        refreshIndex: Boolean(body.refreshIndex),
+        actorIds: Array.isArray(body.actorIds) ? body.actorIds : undefined,
+      });
+    },
+  );
+
   app.get<{ Querystring: { kind?: 'scraped' | 'custom' } }>('/api/tags', async (request) =>
     repo.listTags(request.query.kind),
   );
@@ -331,6 +573,32 @@ export function registerApiRoutes(
     scraper.stop();
     return { ok: true, status: scraper.getStatus() };
   });
+
+  app.post<{
+    Body: { provider: string; baseUrl?: string; cookie?: string; proxyEnabled?: boolean; proxyUrl?: string };
+  }>('/api/scraper/test-provider', async (request, reply) => {
+    const provider = request.body?.provider;
+    if (!provider) return reply.code(400).send({ error: '请指定数据源' });
+    return scraper.testProvider(provider, {
+      baseUrl: request.body.baseUrl,
+      cookie: request.body.cookie,
+      proxyEnabled: request.body.proxyEnabled,
+      proxyUrl: request.body.proxyUrl,
+    });
+  });
+
+  app.get<{ Querystring: { url?: string; source?: string } }>(
+    '/api/scraper/preview-image',
+    async (request, reply) => {
+      const imageUrl = request.query.url?.trim();
+      if (!imageUrl) return reply.code(400).send({ error: 'Missing url' });
+      const result = await scraper.fetchPreviewImage(imageUrl, request.query.source);
+      if (!result) return reply.code(404).send({ error: 'Image unavailable' });
+      reply.header('Content-Type', result.contentType);
+      reply.header('Cache-Control', 'private, max-age=300');
+      return reply.send(result.data);
+    },
+  );
 
   // ---------- Settings & Player Detection ----------
 

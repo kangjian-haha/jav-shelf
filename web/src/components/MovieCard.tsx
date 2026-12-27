@@ -1,6 +1,7 @@
 import { CheckSquare, Unplug, Heart, Play, Square, Star } from 'lucide-react';
 import { formatBytes, formatDuration, mediaUrl } from '../api/client';
 import type { MovieSummary } from '../types';
+import { PosterImage } from './PosterImage';
 
 interface MovieCardProps {
   movie: MovieSummary;
@@ -8,7 +9,7 @@ interface MovieCardProps {
   selectMode: boolean;
   selected: boolean;
   onSelect: () => void;
-  onOpen: () => void;
+  onOpen: (originRect?: DOMRect) => void;
   onQuickPlay: () => void;
 }
 
@@ -22,7 +23,7 @@ export function MovieCard({
   onQuickPlay,
 }: MovieCardProps) {
   const coverSrc =
-    viewMode === 'landscape'
+    viewMode === 'landscape' || viewMode === 'list'
       ? mediaUrl(movie.fanartPath || movie.posterPath)
       : mediaUrl(movie.posterPath || movie.fanartPath);
 
@@ -33,10 +34,16 @@ export function MovieCard({
     return (
       <div
         className={`movie-list-row ${selected ? 'selected' : ''}`}
-        onClick={selectMode ? onSelect : onOpen}
+        onClick={(e) => {
+          if (selectMode) {
+            onSelect();
+          } else {
+            onOpen(e.currentTarget.getBoundingClientRect());
+          }
+        }}
       >
         {coverSrc ? (
-          <img className="movie-list-thumb" src={coverSrc} alt={movie.code} loading="lazy" />
+          <PosterImage className="movie-list-thumb" src={coverSrc} alt={movie.code} framing="landscape" loading="lazy" />
         ) : (
           <div className="movie-list-thumb" style={{ display: 'grid', placeItems: 'center', fontSize: 10, color: 'var(--accent-amber)' }}>
             {movie.code.slice(0, 8)}
@@ -87,11 +94,22 @@ export function MovieCard({
   return (
     <article
       className={`movie-card ${!movie.driveOnline ? 'offline-card' : ''} ${selected ? 'selected' : ''}`}
-      onClick={selectMode ? onSelect : onOpen}
+      onClick={(e) => {
+        if (selectMode) {
+          onSelect();
+        } else {
+          onOpen(e.currentTarget.getBoundingClientRect());
+        }
+      }}
     >
       <div className="poster-media">
         {coverSrc ? (
-          <img src={coverSrc} alt={movie.title} loading="lazy" />
+          <PosterImage
+            src={coverSrc}
+            alt={movie.title}
+            framing={viewMode === 'landscape' ? 'landscape' : 'portrait'}
+            loading="lazy"
+          />
         ) : (
           <div className="poster-fallback">
             <div className="poster-fallback-code">{movie.code}</div>
@@ -112,6 +130,8 @@ export function MovieCard({
           <div className="badge-group">
             {movie.is4k && <span className="badge badge-4k">4K</span>}
             {movie.hasSubtitle && <span className="badge badge-sub">中字</span>}
+            {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
+            {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
             {movie.files.length > 1 && <span className="badge badge-part">{movie.files.length}P</span>}
           </div>
 

@@ -107,6 +107,12 @@ describe('JAV Shelf end-to-end server', () => {
     expect(movie.hasSubtitle).toBe(true);
     expect(movie.files).toHaveLength(2);
 
+    // 2b. Verify all sortBy modes succeed (regression check for SQLite string literal quoting in release_desc)
+    for (const sortMode of ['added_desc', 'release_desc', 'rating_desc', 'code_asc', 'size_desc', 'plays_desc']) {
+      const sortRes = await fetch(`${baseUrl}/api/movies?sortBy=${sortMode}`);
+      expect(sortRes.status).toBe(200);
+    }
+
     // 3. Add custom tag, then rescrape -> custom tag must survive scrape!
     await fetch(`${baseUrl}/api/movies/${movie.id}/tags`, {
       method: 'POST',
@@ -134,6 +140,43 @@ describe('JAV Shelf end-to-end server', () => {
     expect(scrapeBody.movie.actors.map((a) => a.name)).toContain('Yua Mikami');
     expect(scrapeBody.movie.tags.some((t) => t.name === '我的最爱' && t.kind === 'custom')).toBe(true);
     expect(scrapeBody.movie.tags.some((t) => t.name === 'Single Actress' && t.kind === 'scraped')).toBe(true);
+
+    // 3b. Verify two-step scrape-preview (read-only) and scrape-apply (commits confirmed metadata)
+    const previewRes = await fetch(`${baseUrl}/api/movies/${movie.id}/scrape-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'SSIS-001', provider: 'javbus' }),
+    });
+    expect(previewRes.status).toBe(200);
+    const previewBody = (await previewRes.json()) as {
+      ok: boolean;
+      metadata?: { code: string; title: string; source: string };
+    };
+    expect(previewBody.ok).toBe(true);
+    expect(previewBody.metadata?.title).toBe('Mock Scraped Feature Film');
+
+    // Apply modified preview metadata and verify custom tag survives
+    const applyRes = await fetch(`${baseUrl}/api/movies/${movie.id}/scrape-apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        metadata: {
+          ...previewBody.metadata,
+          title: 'Confirmed Preview Title',
+          extrafanartUrls: [],
+          actors: ['Yua Mikami'],
+          tags: ['4K', 'Single Actress'],
+        },
+      }),
+    });
+    expect(applyRes.status).toBe(200);
+    const applyBody = (await applyRes.json()) as {
+      ok: boolean;
+      movie: { title: string; tags: { name: string; kind: string }[] };
+    };
+    expect(applyBody.ok).toBe(true);
+    expect(applyBody.movie.title).toBe('Confirmed Preview Title');
+    expect(applyBody.movie.tags.some((t) => t.name === '我的最爱' && t.kind === 'custom')).toBe(true);
 
     // 4. Verify HTTP Range (206 Partial Content) streaming for LAN mobile players
     const streamRes = await fetch(`${baseUrl}/api/stream/${movie.files[0].id}`, {

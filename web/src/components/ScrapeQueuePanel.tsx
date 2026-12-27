@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Play, RefreshCw, Sparkles, Square } from 'lucide-react';
+import { AlertCircle, CheckCircle2, KeyRound, Play, RefreshCw, Sparkles, Square } from 'lucide-react';
 import { api } from '../api/client';
-import type { LibraryStats, ScrapeQueueStatus } from '../types';
+import type { JavDbSessionStatus, LibraryStats, ScrapeQueueStatus } from '../types';
 
 interface ScrapeQueuePanelProps {
   stats: LibraryStats | null;
@@ -12,6 +12,36 @@ interface ScrapeQueuePanelProps {
 
 export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: ScrapeQueuePanelProps) {
   const [status, setStatus] = useState<ScrapeQueueStatus | null>(null);
+  const [javdbStatus, setJavdbStatus] = useState<JavDbSessionStatus | null>(null);
+  const [openingLogin, setOpeningLogin] = useState(false);
+
+  const isElectron = Boolean(window.javShelfDesktop?.isElectron && window.javShelfDesktop?.openJavDbLogin);
+
+  useEffect(() => {
+    if (!isElectron || !window.javShelfDesktop?.getJavDbSessionStatus) return;
+    window.javShelfDesktop
+      .getJavDbSessionStatus()
+      .then(setJavdbStatus)
+      .catch(() => {});
+  }, [isElectron]);
+
+  const handleOpenJavDbLogin = async () => {
+    if (!window.javShelfDesktop?.openJavDbLogin) return;
+    setOpeningLogin(true);
+    try {
+      const next = await window.javShelfDesktop.openJavDbLogin();
+      setJavdbStatus(next);
+      onNotify(
+        next.hasSession
+          ? 'JavDB 会话已保存，后续刮削将自动复用该会话'
+          : '已关闭 JavDB 登录窗口（未检测到有效登录会话）',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '打开 JavDB 登录窗口失败');
+    } finally {
+      setOpeningLogin(false);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -54,6 +84,21 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {isElectron && (
+            <button
+              className="btn btn-secondary"
+              disabled={openingLogin}
+              onClick={() => void handleOpenJavDbLogin()}
+              title="在桌面端独立窗口中手动登录 JavDB，刮削时将自动复用同一会话与代理"
+            >
+              <KeyRound size={14} color={javdbStatus?.hasSession ? 'var(--accent-emerald)' : 'var(--accent-amber)'} />
+              {openingLogin
+                ? '等待登录窗口关闭...'
+                : javdbStatus?.hasSession
+                  ? 'JavDB 已建会话'
+                  : '登录 JavDB'}
+            </button>
+          )}
           <button className="btn btn-primary" onClick={() => void handleStart(false)}>
             <Play size={14} fill="currentColor" /> 刮削待处理影片
           </button>

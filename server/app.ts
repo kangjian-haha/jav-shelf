@@ -7,16 +7,24 @@ import { openDatabase } from './db/database.js';
 import { LibraryRepository } from './db/repository.js';
 import { LibraryScanner } from './scanner/libraryScanner.js';
 import { ScrapeQueue } from './scraper/scrapeQueue.js';
-import type { ScraperProvider } from './scraper/types.js';
+import { GfriendsAvatarService } from './scraper/gfriendsAvatar.js';
+import type {
+  ScraperProvider,
+  SessionDownloadBinary,
+  SessionFetchBuffer,
+  SessionFetchText,
+} from './scraper/types.js';
 import { registerApiRoutes } from './routes/api.js';
 import { registerStreamAndMediaRoutes } from './routes/stream.js';
 import { initAppPaths, type AppPaths } from './utils/paths.js';
+import { upgradeLowResPosters } from './utils/artworkUpgrade.js';
 
 export interface ServerInstance {
   app: FastifyInstance;
   repo: LibraryRepository;
   scanner: LibraryScanner;
   scraper: ScrapeQueue;
+  avatars: GfriendsAvatarService;
   paths: AppPaths;
   port: number;
   start: () => Promise<number>;
@@ -33,6 +41,9 @@ export interface CreateServerOptions {
   host?: string;
   customProviders?: ScraperProvider[];
   minVideoBytes?: number;
+  javdbFetchText?: SessionFetchText;
+  javdbDownloadBinary?: SessionDownloadBinary;
+  javdbFetchBuffer?: SessionFetchBuffer;
 }
 
 export function createAppServer(opts: CreateServerOptions = {}): ServerInstance {
@@ -43,8 +54,14 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
     portableDir: opts.portableDir,
   });
   const db = openDatabase(paths.dbPath);
+  upgradeLowResPosters(db, paths);
   const repo = new LibraryRepository(db);
-  const scraper = new ScrapeQueue(repo, paths, opts.customProviders);
+  const avatars = new GfriendsAvatarService(repo, paths);
+  const scraper = new ScrapeQueue(repo, paths, opts.customProviders, avatars, {
+    javdbFetchText: opts.javdbFetchText,
+    javdbDownloadBinary: opts.javdbDownloadBinary,
+    javdbFetchBuffer: opts.javdbFetchBuffer,
+  });
   const scanner = new LibraryScanner(
     repo,
     paths,
@@ -59,7 +76,7 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
   const app = Fastify({ logger: false });
   void app.register(cors, { origin: true });
 
-  registerApiRoutes(app, repo, scanner, scraper, paths);
+  registerApiRoutes(app, repo, scanner, scraper, avatars, paths);
   registerStreamAndMediaRoutes(app, repo, paths, () => activePort);
 
   // Serve built React frontend (for both Electron production & LAN mobile browsers)
@@ -89,6 +106,7 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
     repo,
     scanner,
     scraper,
+    avatars,
     paths,
     get port() {
       return activePort;
