@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { LibraryRepository } from '../db/repository.js';
 import type { AppPaths } from '../utils/paths.js';
 import { generateQrDataUrl, getLanAddresses } from '../utils/network.js';
+import { findSubtitlesForVideo, loadSubtitleAsVtt } from '../utils/subtitleConverter.js';
 
 const MIME_BY_EXT: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -181,6 +182,53 @@ export function registerStreamAndMediaRoutes(
       reply.header('Content-Type', 'video/mp4');
       reply.header('Cache-Control', 'no-store');
       return reply.send(child.stdout);
+    },
+  );
+
+  // Discover external subtitle files (.srt / .ass / .ssa / .vtt) alongside the video (read-only)
+  app.get<{ Params: { fileId: string } }>('/api/stream/:fileId/subtitles', async (request, reply) => {
+    const file = repo.getMovieFileById(request.params.fileId);
+    if (!file) return reply.code(404).send({ error: '视频文件记录不存在' });
+
+    const absPath = path.join(file.driveRootPath, file.relativePath);
+    if (!fs.existsSync(absPath)) {
+      return { tracks: [] };
+    }
+    const movie = repo.getMovie(file.movieId);
+    const tracks = findSubtitlesForVideo(absPath, movie?.code).map((t) => ({
+      index: t.index,
+      fileName: t.fileName,
+      ext: t.ext,
+      label: t.label,
+      lang: t.lang,
+      url: `/api/stream/${encodeURIComponent(file.id)}/subtitles/${t.index}.vtt`,
+    }));
+    return { tracks };
+  });
+
+  // Convert and serve external subtitle file on-the-fly as WebVTT
+  app.get<{ Params: { fileId: string; trackFile: string } }>(
+    '/api/stream/:fileId/subtitles/:trackFile',
+    async (request, reply) => {
+      const file = repo.getMovieFileById(request.params.fileId);
+      if (!file) return reply.code(404).send({ error: '视频文件记录不存在' });
+
+      const absPath = path.join(file.driveRootPath, file.relativePath);
+      if (!fs.existsSync(absPath)) return reply.code(404).send({ error: '视频所在硬盘离线' });
+
+      const idxMatch = request.params.trackFile.match(/^(\d+)\.vtt$/);
+      if (!idxMatch) return reply.code(400).send({ error: 'Invalid subtitle track' });
+      const idx = Number.parseInt(idxMatch[1], 10);
+
+      const movie = repo.getMovie(file.movieId);
+      const tracks = findSubtitlesForVideo(absPath, movie?.code);
+      const track = tracks[idx];
+      if (!track) return reply.code(404).send({ error: '字幕轨道不存在' });
+
+      const vtt = loadSubtitleAsVtt(track.absPath);
+      reply.header('Content-Type', 'text/vtt; charset=utf-8');
+      reply.header('Cache-Control', 'private, max-age=300');
+      return reply.send(vtt);
     },
   );
 }

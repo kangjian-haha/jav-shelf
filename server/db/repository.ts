@@ -34,6 +34,8 @@ export interface MovieFileRecord {
   durationSec: number | null;
   videoCodec: string | null;
   audioCodec: string | null;
+  resumeSec: number;
+  lastPlayedAt: string | null;
 }
 
 export interface TagRecord {
@@ -125,6 +127,7 @@ export interface MovieSummary {
   isUncensored: boolean;
   is4k: boolean;
   isLtx: boolean;
+  manualLocked: boolean;
   resolution: string | null;
   totalSizeBytes: number;
   posterPath: string | null;
@@ -151,6 +154,7 @@ export interface MovieQueryOptions {
   actorId?: string;
   tagId?: string;
   studio?: string;
+  series?: string;
   year?: number;
   onlineOnly?: boolean;
   watched?: 'all' | 'watched' | 'unwatched';
@@ -357,6 +361,116 @@ export class LibraryRepository {
       .prepare('SELECT id, scrape_status FROM movies WHERE drive_id = ? AND UPPER(code) = UPPER(?) LIMIT 1')
       .get(driveId, code) as { id: string; scrape_status: string } | undefined;
     return row ? { id: row.id, scrapeStatus: row.scrape_status } : null;
+  }
+
+  checkOwnedMovieCodes(rawCodes: string[]): Record<
+    string,
+    {
+      id: string;
+      code: string;
+      title: string;
+      driveName: string;
+      driveOnline: boolean;
+      totalSizeBytes: number;
+      resolution: string | null;
+      is4k: boolean;
+      hasSubtitle: boolean;
+      isLtx: boolean;
+      isUncensored: boolean;
+      isFavorite: boolean;
+      isWatched: boolean;
+      playCount: number;
+      rating: number;
+    }
+  > {
+    const compact = (val: string) => val.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const expandKeys = (val: string): string[] => {
+      const k = compact(val);
+      if (!k) return [];
+      const keys = [k];
+      const fc2 = k.match(/^FC2(?:PPV)?(\d{5,8})$/);
+      if (fc2) {
+        keys.push(`FC2${fc2[1]}`, `FC2PPV${fc2[1]}`);
+      }
+      return keys;
+    };
+
+    const wantedKeyToPrimary = new Map<string, string>();
+    for (const raw of rawCodes.slice(0, 300)) {
+      if (typeof raw !== 'string') continue;
+      const primary = compact(raw);
+      if (!primary) continue;
+      for (const aliasKey of expandKeys(raw)) {
+        if (!wantedKeyToPrimary.has(aliasKey)) {
+          wantedKeyToPrimary.set(aliasKey, primary);
+        }
+      }
+    }
+
+    if (wantedKeyToPrimary.size === 0) return {};
+
+    const rows = this.db
+      .prepare(
+        `SELECT m.id, m.code, m.raw_code, m.title, m.total_size_bytes, m.resolution,
+                m.is_4k, m.has_subtitle, m.is_ltx, m.is_uncensored, m.is_favorite,
+                m.is_watched, m.play_count, m.rating,
+                d.name AS drive_name, d.is_online AS drive_online
+         FROM movies m
+         JOIN drives d ON d.id = m.drive_id
+         ORDER BY d.is_online DESC, m.is_4k DESC, m.has_subtitle DESC, m.total_size_bytes DESC`,
+      )
+      .all() as SqlRow[];
+
+    const matches: Record<
+      string,
+      {
+        id: string;
+        code: string;
+        title: string;
+        driveName: string;
+        driveOnline: boolean;
+        totalSizeBytes: number;
+        resolution: string | null;
+        is4k: boolean;
+        hasSubtitle: boolean;
+        isLtx: boolean;
+        isUncensored: boolean;
+        isFavorite: boolean;
+        isWatched: boolean;
+        playCount: number;
+        rating: number;
+      }
+    > = {};
+
+    for (const r of rows) {
+      const codeStr = String(r.code ?? '');
+      const rawStr = r.raw_code ? String(r.raw_code) : '';
+      const candidateKeys = [...expandKeys(codeStr), ...expandKeys(rawStr)];
+
+      for (const ck of candidateKeys) {
+        const primary = wantedKeyToPrimary.get(ck);
+        if (!primary || matches[primary]) continue;
+        matches[primary] = {
+          id: String(r.id),
+          code: codeStr,
+          title: String(r.title ?? codeStr),
+          driveName: String(r.drive_name ?? ''),
+          driveOnline: Boolean(r.drive_online),
+          totalSizeBytes: Number(r.total_size_bytes ?? 0),
+          resolution: r.resolution ? String(r.resolution) : null,
+          is4k: Boolean(r.is_4k),
+          hasSubtitle: Boolean(r.has_subtitle),
+          isLtx: Boolean(r.is_ltx),
+          isUncensored: Boolean(r.is_uncensored),
+          isFavorite: Boolean(r.is_favorite),
+          isWatched: Boolean(r.is_watched),
+          playCount: Number(r.play_count ?? 0),
+          rating: Number(r.rating ?? 0),
+        };
+      }
+    }
+
+    return matches;
   }
 
   findMovieFile(driveId: string, relativePath: string): { id: string; movieId: string; mtimeMs: number } | null {
@@ -567,6 +681,7 @@ export class LibraryRepository {
       isUncensored?: boolean;
       is4k?: boolean;
       isLtx?: boolean;
+      manualLocked?: boolean;
       posterPath?: string | null;
       fanartPath?: string | null;
       extrafanart?: string[];
@@ -604,6 +719,7 @@ export class LibraryRepository {
     if (patch.isUncensored !== undefined) add('is_uncensored', patch.isUncensored ? 1 : 0);
     if (patch.is4k !== undefined) add('is_4k', patch.is4k ? 1 : 0);
     if (patch.isLtx !== undefined) add('is_ltx', patch.isLtx ? 1 : 0);
+    if (patch.manualLocked !== undefined) add('manual_locked', patch.manualLocked ? 1 : 0);
     if (patch.posterPath !== undefined) add('poster_path', patch.posterPath);
     if (patch.fanartPath !== undefined) add('fanart_path', patch.fanartPath);
     if (patch.extrafanart !== undefined) add('extrafanart_json', JSON.stringify(patch.extrafanart));
@@ -640,6 +756,40 @@ export class LibraryRepository {
          WHERE id = ?`,
       )
       .run(now, now, movieId);
+    return this.getMovie(movieId);
+  }
+
+  updateFileProgress(
+    movieId: string,
+    fileId: string | undefined,
+    positionSec: number,
+    durationSec?: number,
+  ): MovieSummary | null {
+    const movie = this.getMovie(movieId);
+    if (!movie) return null;
+    const targetFile = fileId ? movie.files.find((f) => f.id === fileId) : movie.files[0];
+    if (!targetFile) return movie;
+
+    const cleanPos = Math.max(0, Number.isFinite(positionSec) ? positionSec : 0);
+    const cleanDur =
+      durationSec && Number.isFinite(durationSec) && durationSec > 0
+        ? durationSec
+        : targetFile.durationSec ?? movie.durationSec ?? 0;
+
+    const finished = cleanDur > 30 && cleanPos / cleanDur >= 0.95;
+    const savedPos = finished ? 0 : Math.floor(cleanPos);
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare('UPDATE movie_files SET resume_sec = ?, last_played_at = ? WHERE id = ?')
+      .run(savedPos, now, targetFile.id);
+
+    if (finished && !movie.isWatched) {
+      this.db
+        .prepare('UPDATE movies SET is_watched = 1, last_played_at = ?, updated_at = ? WHERE id = ?')
+        .run(now, now, movieId);
+    }
+
     return this.getMovie(movieId);
   }
 
@@ -1065,7 +1215,10 @@ export class LibraryRepository {
     return rows.map((r) => ({ year: Number(r.year), count: Number(r.cnt) }));
   }
 
-  queryMovies(opts: MovieQueryOptions = {}): { items: MovieSummary[]; total: number; page: number; pageSize: number } {
+  private buildMovieWhereClause(opts: MovieQueryOptions = {}): {
+    whereClause: string;
+    params: (string | number)[];
+  } {
     const conditions: string[] = [];
     const params: (string | number)[] = [];
 
@@ -1094,6 +1247,10 @@ export class LibraryRepository {
     if (opts.studio) {
       conditions.push('m.studio = ?');
       params.push(opts.studio);
+    }
+    if (opts.series) {
+      conditions.push('m.series = ?');
+      params.push(opts.series);
     }
     if (opts.year) {
       conditions.push('m.year = ?');
@@ -1127,7 +1284,14 @@ export class LibraryRepository {
       params.push(opts.scrapeStatus);
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    return {
+      whereClause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+      params,
+    };
+  }
+
+  queryMovies(opts: MovieQueryOptions = {}): { items: MovieSummary[]; total: number; page: number; pageSize: number } {
+    const { whereClause, params } = this.buildMovieWhereClause(opts);
     const orderMap: Record<NonNullable<MovieQueryOptions['sortBy']>, string> = {
       added_desc: 'm.added_at DESC',
       release_desc: "COALESCE(m.release_date, '') DESC, m.added_at DESC",
@@ -1193,10 +1357,407 @@ export class LibraryRepository {
 
   getPendingScrapeMovieIds(includeFailed = false): string[] {
     const sql = includeFailed
-      ? `SELECT id FROM movies WHERE scrape_status IN ('pending', 'failed', 'queued') ORDER BY added_at DESC`
-      : `SELECT id FROM movies WHERE scrape_status IN ('pending', 'queued') ORDER BY added_at DESC`;
+      ? `SELECT id FROM movies WHERE manual_locked = 0 AND scrape_status IN ('pending', 'failed', 'queued') ORDER BY added_at DESC`
+      : `SELECT id FROM movies WHERE manual_locked = 0 AND scrape_status IN ('pending', 'queued') ORDER BY added_at DESC`;
     const rows = this.db.prepare(sql).all() as { id: string }[];
     return rows.map((r) => r.id);
+  }
+
+  getRandomMovie(opts: MovieQueryOptions = {}): MovieSummary | null {
+    const { whereClause, params } = this.buildMovieWhereClause(opts);
+    const row = this.db
+      .prepare(
+        `SELECT m.*, d.name AS drive_name, d.is_online AS drive_online, d.root_path AS drive_root_path
+         FROM movies m
+         JOIN drives d ON d.id = m.drive_id
+         ${whereClause}
+         ORDER BY RANDOM()
+         LIMIT 1`,
+      )
+      .get(...params) as SqlRow | undefined;
+    return row ? this.hydrateMovie(row) : null;
+  }
+
+  getDuplicateMovieGroups(): {
+    totalGroups: number;
+    totalDuplicateMovies: number;
+    reclaimableBytes: number;
+    groups: {
+      normalizedCode: string;
+      displayCode: string;
+      recommendedMovieId: string;
+      reclaimableBytes: number;
+      movies: MovieSummary[];
+    }[];
+  } {
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, d.name AS drive_name, d.is_online AS drive_online, d.root_path AS drive_root_path
+         FROM movies m
+         JOIN drives d ON d.id = m.drive_id
+         ORDER BY d.is_online DESC, m.is_4k DESC, m.has_subtitle DESC, m.is_ltx DESC, m.total_size_bytes DESC`,
+      )
+      .all() as SqlRow[];
+
+    const normalizeKey = (raw: string) => {
+      const compact = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const fc2 = compact.match(/^FC2(?:PPV)?(\d{5,8})$/);
+      return fc2 ? `FC2PPV${fc2[1]}` : compact;
+    };
+
+    const grouped = new Map<string, SqlRow[]>();
+    for (const row of rows) {
+      const key = normalizeKey(String(row.code ?? ''));
+      if (!key) continue;
+      const list = grouped.get(key);
+      if (list) list.push(row);
+      else grouped.set(key, [row]);
+    }
+
+    const groups: {
+      normalizedCode: string;
+      displayCode: string;
+      recommendedMovieId: string;
+      reclaimableBytes: number;
+      movies: MovieSummary[];
+    }[] = [];
+
+    let totalDuplicateMovies = 0;
+    let totalReclaimableBytes = 0;
+
+    for (const [key, list] of grouped.entries()) {
+      if (list.length < 2) continue;
+      const movies = list.map((r) => this.hydrateMovie(r));
+      const recommended = movies[0];
+      const sumBytes = movies.reduce((acc, m) => acc + m.totalSizeBytes, 0);
+      const reclaimable = Math.max(0, sumBytes - recommended.totalSizeBytes);
+      totalDuplicateMovies += movies.length;
+      totalReclaimableBytes += reclaimable;
+      groups.push({
+        normalizedCode: key,
+        displayCode: recommended.code,
+        recommendedMovieId: recommended.id,
+        reclaimableBytes: reclaimable,
+        movies,
+      });
+    }
+
+    groups.sort((a, b) => b.reclaimableBytes - a.reclaimableBytes || b.movies.length - a.movies.length);
+    return {
+      totalGroups: groups.length,
+      totalDuplicateMovies,
+      reclaimableBytes: totalReclaimableBytes,
+      groups,
+    };
+  }
+
+  browseFolders(driveId?: string, subPath?: string): {
+    mode: 'drives' | 'folder';
+    drives: DriveRecord[];
+    drive: DriveRecord | null;
+    currentPath: string;
+    breadcrumbs: { name: string; path: string }[];
+    folders: { name: string; path: string; movieCount: number; totalSizeBytes: number }[];
+    movies: MovieSummary[];
+  } {
+    const drives = this.listDrives();
+    if (!driveId) {
+      return {
+        mode: 'drives',
+        drives,
+        drive: null,
+        currentPath: '',
+        breadcrumbs: [],
+        folders: [],
+        movies: [],
+      };
+    }
+
+    const drive = this.getDrive(driveId);
+    if (!drive) {
+      return {
+        mode: 'drives',
+        drives,
+        drive: null,
+        currentPath: '',
+        breadcrumbs: [],
+        folders: [],
+        movies: [],
+      };
+    }
+
+    const cleanSub = (subPath ?? '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '');
+    const prefixSegments = cleanSub ? cleanSub.split('/').filter(Boolean) : [];
+
+    const rows = this.db
+      .prepare(
+        `SELECT mf.movie_id, mf.relative_path, mf.size_bytes
+         FROM movie_files mf
+         WHERE mf.drive_id = ?`,
+      )
+      .all(driveId) as { movie_id: string; relative_path: string; size_bytes: number }[];
+
+    const childFolders = new Map<string, { movieIds: Set<string>; totalSizeBytes: number }>();
+    const directMovieIds = new Set<string>();
+
+    for (const r of rows) {
+      const normRel = r.relative_path.replace(/\\/g, '/').replace(/^\/+/, '');
+      const parts = normRel.split('/').filter(Boolean);
+      const dirParts = parts.slice(0, -1);
+
+      // Must start with prefixSegments
+      if (dirParts.length < prefixSegments.length) continue;
+      let match = true;
+      for (let i = 0; i < prefixSegments.length; i++) {
+        if (dirParts[i] !== prefixSegments[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (!match) continue;
+
+      if (dirParts.length === prefixSegments.length) {
+        directMovieIds.add(r.movie_id);
+      } else {
+        const nextFolder = dirParts[prefixSegments.length];
+        let agg = childFolders.get(nextFolder);
+        if (!agg) {
+          agg = { movieIds: new Set(), totalSizeBytes: 0 };
+          childFolders.set(nextFolder, agg);
+        }
+        agg.movieIds.add(r.movie_id);
+        agg.totalSizeBytes += Number(r.size_bytes ?? 0);
+      }
+    }
+
+    const folders = Array.from(childFolders.entries())
+      .map(([name, info]) => ({
+        name,
+        path: cleanSub ? `${cleanSub}/${name}` : name,
+        movieCount: info.movieIds.size,
+        totalSizeBytes: info.totalSizeBytes,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+
+    const movies: MovieSummary[] = [];
+    for (const movieId of directMovieIds) {
+      const m = this.getMovie(movieId);
+      if (m) movies.push(m);
+    }
+    movies.sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || '') || a.code.localeCompare(b.code));
+
+    const breadcrumbs: { name: string; path: string }[] = [];
+    let acc = '';
+    for (const seg of prefixSegments) {
+      acc = acc ? `${acc}/${seg}` : seg;
+      breadcrumbs.push({ name: seg, path: acc });
+    }
+
+    return {
+      mode: 'folder',
+      drives,
+      drive,
+      currentPath: cleanSub,
+      breadcrumbs,
+      folders,
+      movies,
+    };
+  }
+
+  getTaxonomyOverview(): {
+    studios: { name: string; count: number; totalSizeBytes: number }[];
+    series: { name: string; count: number; totalSizeBytes: number }[];
+    tags: TagRecord[];
+  } {
+    const studioRows = this.db
+      .prepare(
+        `SELECT studio AS name, COUNT(*) AS cnt, COALESCE(SUM(total_size_bytes), 0) AS total_size
+         FROM movies
+         WHERE studio IS NOT NULL AND studio != ''
+         GROUP BY studio
+         ORDER BY cnt DESC, studio ASC`,
+      )
+      .all() as SqlRow[];
+
+    const seriesRows = this.db
+      .prepare(
+        `SELECT series AS name, COUNT(*) AS cnt, COALESCE(SUM(total_size_bytes), 0) AS total_size
+         FROM movies
+         WHERE series IS NOT NULL AND series != ''
+         GROUP BY series
+         ORDER BY cnt DESC, series ASC`,
+      )
+      .all() as SqlRow[];
+
+    return {
+      studios: studioRows.map((r) => ({
+        name: String(r.name),
+        count: Number(r.cnt),
+        totalSizeBytes: Number(r.total_size ?? 0),
+      })),
+      series: seriesRows.map((r) => ({
+        name: String(r.name),
+        count: Number(r.cnt),
+        totalSizeBytes: Number(r.total_size ?? 0),
+      })),
+      tags: this.listTags(),
+    };
+  }
+
+  mergeTaxonomy(input: {
+    kind: 'tag' | 'studio' | 'series';
+    sources: string[];
+    targetName: string;
+    tagKind?: 'custom' | 'scraped';
+  }): { ok: boolean; updatedCount: number } {
+    const targetName = input.targetName.trim();
+    const sources = Array.from(new Set(input.sources.map((s) => s.trim()).filter(Boolean)));
+    if (!targetName || sources.length === 0) {
+      throw new Error('请指定目标名称与至少一个合并来源');
+    }
+
+    const now = new Date().toISOString();
+    let updatedCount = 0;
+
+    this.db.exec('BEGIN');
+    try {
+      if (input.kind === 'studio' || input.kind === 'series') {
+        const col = input.kind === 'studio' ? 'studio' : 'series';
+        const stmt = this.db.prepare(`UPDATE movies SET ${col} = ?, updated_at = ? WHERE ${col} = ?`);
+        for (const src of sources) {
+          if (src === targetName) continue;
+          const res = stmt.run(targetName, now, src);
+          updatedCount += Number(res.changes ?? 0);
+        }
+      } else {
+        // kind === 'tag': sources are tag IDs
+        const targetTag = this.ensureTag(targetName, input.tagKind ?? 'custom');
+        const linkStmt = this.db.prepare(
+          `INSERT OR IGNORE INTO movie_tags (movie_id, tag_id)
+           SELECT movie_id, ? FROM movie_tags WHERE tag_id = ?`,
+        );
+        const delStmt = this.db.prepare('DELETE FROM tags WHERE id = ?');
+        for (const srcId of sources) {
+          if (srcId === targetTag.id) continue;
+          const res = linkStmt.run(targetTag.id, srcId);
+          updatedCount += Number(res.changes ?? 0);
+          delStmt.run(srcId);
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return { ok: true, updatedCount };
+  }
+
+  getAnalytics(): {
+    summary: LibraryStats & {
+      totalDurationSec: number;
+      count4k: number;
+      countSub: number;
+      countLtx: number;
+      countUncensored: number;
+      duplicateGroupsCount: number;
+      reclaimableBytes: number;
+    };
+    byYear: { year: number; count: number }[];
+    topActors: {
+      id: string;
+      name: string;
+      avatarPath: string | null;
+      samplePoster: string | null;
+      movieCount: number;
+      watchedCount: number;
+    }[];
+    topStudios: { name: string; count: number; totalSizeBytes: number }[];
+    byDrive: { id: string; name: string; isOnline: boolean; movieCount: number; totalSizeBytes: number }[];
+  } {
+    const baseStats = this.getStats();
+    const extra = this.db
+      .prepare(
+        `SELECT
+          COALESCE(SUM(duration_sec), 0) AS total_duration_sec,
+          SUM(CASE WHEN is_4k = 1 THEN 1 ELSE 0 END) AS count_4k,
+          SUM(CASE WHEN has_subtitle = 1 THEN 1 ELSE 0 END) AS count_sub,
+          SUM(CASE WHEN is_ltx = 1 THEN 1 ELSE 0 END) AS count_ltx,
+          SUM(CASE WHEN is_uncensored = 1 THEN 1 ELSE 0 END) AS count_uncensored
+         FROM movies`,
+      )
+      .get() as SqlRow;
+
+    const dupInfo = this.getDuplicateMovieGroups();
+
+    const byYear = this.listYears().slice(0, 14);
+
+    const actorRows = this.db
+      .prepare(
+        `SELECT a.id, a.name, a.avatar_path,
+                COUNT(DISTINCT ma.movie_id) AS movie_count,
+                SUM(CASE WHEN m.is_watched = 1 THEN 1 ELSE 0 END) AS watched_count,
+                (SELECT m2.poster_path FROM movies m2
+                 JOIN movie_actors ma2 ON ma2.movie_id = m2.id
+                 WHERE ma2.actor_id = a.id AND m2.poster_path IS NOT NULL
+                 ORDER BY m2.release_date DESC LIMIT 1) AS sample_poster
+         FROM actors a
+         JOIN movie_actors ma ON ma.actor_id = a.id
+         JOIN movies m ON m.id = ma.movie_id
+         GROUP BY a.id
+         ORDER BY movie_count DESC, watched_count DESC, a.name ASC
+         LIMIT 12`,
+      )
+      .all() as SqlRow[];
+
+    const studioRows = this.db
+      .prepare(
+        `SELECT studio AS name, COUNT(*) AS cnt, COALESCE(SUM(total_size_bytes), 0) AS total_size
+         FROM movies
+         WHERE studio IS NOT NULL AND studio != ''
+         GROUP BY studio
+         ORDER BY cnt DESC, total_size DESC
+         LIMIT 10`,
+      )
+      .all() as SqlRow[];
+
+    const byDrive = this.listDrives().map((d) => ({
+      id: d.id,
+      name: d.name,
+      isOnline: d.isOnline,
+      movieCount: d.movieCount ?? 0,
+      totalSizeBytes: d.totalSizeBytes ?? 0,
+    }));
+
+    return {
+      summary: {
+        ...baseStats,
+        totalDurationSec: Number(extra.total_duration_sec ?? 0),
+        count4k: Number(extra.count_4k ?? 0),
+        countSub: Number(extra.count_sub ?? 0),
+        countLtx: Number(extra.count_ltx ?? 0),
+        countUncensored: Number(extra.count_uncensored ?? 0),
+        duplicateGroupsCount: dupInfo.totalGroups,
+        reclaimableBytes: dupInfo.reclaimableBytes,
+      },
+      byYear,
+      topActors: actorRows.map((r) => ({
+        id: String(r.id),
+        name: String(r.name),
+        avatarPath: r.avatar_path ? String(r.avatar_path) : null,
+        samplePoster: r.sample_poster ? String(r.sample_poster) : null,
+        movieCount: Number(r.movie_count ?? 0),
+        watchedCount: Number(r.watched_count ?? 0),
+      })),
+      topStudios: studioRows.map((r) => ({
+        name: String(r.name),
+        count: Number(r.cnt ?? 0),
+        totalSizeBytes: Number(r.total_size ?? 0),
+      })),
+      byDrive,
+    };
   }
 
   getStats(): LibraryStats {
@@ -1288,6 +1849,7 @@ export class LibraryRepository {
       isUncensored: Boolean(row.is_uncensored),
       is4k: Boolean(row.is_4k),
       isLtx: Boolean(row.is_ltx),
+      manualLocked: Boolean(row.manual_locked),
       resolution: row.resolution ? String(row.resolution) : null,
       totalSizeBytes: Number(row.total_size_bytes ?? 0),
       posterPath: row.poster_path ? String(row.poster_path) : null,
@@ -1353,6 +1915,8 @@ export class LibraryRepository {
       durationSec: f.duration_sec !== null && f.duration_sec !== undefined ? Number(f.duration_sec) : null,
       videoCodec: f.video_codec ? String(f.video_codec) : null,
       audioCodec: f.audio_codec ? String(f.audio_codec) : null,
+      resumeSec: Number(f.resume_sec ?? 0),
+      lastPlayedAt: f.last_played_at ? String(f.last_played_at) : null,
     };
   }
 }

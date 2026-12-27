@@ -6,6 +6,7 @@ import {
   Calendar,
   Camera,
   Check,
+  Dices,
   Edit3,
   ExternalLink,
   Film,
@@ -672,6 +673,20 @@ export function ActorDetail({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {movies.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              title="从当前演员筛选结果中随机抽一部"
+              onClick={(e) => {
+                const picked = movies[Math.floor(Math.random() * movies.length)];
+                if (picked) onOpenMovie(picked, e.currentTarget.getBoundingClientRect());
+              }}
+            >
+              <Dices size={14} color="var(--accent)" /> 随机一部
+            </button>
+          )}
+
           <CustomSelect
             value={sortBy}
             icon={<ArrowUpDown size={13} />}

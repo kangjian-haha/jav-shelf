@@ -30,6 +30,8 @@ export interface MovieFileRecord {
   durationSec: number | null;
   videoCodec: string | null;
   audioCodec: string | null;
+  resumeSec?: number;
+  lastPlayedAt?: string | null;
 }
 
 export interface TagRecord {
@@ -124,6 +126,7 @@ export interface MovieSummary {
   isUncensored: boolean;
   is4k: boolean;
   isLtx: boolean;
+  manualLocked?: boolean;
   resolution: string | null;
   totalSizeBytes: number;
   posterPath: string | null;
@@ -142,6 +145,69 @@ export interface MovieSummary {
   actors: { id: string; name: string; avatarPath: string | null }[];
   tags: TagRecord[];
   files: MovieFileRecord[];
+}
+
+export interface SubtitleTrack {
+  index: number;
+  fileName: string;
+  ext: string;
+  label: string;
+  lang: string;
+  url: string;
+}
+
+export interface DuplicateMovieGroup {
+  normalizedCode: string;
+  displayCode: string;
+  recommendedMovieId: string;
+  reclaimableBytes: number;
+  movies: MovieSummary[];
+}
+
+export interface DuplicateGroupsResponse {
+  totalGroups: number;
+  totalDuplicateMovies: number;
+  reclaimableBytes: number;
+  groups: DuplicateMovieGroup[];
+}
+
+export interface FolderBrowseResponse {
+  mode: 'drives' | 'folder';
+  drives: DriveRecord[];
+  drive: DriveRecord | null;
+  currentPath: string;
+  breadcrumbs: { name: string; path: string }[];
+  folders: { name: string; path: string; movieCount: number; totalSizeBytes: number }[];
+  movies: MovieSummary[];
+}
+
+export interface TaxonomyOverviewResponse {
+  studios: { name: string; count: number; totalSizeBytes: number }[];
+  series: { name: string; count: number; totalSizeBytes: number }[];
+  tags: TagRecord[];
+}
+
+export interface AnalyticsResponse {
+  summary: LibraryStats & {
+    totalDurationSec: number;
+    count4k: number;
+    countSub: number;
+    countLtx: number;
+    countUncensored: number;
+    duplicateGroupsCount: number;
+    reclaimableBytes: number;
+  };
+  byYear: { year: number; count: number }[];
+  topActors: {
+    id: string;
+    name: string;
+    avatarPath: string | null;
+    samplePoster: string | null;
+    movieCount: number;
+    watchedCount: number;
+  }[];
+  topStudios: { name: string; count: number; totalSizeBytes: number }[];
+  byDrive: { id: string; name: string; isOnline: boolean; movieCount: number; totalSizeBytes: number }[];
 }
 
 export interface AppSettings {

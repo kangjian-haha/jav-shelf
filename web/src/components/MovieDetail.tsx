@@ -6,8 +6,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Edit3,
   Expand,
-  ExternalLink,
   FolderOpen,
   HardDrive,
   Unplug,
@@ -15,7 +15,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Smartphone,
   Star,
   Tag as TagIcon,
   Tv,
@@ -24,6 +23,8 @@ import {
 } from 'lucide-react';
 import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl } from '../api/client';
 import type { MovieSummary } from '../types';
+import { InlineVideoPlayer } from './InlineVideoPlayer';
+import { MovieEditModal } from './MovieEditModal';
 import { PosterImage } from './PosterImage';
 import { RescrapeModal } from './RescrapeModal';
 
@@ -57,9 +58,9 @@ export function MovieDetail({
 }: MovieDetailProps) {
   const [selectedFileId, setSelectedFileId] = useState<string>(movie.files[0]?.id ?? '');
   const [showWebPlayer, setShowWebPlayer] = useState(initialOpenWebPlayer);
-  const [useRemux, setUseRemux] = useState(false);
   const [newTag, setNewTag] = useState('');
   const [showRescrapeModal, setShowRescrapeModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
   const [notes, setNotes] = useState(movie.notes || '');
   const [codeCopied, setCodeCopied] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -83,7 +84,7 @@ export function MovieDetail({
   }, [originRect]);
 
   useEffect(() => {
-    if (lightboxIndex !== null || showRescrapeModal) return;
+    if (lightboxIndex !== null || showRescrapeModal || showEditModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -92,7 +93,7 @@ export function MovieDetail({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxIndex, showRescrapeModal, onClose]);
+  }, [lightboxIndex, showRescrapeModal, showEditModal, onClose]);
 
   const isDesktop = isLocalDesktopClient();
   const activeFile = movie.files.find((f) => f.id === selectedFileId) ?? movie.files[0];
@@ -181,12 +182,6 @@ export function MovieDetail({
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [lightboxIndex, galleryItems.length, showNextStill, showPrevStill]);
-
-  const streamRelativeUrl = activeFile
-    ? useRemux
-      ? `/api/stream/${activeFile.id}/remux`
-      : `/api/stream/${activeFile.id}`
-    : '';
 
   const absoluteStreamUrl = useMemo(() => {
     if (!activeFile || typeof window === 'undefined') return '';
@@ -481,14 +476,24 @@ export function MovieDetail({
                   </button>
                 </div>
 
-                <button
-                  className="btn btn-ghost btn-sm"
-                  style={{ width: '100%', border: '1px dashed var(--border-default)' }}
-                  onClick={() => setShowRescrapeModal(true)}
-                >
-                  <RefreshCw size={13} />
-                  修正番号 / 多源重新刮削
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    style={{ flex: 1, border: '1px dashed var(--border-default)' }}
+                    onClick={() => setShowEditModal(true)}
+                  >
+                    <Edit3 size={13} />
+                    编辑资料 / 封面
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    style={{ flex: 1, border: '1px dashed var(--border-default)' }}
+                    onClick={() => setShowRescrapeModal(true)}
+                  >
+                    <RefreshCw size={13} />
+                    多源重刮
+                  </button>
+                </div>
               </div>
 
               {/* Multi-Part & File Info Box */}
@@ -574,62 +579,16 @@ export function MovieDetail({
               </h1>
             </div>
 
-            {/* Built-in HTML5 Mobile/LAN Video Player */}
+            {/* Upgraded HTML5 Mobile/LAN Video Player with Subtitles, Resume, Speed, Rotation, PiP */}
             {showWebPlayer && activeFile && movie.driveOnline && (
-              <div className="web-player-box">
-                <video
-                  key={streamRelativeUrl}
-                  src={streamRelativeUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                />
-                <div
-                  style={{
-                    padding: '10px 14px',
-                    background: 'var(--bg-surface)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <Smartphone size={14} color="var(--accent)" />
-                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      如果 {activeFile.extension.toUpperCase()} 无法出画/无声：
-                    </span>
-                    <button
-                      className={`btn btn-sm ${useRemux ? 'btn-primary' : 'btn-secondary'}`}
-                      onClick={() => setUseRemux((v) => !v)}
-                    >
-                      {useRemux ? '正在使用 FFmpeg 兼容流' : '切换 FFmpeg 兼容模式'}
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <a
-                      className="btn btn-secondary btn-sm"
-                      href={`vlc://${absoluteStreamUrl.replace(/^https?:\/\//, '')}`}
-                    >
-                      <ExternalLink size={12} /> VLC 打开
-                    </a>
-                    <a className="btn btn-secondary btn-sm" href={`nplayer-${absoluteStreamUrl}`}>
-                      <ExternalLink size={12} /> nPlayer
-                    </a>
-                    <a
-                      className="btn btn-secondary btn-sm"
-                      href={`infuse://x-callback-url/play?url=${encodeURIComponent(absoluteStreamUrl)}`}
-                    >
-                      <ExternalLink size={12} /> Infuse
-                    </a>
-                    <button className="btn btn-ghost btn-sm" onClick={() => void copyStreamUrl()}>
-                      <Copy size={12} /> 复制直链
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <InlineVideoPlayer
+                movie={movie}
+                activeFile={activeFile}
+                absoluteStreamUrl={absoluteStreamUrl}
+                onCopyStreamUrl={() => void copyStreamUrl()}
+                onUpdated={onUpdated}
+                onNotify={onNotify}
+              />
             )}
 
             {/* Scrape Failure Hint Banner */}
@@ -836,6 +795,17 @@ export function MovieDetail({
           onNotify={onNotify}
         />
       )}
+
+      <AnimatePresence>
+        {showEditModal && (
+          <MovieEditModal
+            movie={movie}
+            onClose={() => setShowEditModal(false)}
+            onSaved={(updated) => onUpdated(updated)}
+            onNotify={onNotify}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {lightboxIndex !== null && galleryItems[lightboxIndex] && (

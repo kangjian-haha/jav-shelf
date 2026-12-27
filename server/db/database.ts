@@ -189,6 +189,19 @@ function migrateSchema(db: DatabaseSync): void {
   if (!movieCols.some((c) => c.name === 'is_ltx')) {
     db.exec('ALTER TABLE movies ADD COLUMN is_ltx INTEGER NOT NULL DEFAULT 0;');
   }
+  if (!movieCols.some((c) => c.name === 'manual_locked')) {
+    db.exec('ALTER TABLE movies ADD COLUMN manual_locked INTEGER NOT NULL DEFAULT 0;');
+  }
+
+  const fileCols = new Set(
+    (db.prepare('PRAGMA table_info(movie_files)').all() as { name: string }[]).map((c) => c.name),
+  );
+  if (!fileCols.has('resume_sec')) {
+    db.exec('ALTER TABLE movie_files ADD COLUMN resume_sec REAL NOT NULL DEFAULT 0;');
+  }
+  if (!fileCols.has('last_played_at')) {
+    db.exec('ALTER TABLE movie_files ADD COLUMN last_played_at TEXT;');
+  }
 
   const actorCols = new Set(
     (db.prepare('PRAGMA table_info(actors)').all() as { name: string }[]).map((c) => c.name),

@@ -4,7 +4,10 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Copy,
   Database,
+  Download,
+  ExternalLink,
   FolderOpen,
   FolderSearch,
   Globe,
@@ -14,6 +17,7 @@ import {
   Palette,
   Pipette,
   Play,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   Save,
@@ -53,6 +57,7 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
   const [providerTestResults, setProviderTestResults] = useState<
     Record<string, { ok: boolean; message: string }>
   >({});
+  const [downloadingScript, setDownloadingScript] = useState(false);
 
   const supportsJavDbLogin = Boolean(window.javShelfDesktop?.isElectron && window.javShelfDesktop?.openJavDbLogin);
 
@@ -245,6 +250,58 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
       onNotify('已清除 JavDB 登录会话');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '清除会话失败');
+    }
+  };
+
+  const handleDownloadUserscript = async () => {
+    setDownloadingScript(true);
+    try {
+      const origin = `http://127.0.0.1:${settings.lanPort || 9821}`;
+      const res = await fetch(
+        `/api/integration/userscript.user.js?origin=${encodeURIComponent(origin)}`,
+      );
+      if (!res.ok) throw new Error(`下载失败 (HTTP ${res.status})`);
+      const text = await res.text();
+      const blob = new Blob([text], { type: 'text/javascript;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'jav-shelf-helper.user.js';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+      onNotify('已下载 jav-shelf-helper.user.js，直接拖入油猴（Tampermonkey）管理面板即可导入');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '下载油猴脚本失败');
+    } finally {
+      setDownloadingScript(false);
+    }
+  };
+
+  const handleOpenUserscriptInstall = () => {
+    const port = settings.lanPort || 9821;
+    const url = `http://127.0.0.1:${port}/api/integration/userscript.user.js`;
+    if (window.javShelfDesktop?.openExternal) {
+      void window.javShelfDesktop.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+    onNotify('已在系统浏览器打开脚本链接，如已安装 Tampermonkey 将自动弹出安装页');
+  };
+
+  const handleCopyUserscript = async () => {
+    try {
+      const origin = `http://127.0.0.1:${settings.lanPort || 9821}`;
+      const res = await fetch(
+        `/api/integration/userscript.user.js?origin=${encodeURIComponent(origin)}`,
+      );
+      if (!res.ok) throw new Error(`获取脚本失败 (HTTP ${res.status})`);
+      const text = await res.text();
+      await navigator.clipboard.writeText(text);
+      onNotify('已复制油猴脚本完整代码，在油猴里点「添加新脚本」粘贴保存即可');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '复制脚本失败');
     }
   };
 
@@ -635,6 +692,74 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
                 onChange={(e) => update('ffprobePath', e.target.value)}
                 placeholder="ffprobe 或 C:\ffmpeg\bin\ffprobe.exe"
               />
+            </div>
+          </div>
+
+          {/* Browser Userscript Integration (JavBus / JavDB Owned Badges) */}
+          <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Puzzle size={16} color="var(--accent)" />
+                浏览器油猴脚本联动（已入库提示）
+              </div>
+              <span className="badge badge-part mono" style={{ fontSize: 11 }}>
+                http://127.0.0.1:{settings.lanPort || 9821}
+              </span>
+            </div>
+
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+              安装到浏览器的 <strong>Tampermonkey（油猴）</strong> 或 <strong>Violentmonkey</strong> 后，
+              在逛 <strong>JavBus / JavDB（含数字镜像站）/ MissAV / Jable</strong> 时，会自动检测你的本地影库：
+              列表页直接亮出「✓ 已入库 · 4K / 中字 / LTX」角标并支持一键隐藏已入库；
+              详情页支持直接呼起本地 PotPlayer 播放与打开文件位置。
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={downloadingScript}
+                onClick={() => void handleDownloadUserscript()}
+              >
+                <Download size={14} />
+                {downloadingScript ? '生成中...' : '下载油猴脚本 (.user.js)'}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleOpenUserscriptInstall}
+                title="在系统默认浏览器打开脚本 URL，已装油猴会自动弹出安装确认页"
+              >
+                <ExternalLink size={14} />
+                浏览器打开直装
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => void handleCopyUserscript()}
+              >
+                <Copy size={14} />
+                复制脚本源码
+              </button>
+            </div>
+
+            <div
+              style={{
+                fontSize: 11.5,
+                color: 'var(--text-muted)',
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 8,
+                padding: '9px 12px',
+                lineHeight: 1.65,
+              }}
+            >
+              <div><strong>导入方法：</strong></div>
+              <div>1. 点击「下载油猴脚本」得到 <code className="mono">jav-shelf-helper.user.js</code>，拖进油猴管理面板 → 实用工具 → 从文件导入；</div>
+              <div>2. 或直接点「浏览器打开直装」，Tampermonkey 会自动拦截并弹出安装确认页；</div>
+              <div>3. 使用时保持 JAV Shelf 在桌面或右下角托盘运行，浏览器即可实时联动。</div>
             </div>
           </div>
         </div>

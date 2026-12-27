@@ -4,13 +4,17 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowUpDown,
+  BarChart3,
   Building2,
   Calendar,
   CheckSquare,
+  Dices,
   Film,
+  FolderTree,
   Grid2x2,
   HardDrive,
   Heart,
+  Layers,
   LayoutGrid,
   List,
   Moon,
@@ -50,9 +54,12 @@ import { ScrapeQueuePanel } from './components/ScrapeQueuePanel';
 import { LanConnectModal } from './components/LanConnectModal';
 import { SettingsPanel } from './components/SettingsPanel';
 import { CustomSelect } from './components/CustomSelect';
+import { FolderBrowser } from './components/FolderBrowser';
+import { TaxonomyPanel } from './components/TaxonomyPanel';
+import { DashboardPanel } from './components/DashboardPanel';
 
-type ActiveTab = 'library' | 'actors' | 'drives' | 'scraper' | 'settings';
-type ViewMode = 'poster' | 'landscape' | 'list';
+type ActiveTab = 'library' | 'dashboard' | 'actors' | 'taxonomy' | 'drives' | 'scraper' | 'settings';
+type ViewMode = 'poster' | 'landscape' | 'list' | 'folder';
 
 function getDefaultViewMode(): ViewMode {
   if (typeof window === 'undefined') return 'landscape';
@@ -63,6 +70,7 @@ function getDefaultViewMode(): ViewMode {
 
 export function App() {
   const [tab, setTab] = useState<ActiveTab>('library');
+  const [drivesSubTab, setDrivesSubTab] = useState<'drives' | 'duplicates'>('drives');
   const [viewingActorId, setViewingActorId] = useState<string | null>(null);
   const [movieRefreshTick, setMovieRefreshTick] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>(getDefaultViewMode);
@@ -83,6 +91,7 @@ export function App() {
   const actorId = selectedActor?.id ?? '';
   const [tagId, setTagId] = useState('');
   const [studio, setStudio] = useState('');
+  const [series, setSeries] = useState('');
   const [year, setYear] = useState('');
   const [onlineOnly, setOnlineOnly] = useState(false);
   const [favoriteOnly, setFavoriteOnly] = useState(false);
@@ -237,6 +246,7 @@ export function App() {
         actorId,
         tagId,
         studio,
+        series,
         year,
         onlineOnly,
         favoriteOnly,
@@ -263,6 +273,7 @@ export function App() {
     actorId,
     tagId,
     studio,
+    series,
     year,
     onlineOnly,
     favoriteOnly,
@@ -328,12 +339,68 @@ export function App() {
     }
   };
 
+  const handlePickRandom = useCallback(
+    async (originRect?: DOMRect) => {
+      try {
+        const res = await api.getRandomMovie(
+          tab === 'library'
+            ? {
+                search: debouncedSearch,
+                driveId,
+                actorId,
+                tagId,
+                studio,
+                series,
+                year,
+                onlineOnly,
+                favoriteOnly,
+                subtitleOnly,
+                ltxOnly,
+                uncensoredOnly,
+                is4kOnly,
+                watched: watched === 'all' ? undefined : watched,
+                scrapeStatus,
+              }
+            : {},
+        );
+        if (!res.movie) {
+          notify('当前筛选条件下没有可抽取的影片');
+          return;
+        }
+        openMovieWithRect(res.movie, originRect);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '随机选片失败');
+      }
+    },
+    [
+      tab,
+      debouncedSearch,
+      driveId,
+      actorId,
+      tagId,
+      studio,
+      series,
+      year,
+      onlineOnly,
+      favoriteOnly,
+      subtitleOnly,
+      ltxOnly,
+      uncensoredOnly,
+      is4kOnly,
+      watched,
+      scrapeStatus,
+      openMovieWithRect,
+      notify,
+    ],
+  );
+
   const clearFilters = () => {
     setSearch('');
     setDriveId('');
     setSelectedActor(null);
     setTagId('');
     setStudio('');
+    setSeries('');
     setYear('');
     setOnlineOnly(false);
     setFavoriteOnly(false);
@@ -347,7 +414,7 @@ export function App() {
   };
 
   const hasActiveFilters = Boolean(
-    search || driveId || actorId || tagId || studio || year || onlineOnly || favoriteOnly || subtitleOnly || ltxOnly || uncensoredOnly || is4kOnly || watched !== 'all' || scrapeStatus,
+    search || driveId || actorId || tagId || studio || series || year || onlineOnly || favoriteOnly || subtitleOnly || ltxOnly || uncensoredOnly || is4kOnly || watched !== 'all' || scrapeStatus,
   );
 
   const goHomeLibrary = useCallback(() => {
@@ -418,6 +485,12 @@ export function App() {
             <span className="nav-badge">{stats?.totalMovies ?? 0}</span>
           </button>
 
+          <button className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}>
+            {tab === 'dashboard' && renderNavBar()}
+            <BarChart3 size={17} />
+            <span>数据概览</span>
+          </button>
+
           <button
             className={`nav-item ${tab === 'actors' ? 'active' : ''}`}
             onClick={() => {
@@ -431,7 +504,19 @@ export function App() {
             <span className="nav-badge">{stats?.totalActors ?? 0}</span>
           </button>
 
-          <button className={`nav-item ${tab === 'drives' ? 'active' : ''}`} onClick={() => setTab('drives')}>
+          <button className={`nav-item ${tab === 'taxonomy' ? 'active' : ''}`} onClick={() => setTab('taxonomy')}>
+            {tab === 'taxonomy' && renderNavBar()}
+            <Layers size={17} />
+            <span>分类管理</span>
+          </button>
+
+          <button
+            className={`nav-item ${tab === 'drives' ? 'active' : ''}`}
+            onClick={() => {
+              setDrivesSubTab('drives');
+              setTab('drives');
+            }}
+          >
             {tab === 'drives' && renderNavBar()}
             <HardDrive size={17} />
             <span>硬盘管理</span>
@@ -648,15 +733,27 @@ export function App() {
 
               <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
-                  className={`btn btn-sm ${selectMode ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => {
-                    setSelectMode((v) => !v);
-                    setSelectedIds([]);
-                  }}
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  title="从当前筛选条件中随机抽一部影片"
+                  onClick={(e) => void handlePickRandom(e.currentTarget.getBoundingClientRect())}
                 >
-                  <CheckSquare size={14} />
-                  {selectMode ? `已选 ${selectedIds.length}` : '批量打标签'}
+                  <Dices size={14} color="var(--accent)" />
+                  <span className="hide-mobile">随机选片</span>
                 </button>
+
+                {viewMode !== 'folder' && (
+                  <button
+                    className={`btn btn-sm ${selectMode ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => {
+                      setSelectMode((v) => !v);
+                      setSelectedIds([]);
+                    }}
+                  >
+                    <CheckSquare size={14} />
+                    {selectMode ? `已选 ${selectedIds.length}` : '批量打标签'}
+                  </button>
+                )}
 
                 <div className="view-switcher">
                   <button
@@ -679,6 +776,16 @@ export function App() {
                     title="详细列表"
                   >
                     <List size={15} />
+                  </button>
+                  <button
+                    className={viewMode === 'folder' ? 'active' : ''}
+                    onClick={() => {
+                      setSelectMode(false);
+                      setViewMode('folder');
+                    }}
+                    title="按硬盘文件夹目录浏览"
+                  >
+                    <FolderTree size={15} />
                   </button>
                 </div>
               </div>
@@ -760,6 +867,21 @@ export function App() {
                 >
                   <Users size={12} />
                   演员：{selectedActor.name}
+                  <X size={12} />
+                </button>
+              )}
+
+              {series && (
+                <button
+                  className="chip active"
+                  onClick={() => {
+                    setSeries('');
+                    setPage(1);
+                  }}
+                  title="点击取消该系列筛选"
+                >
+                  <Layers size={12} />
+                  系列：{series}
                   <X size={12} />
                 </button>
               )}
@@ -860,7 +982,14 @@ export function App() {
                 </div>
               )}
 
-              {loading ? (
+              {viewMode === 'folder' ? (
+                <FolderBrowser
+                  initialDriveId={driveId}
+                  onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
+                  onQuickPlay={(m) => void handleQuickPlay(m)}
+                  onNotify={notify}
+                />
+              ) : loading ? (
                 <div style={{ padding: 64, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载影库...</div>
               ) : movies.length === 0 ? (
                 <div className="empty-state">
@@ -936,11 +1065,61 @@ export function App() {
             </>
           )}
 
+          {tab === 'dashboard' && (
+            <DashboardPanel
+              onOpenActor={(id) => {
+                setViewingActorId(id);
+                setTab('actors');
+              }}
+              onFilterStudio={(st) => {
+                clearFilters();
+                setStudio(st);
+                setTab('library');
+              }}
+              onFilterYear={(yr) => {
+                clearFilters();
+                setYear(yr);
+                setTab('library');
+              }}
+              onOpenDuplicates={() => {
+                setDrivesSubTab('duplicates');
+                setTab('drives');
+              }}
+              onPickRandom={() => void handlePickRandom()}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === 'taxonomy' && (
+            <TaxonomyPanel
+              onFilterStudio={(st) => {
+                clearFilters();
+                setStudio(st);
+                setTab('library');
+              }}
+              onFilterSeries={(se) => {
+                clearFilters();
+                setSeries(se);
+                setTab('library');
+              }}
+              onFilterTag={(id) => {
+                clearFilters();
+                setTagId(id);
+                setTab('library');
+              }}
+              onChanged={() => {
+                void loadMeta();
+                void loadMovies();
+              }}
+              onNotify={notify}
+            />
+          )}
+
           {tab === 'actors' &&
             (viewingActorId ? (
               <ActorDetail
                 actorId={viewingActorId}
-                initialViewMode={viewMode}
+                initialViewMode={viewMode === 'folder' ? 'landscape' : viewMode}
                 onBack={() => setViewingActorId(null)}
                 onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
                 onQuickPlay={(m) => void handleQuickPlay(m)}
@@ -964,6 +1143,9 @@ export function App() {
           {tab === 'drives' && (
             <DrivesPanel
               drives={drives}
+              initialSubTab={drivesSubTab}
+              onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
+              onQuickPlay={(m) => void handleQuickPlay(m)}
               onChanged={() => {
                 void loadMeta();
                 void loadMovies();

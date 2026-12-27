@@ -3,8 +3,11 @@ import type {
   ActorAvatarSyncStatus,
   ActorDetailResponse,
   ActorRecord,
+  AnalyticsResponse,
   AppSettings,
   DriveRecord,
+  DuplicateGroupsResponse,
+  FolderBrowseResponse,
   LanInfo,
   LibraryStats,
   MovieSummary,
@@ -12,7 +15,9 @@ import type {
   ScrapedMetadataPreview,
   ScrapeQueueStatus,
   StorageInfo,
+  SubtitleTrack,
   TagRecord,
+  TaxonomyOverviewResponse,
 } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -69,6 +74,41 @@ export function isLocalDesktopClient(): boolean {
 export const api = {
   getStats: () => request<LibraryStats>('/api/stats'),
 
+  getAnalytics: () => request<AnalyticsResponse>('/api/stats/analytics'),
+
+  getDuplicateMovies: () => request<DuplicateGroupsResponse>('/api/movies/duplicates'),
+
+  getRandomMovie: (params: Record<string, string | number | boolean | undefined>) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '' && v !== false) {
+        qs.set(k, String(v));
+      }
+    }
+    return request<{ movie: MovieSummary | null }>(`/api/movies/random?${qs.toString()}`);
+  },
+
+  browseFolders: (driveId?: string, subPath?: string) => {
+    const qs = new URLSearchParams();
+    if (driveId) qs.set('driveId', driveId);
+    if (subPath) qs.set('path', subPath);
+    const q = qs.toString();
+    return request<FolderBrowseResponse>(`/api/folders${q ? `?${q}` : ''}`);
+  },
+
+  getTaxonomy: () => request<TaxonomyOverviewResponse>('/api/taxonomy'),
+
+  mergeTaxonomy: (body: {
+    kind: 'tag' | 'studio' | 'series';
+    sources: string[];
+    targetName: string;
+    tagKind?: 'custom' | 'scraped';
+  }) =>
+    request<{ ok: boolean; updatedCount: number }>('/api/taxonomy/merge', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   getFacets: () =>
     request<{
       studios: { name: string; count: number }[];
@@ -96,6 +136,27 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+
+  uploadMovieArtwork: (
+    id: string,
+    payload: { kind: 'poster' | 'fanart' | 'both'; dataUrl?: string; url?: string },
+  ) =>
+    request<{ ok: boolean; movie: MovieSummary }>(`/api/movies/${id}/artwork`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateMovieProgress: (
+    id: string,
+    payload: { fileId?: string; positionSec: number; durationSec?: number },
+  ) =>
+    request<{ ok: boolean; movie: MovieSummary }>(`/api/movies/${id}/progress`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getFileSubtitles: (fileId: string) =>
+    request<{ tracks: SubtitleTrack[] }>(`/api/stream/${encodeURIComponent(fileId)}/subtitles`),
 
   playMovie: (id: string, fileId?: string, markPlayedOnly = false) =>
     request<{ launched: boolean; movie: MovieSummary }>(`/api/movies/${id}/play`, {

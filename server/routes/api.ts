@@ -18,9 +18,12 @@ import {
 import {
   calculateDirectoryBytes,
   copyDirectoryRecursive,
+  sanitizeFilename,
   writeBootstrapConfig,
   type AppPaths,
 } from '../utils/paths.js';
+import { downloadBinaryFile } from '../scraper/httpClient.js';
+import { generateUserscript } from '../utils/userscriptGenerator.js';
 
 export function registerApiRoutes(
   app: FastifyInstance,
@@ -35,6 +38,8 @@ export function registerApiRoutes(
   app.get('/api/health', async () => ({ ok: true, name: 'JAV Shelf', version: '1.0.0' }));
 
   app.get('/api/stats', async () => repo.getStats());
+
+  app.get('/api/stats/analytics', async () => repo.getAnalytics());
 
   app.get('/api/facets', async () => ({
     studios: repo.listStudios(),
@@ -141,6 +146,7 @@ export function registerApiRoutes(
       actorId?: string;
       tagId?: string;
       studio?: string;
+      series?: string;
       year?: string;
       onlineOnly?: string;
       watched?: 'all' | 'watched' | 'unwatched';
@@ -162,6 +168,7 @@ export function registerApiRoutes(
       actorId: q.actorId || undefined,
       tagId: q.tagId || undefined,
       studio: q.studio || undefined,
+      series: q.series || undefined,
       year: q.year ? Number.parseInt(q.year, 10) : undefined,
       onlineOnly: q.onlineOnly === 'true' || q.onlineOnly === '1',
       watched: q.watched,
@@ -175,6 +182,78 @@ export function registerApiRoutes(
       page: q.page ? Number.parseInt(q.page, 10) : 1,
       pageSize: q.pageSize ? Number.parseInt(q.pageSize, 10) : 48,
     });
+  });
+
+  app.get('/api/movies/duplicates', async () => repo.getDuplicateMovieGroups());
+
+  app.get<{
+    Querystring: {
+      search?: string;
+      driveId?: string;
+      actorId?: string;
+      tagId?: string;
+      studio?: string;
+      series?: string;
+      year?: string;
+      onlineOnly?: string;
+      watched?: 'all' | 'watched' | 'unwatched';
+      favoriteOnly?: string;
+      subtitleOnly?: string;
+      uncensoredOnly?: string;
+      is4kOnly?: string;
+      ltxOnly?: string;
+      scrapeStatus?: string;
+    };
+  }>('/api/movies/random', async (request) => {
+    const q = request.query;
+    const movie = repo.getRandomMovie({
+      search: q.search,
+      driveId: q.driveId || undefined,
+      actorId: q.actorId || undefined,
+      tagId: q.tagId || undefined,
+      studio: q.studio || undefined,
+      series: q.series || undefined,
+      year: q.year ? Number.parseInt(q.year, 10) : undefined,
+      onlineOnly: q.onlineOnly === 'true' || q.onlineOnly === '1',
+      watched: q.watched,
+      favoriteOnly: q.favoriteOnly === 'true' || q.favoriteOnly === '1',
+      subtitleOnly: q.subtitleOnly === 'true' || q.subtitleOnly === '1',
+      uncensoredOnly: q.uncensoredOnly === 'true' || q.uncensoredOnly === '1',
+      is4kOnly: q.is4kOnly === 'true' || q.is4kOnly === '1',
+      ltxOnly: q.ltxOnly === 'true' || q.ltxOnly === '1',
+      scrapeStatus: q.scrapeStatus || undefined,
+    });
+    return { movie };
+  });
+
+  app.get<{ Querystring: { driveId?: string; path?: string } }>('/api/folders', async (request) =>
+    repo.browseFolders(request.query.driveId || undefined, request.query.path || undefined),
+  );
+
+  app.get('/api/taxonomy', async () => repo.getTaxonomyOverview());
+
+  app.post<{
+    Body: {
+      kind?: 'tag' | 'studio' | 'series';
+      sources?: string[];
+      targetName?: string;
+      tagKind?: 'custom' | 'scraped';
+    };
+  }>('/api/taxonomy/merge', async (request, reply) => {
+    const body = request.body ?? {};
+    if (!body.kind || !Array.isArray(body.sources) || body.sources.length === 0 || !body.targetName?.trim()) {
+      return reply.code(400).send({ error: '请指定分类类型、来源与目标名称' });
+    }
+    try {
+      return repo.mergeTaxonomy({
+        kind: body.kind,
+        sources: body.sources,
+        targetName: body.targetName.trim(),
+        tagKind: body.tagKind,
+      });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : '合并分类失败' });
+    }
   });
 
   app.get<{ Params: { id: string } }>('/api/movies/:id', async (request, reply) => {
@@ -195,12 +274,16 @@ export function registerApiRoutes(
       director?: string | null;
       releaseDate?: string | null;
       year?: number | null;
+      durationSec?: number | null;
       rating?: number;
       isWatched?: boolean;
       isFavorite?: boolean;
       hasSubtitle?: boolean;
       isUncensored?: boolean;
+      is4k?: boolean;
       isLtx?: boolean;
+      manualLocked?: boolean;
+      scrapeStatus?: string;
       notes?: string;
       actors?: string[];
     };
@@ -208,6 +291,102 @@ export function registerApiRoutes(
     const updated = repo.updateMovieMetadata(request.params.id, request.body ?? {});
     if (!updated) return reply.code(404).send({ error: '影片不存在' });
     return updated;
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { kind?: 'poster' | 'fanart' | 'both'; dataUrl?: string; url?: string };
+  }>(
+    '/api/movies/:id/artwork',
+    { bodyLimit: 12 * 1024 * 1024 },
+    async (request, reply) => {
+      const movie = repo.getMovie(request.params.id);
+      if (!movie) return reply.code(404).send({ error: '影片不存在' });
+
+      const kind = request.body?.kind ?? 'both';
+      const dataUrl = request.body?.dataUrl?.trim();
+      const imageUrl = request.body?.url?.trim();
+      if (!dataUrl && !imageUrl) {
+        return reply.code(400).send({ error: '请上传本地图片或输入图片直链' });
+      }
+
+      const targetSubdir = kind === 'poster' ? 'posters' : 'fanart';
+      const targetDir = kind === 'poster' ? paths.postersDir : paths.fanartDir;
+      fs.mkdirSync(targetDir, { recursive: true });
+
+      const stamp = Date.now();
+      let ext = '.jpg';
+      let fileName = '';
+      let destPath = '';
+
+      if (dataUrl) {
+        const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
+        if (!match) {
+          return reply.code(400).send({ error: '仅支持 JPG / PNG / WebP / GIF 格式图片' });
+        }
+        const rawExt = match[1].toLowerCase();
+        ext = rawExt === 'jpeg' ? '.jpg' : `.${rawExt}`;
+        const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+        if (buf.length < 128) return reply.code(400).send({ error: '图片内容过小或损坏' });
+        if (buf.length > 10 * 1024 * 1024) return reply.code(400).send({ error: '图片不能超过 10 MB' });
+        fileName = `${sanitizeFilename(movie.id)}-${stamp}${ext}`;
+        destPath = path.join(targetDir, fileName);
+        fs.writeFileSync(destPath, buf);
+      } else if (imageUrl) {
+        let parsed: URL;
+        try {
+          parsed = new URL(imageUrl);
+        } catch {
+          return reply.code(400).send({ error: '图片链接格式无效' });
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return reply.code(400).send({ error: '仅支持 http / https 图片链接' });
+        }
+        const extMatch = parsed.pathname.match(/\.(jpg|jpeg|png|webp|gif)$/i);
+        ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.jpg';
+        fileName = `${sanitizeFilename(movie.id)}-${stamp}${ext}`;
+        destPath = path.join(targetDir, fileName);
+        const settings = repo.getSettings();
+        const ok = await downloadBinaryFile(imageUrl, destPath, {
+          proxyEnabled: settings.proxyEnabled,
+          proxyUrl: settings.proxyUrl,
+          timeoutMs: 25000,
+        });
+        if (!ok) {
+          return reply.code(400).send({ error: '下载封面图片失败，请检查代理或图片地址' });
+        }
+      }
+
+      const relPath = `${targetSubdir}/${fileName}`;
+      const patch: { posterPath?: string; fanartPath?: string; manualLocked: boolean; scrapeStatus?: string } = {
+        manualLocked: true,
+      };
+      if (kind === 'poster') {
+        patch.posterPath = relPath;
+      } else if (kind === 'fanart') {
+        patch.fanartPath = relPath;
+      } else {
+        patch.fanartPath = relPath;
+        patch.posterPath = relPath;
+      }
+      if (movie.scrapeStatus === 'failed' || movie.scrapeStatus === 'pending') {
+        patch.scrapeStatus = 'manual';
+      }
+
+      const updated = repo.updateMovieMetadata(movie.id, patch);
+      return { ok: true, movie: updated };
+    },
+  );
+
+  app.patch<{
+    Params: { id: string };
+    Body: { fileId?: string; positionSec?: number; durationSec?: number };
+  }>('/api/movies/:id/progress', async (request, reply) => {
+    const pos = Number(request.body?.positionSec ?? 0);
+    const dur = request.body?.durationSec !== undefined ? Number(request.body.durationSec) : undefined;
+    const updated = repo.updateFileProgress(request.params.id, request.body?.fileId, pos, dur);
+    if (!updated) return reply.code(404).send({ error: '影片不存在' });
+    return { ok: true, movie: updated };
   });
 
   // Launch external player (PotPlayer / MPV / VLC / System) on desktop host
@@ -609,6 +788,43 @@ export function registerApiRoutes(
   );
 
   app.get('/api/player/detect', async () => detectLocalPlayers());
+
+  // ---------- Browser Userscript Integration ----------
+
+  app.post<{ Body: { codes?: string[] } }>('/api/integration/check-codes', async (request, reply) => {
+    const codes = Array.isArray(request.body?.codes) ? request.body.codes : [];
+    if (codes.length === 0) {
+      return { matches: {} };
+    }
+    if (codes.length > 300) {
+      return reply.code(400).send({ error: '单次最多查询 300 个番号' });
+    }
+    const matches = repo.checkOwnedMovieCodes(codes);
+    return { matches };
+  });
+
+  app.get<{ Querystring: { download?: string; origin?: string } }>(
+    '/api/integration/userscript.user.js',
+    async (request, reply) => {
+      const settings = repo.getSettings();
+      const customOrigin = request.query.origin?.trim();
+      const defaultOrigin = `http://127.0.0.1:${settings.lanPort || 9821}`;
+      const serverOrigin =
+        customOrigin && /^https?:\/\/[^/\s]+$/i.test(customOrigin) ? customOrigin : defaultOrigin;
+
+      const script = generateUserscript({
+        serverOrigin,
+        version: '1.1.0',
+      });
+
+      reply.header('Content-Type', 'text/javascript; charset=utf-8');
+      reply.header('Cache-Control', 'no-store');
+      if (request.query.download === '1' || request.query.download === 'true') {
+        reply.header('Content-Disposition', 'attachment; filename="jav-shelf-helper.user.js"');
+      }
+      return reply.send(script);
+    },
+  );
 
   // ---------- Storage / Custom Data Directory ----------
 

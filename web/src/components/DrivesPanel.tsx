@@ -1,15 +1,31 @@
 import { useEffect, useState } from 'react';
-import { FolderPlus, HardDrive, Unplug, RefreshCw, ScanLine, Trash2 } from 'lucide-react';
+import { CopyCheck, FolderPlus, HardDrive, Unplug, RefreshCw, ScanLine, Trash2 } from 'lucide-react';
 import { api, formatBytes } from '../api/client';
-import type { DriveRecord, ScanProgress } from '../types';
+import type { DriveRecord, MovieSummary, ScanProgress } from '../types';
+import { DuplicatesPanel } from './DuplicatesPanel';
 
 interface DrivesPanelProps {
   drives: DriveRecord[];
+  initialSubTab?: 'drives' | 'duplicates';
+  onOpenMovie: (movie: MovieSummary, originRect?: DOMRect) => void;
+  onQuickPlay: (movie: MovieSummary) => void;
   onChanged: () => void;
   onNotify: (msg: string) => void;
 }
 
-export function DrivesPanel({ drives, onChanged, onNotify }: DrivesPanelProps) {
+export function DrivesPanel({
+  drives,
+  initialSubTab = 'drives',
+  onOpenMovie,
+  onQuickPlay,
+  onChanged,
+  onNotify,
+}: DrivesPanelProps) {
+  const [subTab, setSubTab] = useState<'drives' | 'duplicates'>(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [name, setName] = useState('');
   const [rootPath, setRootPath] = useState('');
   const [autoWatch, setAutoWatch] = useState(true);
@@ -108,20 +124,49 @@ export function DrivesPanel({ drives, onChanged, onNotify }: DrivesPanelProps) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 22 }}>多移动硬盘与扫描管理</h1>
+          <h1 style={{ margin: 0, fontSize: 22 }}>多移动硬盘与重复核查</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
             严格只读原文件，不重命名、不移动；移动硬盘拔掉后仍可离线浏览海报墙
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn btn-secondary" onClick={() => void handleRefreshStatus()}>
-            <RefreshCw size={14} /> 检测硬盘插拔状态
-          </button>
-          <button className="btn btn-primary" disabled={progress?.running} onClick={() => void handleScanAll()}>
-            <ScanLine size={14} /> 扫描全部在线硬盘
-          </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="taxonomy-tabs" style={{ margin: 0 }}>
+            <button
+              type="button"
+              className={`taxonomy-tab ${subTab === 'drives' ? 'active' : ''}`}
+              onClick={() => setSubTab('drives')}
+            >
+              <HardDrive size={14} /> 硬盘目录
+            </button>
+            <button
+              type="button"
+              className={`taxonomy-tab ${subTab === 'duplicates' ? 'active' : ''}`}
+              onClick={() => setSubTab('duplicates')}
+            >
+              <CopyCheck size={14} /> 重复影片核查
+            </button>
+          </div>
+          {subTab === 'drives' && (
+            <>
+              <button className="btn btn-secondary btn-sm" onClick={() => void handleRefreshStatus()}>
+                <RefreshCw size={14} /> 检测插拔
+              </button>
+              <button className="btn btn-primary btn-sm" disabled={progress?.running} onClick={() => void handleScanAll()}>
+                <ScanLine size={14} /> 扫描全部在线硬盘
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {subTab === 'duplicates' ? (
+        <DuplicatesPanel
+          onOpenMovie={onOpenMovie}
+          onQuickPlay={onQuickPlay}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
 
       {progress?.running && (
         <div className="panel-card" style={{ borderColor: 'var(--border-strong)', background: 'var(--accent-amber-soft)' }}>
@@ -253,6 +298,8 @@ export function DrivesPanel({ drives, onChanged, onNotify }: DrivesPanelProps) {
           ))
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }
