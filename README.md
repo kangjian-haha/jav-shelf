@@ -5,8 +5,8 @@
 <h1 align="center">JAV Shelf</h1>
 
 <p align="center">
-  面向 Windows 的本地日系影片管理桌面应用<br/>
-  严格只读原文件 · 多移动硬盘离线管理 · 智能联网刮削 · 演员资料库 · PotPlayer 联动 · 手机局域网直连
+  基于 Electron 的本地日系影片管理桌面应用（当前官方预构建仅提供 Windows x64）<br/>
+  严格只读原文件 · 多移动硬盘离线管理 · 智能联网刮削 · 演员资料库 · 外部播放器联动 · 手机局域网直连
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <a href="https://github.com/kangjian-haha/jav-shelf/actions/workflows/build-windows.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kangjian-haha/jav-shelf/build-windows.yml?style=flat-square&label=Windows%20Build" alt="Build Windows Installer" />
   </a>
-  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Releases-Windows%20x64-0078D4?style=flat-square" alt="Releases" />
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A522-339933?style=flat-square" alt="Node.js 22+" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
@@ -25,6 +25,8 @@
   <a href="https://github.com/kangjian-haha/jav-shelf/releases/latest"><b>前往下载最新版本 (.exe)</b></a>
   ·
   <a href="#核心特性">核心特性</a>
+  ·
+  <a href="#平台支持说明">平台支持说明</a>
   ·
   <a href="#安装与使用">安装与使用</a>
   ·
@@ -35,7 +37,9 @@
 
 ## 简介
 
-**JAV Shelf** 是一款基于 **Electron + Fastify + React + `node:sqlite`** 构建的 Windows 桌面片库管理工具。它以“零改动原文件、零 C++ 编译依赖、多盘离线可用”为设计原则，将分散在本地磁盘和多块移动硬盘中的影片整理成可搜索、可刮削、可局域网串流的私人海报墙。
+**JAV Shelf** 是一款基于 **Electron + Fastify + React + `node:sqlite`** 构建的本地片库管理桌面应用。它以“零改动原文件、零 C++ 编译依赖、多盘离线可用”为设计原则，将分散在本地磁盘和多块移动硬盘中的影片整理成可搜索、可刮削、可局域网串流的私人海报墙。
+
+应用核心能力本身基于 Electron 跨平台运行，当前官方打包与 Release 发布仅针对 **Windows x64**，并针对 Windows 做了卷序列号重连、PotPlayer 联动与无边框标题栏等专项适配。
 
 ---
 
@@ -71,11 +75,20 @@
 - **PC 端外部播放器**：默认一键调用 **PotPlayer**（自动检测路径），也可切换 MPV / VLC / 系统默认程序。
 - **内置网页播放器**：支持自动发现同目录外挂字幕（`.vtt` / `.srt` / `.ass` / `.ssa`）并转码加载、自动断点续播、`0.75x–2x` 倍速播放，以及长按右方向键（`→`）临时 `2x` 快进。
 - **手机局域网扫码观看**：内置 Fastify 流媒体服务与二维码弹窗；同 Wi-Fi 下手机扫码即可打开触屏版海报墙，支持 HTTP Range 拖拽播放、唤起手机外部播放器（VLC / nPlayer / Infuse）与可选 FFmpeg 实时转封装。
-- **系统托盘后台驻留**：关闭窗口时最小化到 Windows 系统托盘，随时供手机与油猴脚本连接。
+- **系统托盘后台驻留**：关闭窗口时最小化到系统托盘，随时供手机与油猴脚本连接。
 
 ### 6. 独立数据目录与便携模式
 - **自定义数据目录**：默认使用 `<userData>/library-data`（引导配置保存于 `<userData>/bootstrap.json`）；可在设置页自定义路径并安全执行 WAL checkpoint 数据迁移后重启生效。
 - **便携版自动发现**：绿色便携版会自动检测可执行文件同级的 `JAV-Shelf-Data` 目录，方便随盘携带。
+
+---
+
+## 平台支持说明
+
+| 平台 | 预构建安装包 | 核心功能（海报墙 / 刮削 / 演员库 / 网页播放 / 局域网串流） | 备注 |
+| --- | --- | --- | --- |
+| **Windows x64** | 官方提供（`setup.exe` / `portable.exe`） | 完整支持 | 已专项适配卷序列号自动重连、PotPlayer 默认联动、自定义无边框标题栏 |
+| **macOS / Linux** | 暂未提供（需自行从源码运行或打包） | 基础支持 | 已包含文件定位/目录打开/系统默认播放的平台分支；磁盘 UUID 自动重连与自定义标题栏目前仅在 Windows 启用，默认外部播放器可改用 MPV / VLC / 系统默认程序 |
 
 ---
 
