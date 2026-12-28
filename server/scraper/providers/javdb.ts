@@ -50,19 +50,17 @@ export function buildJavDbSearchQueries(code: string): string[] {
 export function detectJavDbBlockReason(
   status: number,
   body: string,
-  useElectronSession: boolean,
+  _useElectronSession = false,
 ): string | null {
-  const loginHint = useElectronSession
-    ? '请在「设置 / 刮削中心」点击「打开 JavDB 登录窗口」手动完成后重试'
-    : '请在 Electron 桌面端打开 JavDB 登录窗口或配置可用代理/Cookie 后重试';
+  const cookieHint = '请在设置中配置可用代理、备用域名或填写浏览器 Cookie 后重试';
 
   if (looksLikeAntiBotPage(status, body)) {
-    return `JavDB 触发 Cloudflare / 访问限制（HTTP ${status}），${loginHint}`;
+    return `JavDB 触发 Cloudflare / 访问限制（HTTP ${status}），${cookieHint}`;
   }
 
   // Some JavDB restrictions return HTTP 200 with a warning/login page
   if (/<title[^>]*>[^<]*(?:Just a moment|Attention Required|Access denied|403 Forbidden)/i.test(body)) {
-    return `JavDB 触发人机验证或访问限制，${loginHint}`;
+    return `JavDB 触发人机验证或访问限制，${cookieHint}`;
   }
 
   if (
@@ -87,7 +85,7 @@ export function detectJavDbBlockReason(
     !body.includes('movie-list') &&
     !body.includes('movie-panel-info')
   ) {
-    return `JavDB 游客搜索已达上限或需要登录账号（已跳转至登录页），${loginHint}`;
+    return `JavDB 游客搜索已达上限或需要登录账号（已跳转至登录页），请在设置中填写已登录的 JavDB Cookie 后重试`;
   }
 
   return null;
@@ -276,23 +274,21 @@ export class JavDbProvider implements ScraperProvider {
 
   async searchCandidates(query: string, ctx: ScraperContext): Promise<JavDbSearchCandidate[]> {
     const baseUrl = (ctx.javdbBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
-    const fetcher = ctx.javdbFetchText ?? fetchText;
-    const useElectronSession = Boolean(ctx.javdbFetchText);
     const cookieHeader = buildCookieHeader(ctx.javdbCookie);
 
-    const searchHeaders: Record<string, string> = { Referer: `${baseUrl}/` };
-    if (!useElectronSession || ctx.javdbCookie?.trim()) {
-      searchHeaders.Cookie = cookieHeader;
-    }
+    const searchHeaders: Record<string, string> = {
+      Referer: `${baseUrl}/`,
+      Cookie: cookieHeader,
+    };
 
     const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(query.trim())}&f=all`;
-    const searchRes = await fetcher(searchUrl, {
+    const searchRes = await fetchText(searchUrl, {
       proxyEnabled: ctx.proxyEnabled,
       proxyUrl: ctx.proxyUrl,
       headers: searchHeaders,
     });
 
-    const blockReason = detectJavDbBlockReason(searchRes.status, searchRes.body, useElectronSession);
+    const blockReason = detectJavDbBlockReason(searchRes.status, searchRes.body);
     if (blockReason) throw new Error(blockReason);
     if (searchRes.status !== 200) return [];
 
@@ -302,14 +298,12 @@ export class JavDbProvider implements ScraperProvider {
   async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
     const baseUrl = (ctx.javdbBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
     const trimmed = code.trim();
-    const fetcher = ctx.javdbFetchText ?? fetchText;
-    const useElectronSession = Boolean(ctx.javdbFetchText);
     const cookieHeader = buildCookieHeader(ctx.javdbCookie);
 
-    const baseHeaders: Record<string, string> = { Referer: `${baseUrl}/` };
-    if (!useElectronSession || ctx.javdbCookie?.trim()) {
-      baseHeaders.Cookie = cookieHeader;
-    }
+    const baseHeaders: Record<string, string> = {
+      Referer: `${baseUrl}/`,
+      Cookie: cookieHeader,
+    };
 
     let detailUrl: string | null = null;
     let refererUrl = `${baseUrl}/`;
@@ -323,13 +317,13 @@ export class JavDbProvider implements ScraperProvider {
       const queries = buildJavDbSearchQueries(trimmed);
       for (const q of queries) {
         const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(q)}&f=all`;
-        const searchRes = await fetcher(searchUrl, {
+        const searchRes = await fetchText(searchUrl, {
           proxyEnabled: ctx.proxyEnabled,
           proxyUrl: ctx.proxyUrl,
           headers: baseHeaders,
         });
 
-        const blockReason = detectJavDbBlockReason(searchRes.status, searchRes.body, useElectronSession);
+        const blockReason = detectJavDbBlockReason(searchRes.status, searchRes.body);
         if (blockReason) throw new Error(blockReason);
         if (searchRes.status !== 200) continue;
 
@@ -347,13 +341,13 @@ export class JavDbProvider implements ScraperProvider {
     if (!detailUrl) return null;
 
     const detailHeaders: Record<string, string> = { ...baseHeaders, Referer: refererUrl };
-    const detailRes = await fetcher(detailUrl, {
+    const detailRes = await fetchText(detailUrl, {
       proxyEnabled: ctx.proxyEnabled,
       proxyUrl: ctx.proxyUrl,
       headers: detailHeaders,
     });
 
-    const detailBlockReason = detectJavDbBlockReason(detailRes.status, detailRes.body, useElectronSession);
+    const detailBlockReason = detectJavDbBlockReason(detailRes.status, detailRes.body);
     if (detailBlockReason) throw new Error(detailBlockReason);
     if (detailRes.status !== 200) return null;
 

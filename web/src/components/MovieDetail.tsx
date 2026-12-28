@@ -27,6 +27,7 @@ import { InlineVideoPlayer } from './InlineVideoPlayer';
 import { MovieEditModal } from './MovieEditModal';
 import { PosterImage } from './PosterImage';
 import { RescrapeModal } from './RescrapeModal';
+import { SourceBadge } from './SiteLogo';
 
 export interface OriginRect {
   left: number;
@@ -569,9 +570,12 @@ export function MovieDetail({
                 {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
                 {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
                 {movie.scrapeSource && (
-                  <span className="badge badge-part" style={{ color: 'var(--text-muted)' }}>
-                    来源：{movie.scrapeSource}
-                  </span>
+                  <SourceBadge
+                    source={movie.scrapeSource}
+                    prefix="来源："
+                    height={14}
+                    className="badge badge-part"
+                  />
                 )}
               </div>
               <h1 style={{ margin: 0, fontSize: 20, lineHeight: 1.4, fontWeight: 700, paddingRight: 28 }}>

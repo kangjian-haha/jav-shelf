@@ -14,9 +14,6 @@ import type {
   ScrapeQueueStatus,
   ScraperContext,
   ScraperProvider,
-  SessionDownloadBinary,
-  SessionFetchBuffer,
-  SessionFetchText,
 } from './types.js';
 
 export class ScrapeQueue {
@@ -35,11 +32,6 @@ export class ScrapeQueue {
     private readonly paths: AppPaths,
     customProviders?: ScraperProvider[],
     private readonly avatarService?: GfriendsAvatarService,
-    private readonly sessionHooks?: {
-      javdbFetchText?: SessionFetchText;
-      javdbDownloadBinary?: SessionDownloadBinary;
-      javdbFetchBuffer?: SessionFetchBuffer;
-    },
   ) {
     const defaults: ScraperProvider[] = customProviders ?? [
       new JavBusProvider(),
@@ -97,9 +89,6 @@ export class ScrapeQueue {
       javdbBaseUrl: settings.javdbBaseUrl,
       javdbCookie: settings.javdbCookie,
       customScraperUrl: settings.customScraperUrl,
-      javdbFetchText: this.sessionHooks?.javdbFetchText,
-      javdbDownloadBinary: this.sessionHooks?.javdbDownloadBinary,
-      javdbFetchBuffer: this.sessionHooks?.javdbFetchBuffer,
     };
   }
 
@@ -271,19 +260,20 @@ export class ScrapeQueue {
       if (providerId === 'javdb') {
         const base = (override?.baseUrl?.trim() || settings.javdbBaseUrl || 'https://javdb.com').replace(/\/+$/, '');
         const rawCookie = (override?.cookie ?? settings.javdbCookie ?? '').trim();
-        const useSession = Boolean(this.sessionHooks?.javdbFetchText);
-        const fetcher = this.sessionHooks?.javdbFetchText ?? fetchText;
-        const headers: Record<string, string> = { Referer: `${base}/` };
-        if (rawCookie) {
-          headers.Cookie = rawCookie;
-        } else if (!useSession) {
-          headers.Cookie = 'over18=1; locale=zh';
-        }
-        const res = await fetcher(`${base}/`, {
+        const cookieHeader = rawCookie
+          ? [
+              rawCookie,
+              /\bover18=/i.test(rawCookie) ? '' : 'over18=1',
+              /\blocale=/i.test(rawCookie) ? '' : 'locale=zh',
+            ]
+              .filter(Boolean)
+              .join('; ')
+          : 'over18=1; locale=zh';
+        const res = await fetchText(`${base}/`, {
           proxyEnabled,
           proxyUrl,
           timeoutMs: 12000,
-          headers,
+          headers: { Referer: `${base}/`, Cookie: cookieHeader },
         });
         const latencyMs = Date.now() - started;
         if (looksLikeAntiBotPage(res.status, res.body)) {
@@ -291,9 +281,7 @@ export class ScrapeQueue {
             ok: false,
             status: res.status,
             latencyMs,
-            message: useSession
-              ? '触发访问限制，请点击「打开 JavDB 登录窗口」手动完成后再试'
-              : '触发 Cloudflare 访问限制（请在 Electron 桌面端登录 JavDB）',
+            message: '触发 Cloudflare / 访问限制，请检查代理节点、更换镜像域名或填写有效 Cookie',
           };
         }
         return res.status >= 200 && res.status < 400
@@ -351,10 +339,6 @@ export class ScrapeQueue {
       timeoutMs: 15000,
     };
 
-    if (source === 'javdb' && this.sessionHooks?.javdbFetchBuffer) {
-      const fromSession = await this.sessionHooks.javdbFetchBuffer(imageUrl, opts);
-      if (fromSession) return fromSession;
-    }
     return fetchBinaryBuffer(imageUrl, opts);
   }
 
@@ -481,10 +465,7 @@ export class ScrapeQueue {
     const prefix = sanitizeFilename(`${metadata.code}-${movieId.slice(0, 8)}`);
     const headers = metadata.referer ? { Referer: metadata.referer } : undefined;
     const dlOpts = { proxyEnabled: ctx.proxyEnabled, proxyUrl: ctx.proxyUrl, headers };
-    const downloader =
-      metadata.source === 'javdb' && this.sessionHooks?.javdbDownloadBinary
-        ? this.sessionHooks.javdbDownloadBinary
-        : downloadBinaryFile;
+    const downloader = downloadBinaryFile;
 
     let fanartPath: string | null = null;
     let posterPath: string | null = null;

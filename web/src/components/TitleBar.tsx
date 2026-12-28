@@ -49,7 +49,7 @@ export function TitleBar({ themeConfig, onChangeTheme, onToggleDayNight, onGoHom
           type="button"
           className="electron-titlebar-brand"
           onClick={onGoHome}
-          title="返回全部影片"
+          title="返回首页"
         >
           <AppLogo size={18} />
           <span className="electron-titlebar-title">JAV Shelf</span>

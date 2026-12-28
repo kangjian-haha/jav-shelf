@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   Check,
-  KeyRound,
   RefreshCw,
   Search,
   Sparkles,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { api, formatDuration } from '../api/client';
 import type { MovieSummary, ScrapedMetadataPreview } from '../types';
+import { SourceBadge, SourceLogoIcon } from './SiteLogo';
 
 interface RescrapeModalProps {
   movie: MovieSummary;
@@ -105,25 +106,11 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
     }
   };
 
-  const handleOpenJavDbLogin = async () => {
-    if (!window.javShelfDesktop?.openJavDbLogin) return;
-    try {
-      const s = await window.javShelfDesktop.openJavDbLogin();
-      onNotify(
-        s.hasSession
-          ? 'JavDB 会话已保存，现在可以选 JavDB 点击「刮削预览」'
-          : '已关闭 JavDB 登录窗口',
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '打开 JavDB 登录窗口失败');
-    }
-  };
-
   const coverPreviewUrl = preview
     ? previewImgSrc(preview.fanartUrl || preview.posterUrl, preview.source)
     : null;
 
-  return (
+  return createPortal(
     <div
       className="modal-backdrop"
       style={{ zIndex: 75 }}
@@ -179,18 +166,6 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
                 {fetching ? <RefreshCw size={14} className="spin" /> : <Search size={14} />}
                 {fetching ? '正在抓取预览...' : '开始刮削预览'}
               </button>
-
-              {window.javShelfDesktop?.openJavDbLogin && (
-                <button
-                  className="btn btn-secondary btn-sm"
-                  disabled={fetching || applying}
-                  onClick={() => void handleOpenJavDbLogin()}
-                  title="如果 JavDB 提示访问受限，可先打开窗口手动登录"
-                >
-                  <KeyRound size={13} />
-                  登录 JavDB
-                </button>
-              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -212,8 +187,9 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
                           : `${SOURCE_LABELS[id]} 当前在设置中未默认启用，但此处仍可手动指定测试`
                     }
                   >
-                    {SOURCE_LABELS[id]}
-                    {id !== 'auto' && !isEnabled && ' (未启用)'}
+                    <SourceLogoIcon source={id} size={id === 'javdb' ? 15 : id === 'javbus' ? 14 : 13} />
+                    {(id === 'auto' || id === 'custom') && <span>{SOURCE_LABELS[id]}</span>}
+                    {id !== 'auto' && !isEnabled && <span style={{ fontSize: 11, opacity: 0.78 }}>(未启用)</span>}
                   </button>
                 );
               })}
@@ -245,7 +221,12 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span className="badge badge-4k">预览结果（尚未保存）</span>
-                  <span className="badge badge-sub">来源：{SOURCE_LABELS[preview.source] || preview.source}</span>
+                  <SourceBadge
+                    source={preview.source}
+                    prefix="来源："
+                    height={14}
+                    className="badge badge-sub"
+                  />
                   <span className="mono" style={{ fontWeight: 700, color: 'var(--accent-amber)', fontSize: 14 }}>
                     {preview.code}
                   </span>
@@ -377,6 +358,7 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

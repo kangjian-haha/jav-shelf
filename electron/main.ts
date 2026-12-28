@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 
 interface AppSettingsSummary {
   proxyEnabled: boolean;
@@ -29,11 +29,7 @@ interface RunningServer {
   stop: () => Promise<void>;
 }
 
-const JAVDB_PARTITION = 'persist:javdb';
-const JAVDB_LOGIN_URL = 'https://javdb.com/login';
-
 let mainWindow: BrowserWindow | null = null;
-let javdbLoginWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let serverInstance: RunningServer | null = null;
 let isQuitting = false;
@@ -72,224 +68,6 @@ function createTrayIcon() {
   return createAppIcon().resize({ width: 16, height: 16 });
 }
 
-function getJavDbSession() {
-  return session.fromPartition(JAVDB_PARTITION);
-}
-
-async function applyJavDbSessionProxy(proxyEnabled?: boolean, proxyUrl?: string): Promise<void> {
-  const ses = getJavDbSession();
-  const trimmed = proxyUrl?.trim() ?? '';
-  if (proxyEnabled && trimmed) {
-    await ses.setProxy({ proxyRules: trimmed, proxyBypassRules: 'localhost,127.0.0.1' });
-  } else {
-    await ses.setProxy({ mode: 'direct' });
-  }
-}
-
-function getJavDbOriginAndDomain(): { origin: string; domain: string } {
-  const raw = (serverInstance?.repo.getSettings()?.javdbBaseUrl?.trim() || 'https://javdb.com').replace(/\/+$/, '');
-  try {
-    const parsed = new URL(raw);
-    return {
-      origin: parsed.origin,
-      domain: parsed.hostname.replace(/^www\./i, ''),
-    };
-  } catch {
-    return { origin: 'https://javdb.com', domain: 'javdb.com' };
-  }
-}
-
-async function ensureJavDbBaseCookies(): Promise<void> {
-  const ses = getJavDbSession();
-  const { origin, domain } = getJavDbOriginAndDomain();
-  const existing = await ses.cookies.get({ domain });
-  const names = new Set(existing.map((c) => c.name));
-  const expireAt = Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
-  if (!names.has('over18')) {
-    await ses.cookies.set({ url: origin, name: 'over18', value: '1', path: '/', expirationDate: expireAt }).catch(() => {});
-  }
-  if (!names.has('locale')) {
-    await ses.cookies.set({ url: origin, name: 'locale', value: 'zh', path: '/', expirationDate: expireAt }).catch(() => {});
-  }
-}
-
-async function getJavDbSessionStatus(): Promise<{
-  available: boolean;
-  loggedIn: boolean;
-  hasSession: boolean;
-  cookieCount: number;
-  windowOpen: boolean;
-}> {
-  const ses = getJavDbSession();
-  const { domain } = getJavDbOriginAndDomain();
-  const cookies = await ses.cookies.get({ domain });
-  const names = new Set(cookies.map((c) => c.name));
-  const loggedIn = names.has('remember_user_token') || names.has('_jdb_session');
-  const hasSession = loggedIn || names.has('cf_clearance');
-  return {
-    available: true,
-    loggedIn,
-    hasSession,
-    cookieCount: cookies.length,
-    windowOpen: Boolean(javdbLoginWindow && !javdbLoginWindow.isDestroyed()),
-  };
-}
-
-async function openJavDbLoginWindow(): Promise<{
-  available: boolean;
-  loggedIn: boolean;
-  hasSession: boolean;
-  cookieCount: number;
-  windowOpen: boolean;
-}> {
-  if (javdbLoginWindow && !javdbLoginWindow.isDestroyed()) {
-    javdbLoginWindow.show();
-    javdbLoginWindow.focus();
-    return getJavDbSessionStatus();
-  }
-
-  const settings = serverInstance?.repo.getSettings();
-  await applyJavDbSessionProxy(settings?.proxyEnabled, settings?.proxyUrl);
-  await ensureJavDbBaseCookies();
-  const baseUrl = (settings?.javdbBaseUrl?.trim() || 'https://javdb.com').replace(/\/+$/, '');
-  const loginUrl = `${baseUrl}/login`;
-
-  return new Promise((resolve) => {
-    const win = new BrowserWindow({
-      width: 1080,
-      height: 780,
-      title: 'JavDB 账号登录 — 完成登录后关闭此窗口即可返回刮削',
-      backgroundColor: '#111318',
-      autoHideMenuBar: true,
-      webPreferences: {
-        partition: JAVDB_PARTITION,
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    });
-    javdbLoginWindow = win;
-
-    win.loadURL(loginUrl).catch((err) => {
-      console.error('Failed to load JavDB login window:', err);
-    });
-
-    win.on('closed', () => {
-      javdbLoginWindow = null;
-      void getJavDbSessionStatus().then(resolve);
-    });
-  });
-}
-
-async function syncManualCookiesToSession(targetUrl: string, cookieHeader: string): Promise<void> {
-  const ses = getJavDbSession();
-  const origin = new URL(targetUrl).origin;
-  const expireAt = Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const name = part.slice(0, idx).trim();
-    const value = part.slice(idx + 1).trim();
-    if (!name) continue;
-    await ses.cookies
-      .set({ url: origin, name, value, path: '/', expirationDate: expireAt })
-      .catch(() => {});
-  }
-}
-
-async function javdbSessionFetchText(
-  url: string,
-  opts?: { proxyEnabled?: boolean; proxyUrl?: string; headers?: Record<string, string>; timeoutMs?: number },
-): Promise<{ status: number; body: string }> {
-  await applyJavDbSessionProxy(opts?.proxyEnabled, opts?.proxyUrl);
-  await ensureJavDbBaseCookies();
-
-  const headers: Record<string, string> = {
-    'Accept-Language': 'zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7',
-    ...(opts?.headers ?? {}),
-  };
-  if (headers.Cookie) {
-    await syncManualCookiesToSession(url, headers.Cookie);
-    delete headers.Cookie;
-  }
-
-  const ses = getJavDbSession();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 15000);
-  try {
-    const res = await ses.fetch(url, {
-      headers,
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    const body = await res.text();
-    return { status: res.status, body };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function javdbSessionDownloadBinary(
-  url: string,
-  destPath: string,
-  opts?: { proxyEnabled?: boolean; proxyUrl?: string; headers?: Record<string, string>; timeoutMs?: number },
-): Promise<boolean> {
-  try {
-    await applyJavDbSessionProxy(opts?.proxyEnabled, opts?.proxyUrl);
-    const ses = getJavDbSession();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 20000);
-    try {
-      const res = await ses.fetch(url, {
-        headers: {
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-          ...(opts?.headers ?? {}),
-        },
-        redirect: 'follow',
-        signal: controller.signal,
-      });
-      if (!res.ok) return false;
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length < 512) return false;
-      fs.writeFileSync(destPath, buf);
-      return true;
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return false;
-  }
-}
-
-async function javdbSessionFetchBuffer(
-  url: string,
-  opts?: { proxyEnabled?: boolean; proxyUrl?: string; headers?: Record<string, string>; timeoutMs?: number },
-): Promise<{ contentType: string; data: Buffer } | null> {
-  try {
-    await applyJavDbSessionProxy(opts?.proxyEnabled, opts?.proxyUrl);
-    const ses = getJavDbSession();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 15000);
-    try {
-      const res = await ses.fetch(url, {
-        headers: {
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-          ...(opts?.headers ?? {}),
-        },
-        redirect: 'follow',
-        signal: controller.signal,
-      });
-      if (!res.ok) return null;
-      const data = Buffer.from(await res.arrayBuffer());
-      if (data.length < 100) return null;
-      return { contentType: res.headers.get('content-type') || 'image/jpeg', data };
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return null;
-  }
-}
-
 async function startEmbeddedServer(): Promise<number> {
   const serverModulePath = path.resolve(__dirname, '../dist-server/app.js');
   const webDistDir = path.resolve(__dirname, '../dist-web');
@@ -307,9 +85,6 @@ async function startEmbeddedServer(): Promise<number> {
       bootstrapPath?: string;
       portableDir?: string | null;
       webDistDir?: string;
-      javdbFetchText?: typeof javdbSessionFetchText;
-      javdbDownloadBinary?: typeof javdbSessionDownloadBinary;
-      javdbFetchBuffer?: typeof javdbSessionFetchBuffer;
     }) => RunningServer;
   };
 
@@ -318,9 +93,6 @@ async function startEmbeddedServer(): Promise<number> {
     bootstrapPath,
     portableDir,
     webDistDir,
-    javdbFetchText: javdbSessionFetchText,
-    javdbDownloadBinary: javdbSessionDownloadBinary,
-    javdbFetchBuffer: javdbSessionFetchBuffer,
   });
   return serverInstance.start();
 }
@@ -439,16 +211,6 @@ function registerIpcHandlers(): void {
     }
     app.relaunch();
     app.exit(0);
-  });
-
-  ipcMain.handle('jav-shelf:javdb-login', async () => openJavDbLoginWindow());
-
-  ipcMain.handle('jav-shelf:javdb-status', async () => getJavDbSessionStatus());
-
-  ipcMain.handle('jav-shelf:javdb-logout', async () => {
-    const ses = getJavDbSession();
-    await ses.clearStorageData({ storages: ['cookies', 'localstorage'] });
-    return getJavDbSessionStatus();
   });
 
   ipcMain.handle(

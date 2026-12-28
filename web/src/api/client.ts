@@ -8,6 +8,7 @@ import type {
   DriveRecord,
   DuplicateGroupsResponse,
   FolderBrowseResponse,
+  HomeFeedResponse,
   LanInfo,
   LibraryStats,
   MovieSummary,
@@ -75,6 +76,8 @@ export const api = {
   getStats: () => request<LibraryStats>('/api/stats'),
 
   getAnalytics: () => request<AnalyticsResponse>('/api/stats/analytics'),
+
+  getHomeFeed: () => request<HomeFeedResponse>('/api/home'),
 
   getDuplicateMovies: () => request<DuplicateGroupsResponse>('/api/movies/duplicates'),
 

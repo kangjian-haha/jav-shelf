@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
   Camera,
@@ -159,7 +160,7 @@ export function ActorAvatarPickerModal({
 
   const currentAvatarUrl = mediaUrl(actor.avatarPath);
 
-  return (
+  return createPortal(
     <motion.div
       className="modal-backdrop"
       style={{ zIndex: 75 }}
@@ -392,6 +393,7 @@ export function ActorAvatarPickerModal({
           </button>
         </form>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }

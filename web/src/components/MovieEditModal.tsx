@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { Check, Edit3, ImagePlus, Link2, Lock, Save, Upload, X } from 'lucide-react';
 import { api, mediaUrl } from '../api/client';
@@ -143,7 +144,7 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
 
   const coverSrc = mediaUrl(previewMovie.fanartPath || previewMovie.posterPath);
 
-  return (
+  return createPortal(
     <motion.div
       className="modal-backdrop"
       style={{ zIndex: 76 }}
@@ -383,6 +384,7 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
           </div>
         </form>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }

@@ -5,7 +5,6 @@ import {
   Calendar,
   CheckCircle2,
   CopyCheck,
-  Dices,
   Film,
   HardDrive,
   Heart,
@@ -16,13 +15,13 @@ import {
 import { api, formatBytes, mediaUrl } from '../api/client';
 import type { AnalyticsResponse } from '../types';
 import { PosterImage } from './PosterImage';
+import { StudioLogo } from './StudioLogo';
 
 interface DashboardPanelProps {
   onOpenActor: (actorId: string) => void;
   onFilterStudio: (studio: string) => void;
   onFilterYear: (year: string) => void;
   onOpenDuplicates: () => void;
-  onPickRandom: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -37,7 +36,6 @@ export function DashboardPanel({
   onFilterStudio,
   onFilterYear,
   onOpenDuplicates,
-  onPickRandom,
   onNotify,
 }: DashboardPanelProps) {
   const [data, setData] = useState<AnalyticsResponse | null>(null);
@@ -84,9 +82,6 @@ export function DashboardPanel({
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onPickRandom}>
-            <Dices size={14} /> 今天看哪部（随机抽片）
-          </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>
             <RefreshCw size={13} className={loading ? 'spin' : ''} /> 刷新统计
           </button>
@@ -206,7 +201,16 @@ export function DashboardPanel({
                     className="dash-bar-row"
                     onClick={() => onFilterStudio(st.name)}
                   >
-                    <span className="dash-bar-label wide" title={st.name}>{st.name}</span>
+                    <span
+                      className="dash-bar-label wide"
+                      title={st.name}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
+                    >
+                      <StudioLogo name={st.name} size={20} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {st.name}
+                      </span>
+                    </span>
                     <div className="dash-bar-track">
                       <div
                         className="dash-bar-fill"

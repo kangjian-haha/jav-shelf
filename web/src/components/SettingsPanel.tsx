@@ -11,8 +11,6 @@ import {
   FolderOpen,
   FolderSearch,
   Globe,
-  KeyRound,
-  LogOut,
   Moon,
   Palette,
   Pipette,
@@ -34,8 +32,9 @@ import {
   type ThemeConfig,
   type ThemeTransitionOrigin,
 } from '../themes/themes';
-import type { AppSettings, JavDbSessionStatus, StorageInfo } from '../types';
+import type { AppSettings, StorageInfo } from '../types';
 import { CustomSelect } from './CustomSelect';
+import { SourceLogoIcon } from './SiteLogo';
 
 interface SettingsPanelProps {
   themeConfig: ThemeConfig;
@@ -51,15 +50,11 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
   const [migrateExisting, setMigrateExisting] = useState(true);
   const [migrating, setMigrating] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [javdbSession, setJavdbSession] = useState<JavDbSessionStatus | null>(null);
-  const [openingJavDb, setOpeningJavDb] = useState(false);
   const [testingProvider, setTestingProvider] = useState<string | null>(null);
   const [providerTestResults, setProviderTestResults] = useState<
     Record<string, { ok: boolean; message: string }>
   >({});
   const [downloadingScript, setDownloadingScript] = useState(false);
-
-  const supportsJavDbLogin = Boolean(window.javShelfDesktop?.isElectron && window.javShelfDesktop?.openJavDbLogin);
 
   useEffect(() => {
     api.getSettings().then(setSettings).catch(() => {});
@@ -70,12 +65,6 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
         setTargetDataDir(info.dataDir);
       })
       .catch(() => {});
-    if (window.javShelfDesktop?.getJavDbSessionStatus) {
-      window.javShelfDesktop
-        .getJavDbSessionStatus()
-        .then(setJavdbSession)
-        .catch(() => {});
-    }
   }, []);
 
   useEffect(() => {
@@ -169,30 +158,6 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
     }
   };
 
-  const handleOpenJavDbLogin = async () => {
-    if (!window.javShelfDesktop?.openJavDbLogin) return;
-    setOpeningJavDb(true);
-    try {
-      // Save current proxy & JavDB URL settings first so the login window immediately uses them
-      await api.updateSettings({
-        proxyEnabled: settings.proxyEnabled,
-        proxyUrl: settings.proxyUrl,
-        javdbBaseUrl: settings.javdbBaseUrl,
-      });
-      const next = await window.javShelfDesktop.openJavDbLogin();
-      setJavdbSession(next);
-      onNotify(
-        next.hasSession
-          ? 'JavDB 会话已保存，后续刮削将自动复用同一会话'
-          : '已关闭 JavDB 登录窗口（未检测到有效登录态）',
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '打开 JavDB 登录窗口失败');
-    } finally {
-      setOpeningJavDb(false);
-    }
-  };
-
   const handleToggleProvider = (id: string, enabled: boolean) => {
     const cur = settings.scraperOrder.filter((x) => x !== id);
     const next = enabled ? [...cur, id] : cur;
@@ -242,24 +207,40 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
     }
   };
 
-  const handleClearJavDbSession = async () => {
-    if (!window.javShelfDesktop?.clearJavDbSession) return;
+  const buildUserscriptQuery = (forExternal = false) => {
+    const port = settings.lanPort || 9821;
+    const origin = `http://127.0.0.1:${port}`;
+    const qs = new URLSearchParams();
+    if (!forExternal) qs.set('origin', origin);
+    const combinedDomains = [
+      settings.javdbBaseUrl,
+      settings.javbusBaseUrl,
+      settings.userscriptExtraDomains || '',
+    ]
+      .filter((s) => s && s.trim())
+      .join(',');
+    if (combinedDomains) qs.set('domains', combinedDomains);
+    const queryStr = qs.toString();
+    return forExternal
+      ? `${origin}/api/integration/userscript.user.js${queryStr ? `?${queryStr}` : ''}`
+      : `/api/integration/userscript.user.js${queryStr ? `?${queryStr}` : ''}`;
+  };
+
+  const persistUserscriptDomains = async () => {
     try {
-      const next = await window.javShelfDesktop.clearJavDbSession();
-      setJavdbSession(next);
-      onNotify('已清除 JavDB 登录会话');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '清除会话失败');
+      await api.updateSettings({
+        userscriptExtraDomains: settings.userscriptExtraDomains ?? '',
+      });
+    } catch {
+      // Non-fatal: query param still carries domains for immediate generation
     }
   };
 
   const handleDownloadUserscript = async () => {
     setDownloadingScript(true);
     try {
-      const origin = `http://127.0.0.1:${settings.lanPort || 9821}`;
-      const res = await fetch(
-        `/api/integration/userscript.user.js?origin=${encodeURIComponent(origin)}`,
-      );
+      await persistUserscriptDomains();
+      const res = await fetch(buildUserscriptQuery(false));
       if (!res.ok) throw new Error(`下载失败 (HTTP ${res.status})`);
       const text = await res.text();
       const blob = new Blob([text], { type: 'text/javascript;charset=utf-8' });
@@ -271,7 +252,7 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(blobUrl);
-      onNotify('已下载 jav-shelf-helper.user.js，直接拖入油猴（Tampermonkey）管理面板即可导入');
+      onNotify('已重新生成并下载 jav-shelf-helper.user.js，拖入油猴管理面板覆盖安装即可生效');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '下载油猴脚本失败');
     } finally {
@@ -279,27 +260,25 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
     }
   };
 
-  const handleOpenUserscriptInstall = () => {
-    const port = settings.lanPort || 9821;
-    const url = `http://127.0.0.1:${port}/api/integration/userscript.user.js`;
+  const handleOpenUserscriptInstall = async () => {
+    await persistUserscriptDomains();
+    const url = buildUserscriptQuery(true);
     if (window.javShelfDesktop?.openExternal) {
       void window.javShelfDesktop.openExternal(url);
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
-    onNotify('已在系统浏览器打开脚本链接，如已安装 Tampermonkey 将自动弹出安装页');
+    onNotify('已在系统浏览器打开脚本链接，Tampermonkey 将弹出安装 / 覆盖更新确认页');
   };
 
   const handleCopyUserscript = async () => {
     try {
-      const origin = `http://127.0.0.1:${settings.lanPort || 9821}`;
-      const res = await fetch(
-        `/api/integration/userscript.user.js?origin=${encodeURIComponent(origin)}`,
-      );
+      await persistUserscriptDomains();
+      const res = await fetch(buildUserscriptQuery(false));
       if (!res.ok) throw new Error(`获取脚本失败 (HTTP ${res.status})`);
       const text = await res.text();
       await navigator.clipboard.writeText(text);
-      onNotify('已复制油猴脚本完整代码，在油猴里点「添加新脚本」粘贴保存即可');
+      onNotify('已复制最新油猴脚本完整代码，在油猴里覆盖粘贴保存即可');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '复制脚本失败');
     }
@@ -695,23 +674,39 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
             </div>
           </div>
 
-          {/* Browser Userscript Integration (JavBus / JavDB Owned Badges) */}
+          {/* Browser Userscript Integration (JavBus / JavDB Owned Badges + Web Clipper) */}
           <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Puzzle size={16} color="var(--accent)" />
-                浏览器油猴脚本联动（已入库提示）
+                浏览器油猴脚本联动（已入库提示 + 详情页剪藏）
               </div>
               <span className="badge badge-part mono" style={{ fontSize: 11 }}>
-                http://127.0.0.1:{settings.lanPort || 9821}
+                v1.2.1 · http://127.0.0.1:{settings.lanPort || 9821}
               </span>
             </div>
 
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
               安装到浏览器的 <strong>Tampermonkey（油猴）</strong> 或 <strong>Violentmonkey</strong> 后，
-              在逛 <strong>JavBus / JavDB（含数字镜像站）/ MissAV / Jable</strong> 时，会自动检测你的本地影库：
+              在逛 <strong>JavBus / JavDB（支持自定义镜像域名）/ MissAV / Jable</strong> 时，会自动检测你的本地影库：
               列表页直接亮出「✓ 已入库 · 4K / 中字 / LTX」角标并支持一键隐藏已入库；
-              详情页支持直接呼起本地 PotPlayer 播放与打开文件位置。
+              详情页支持直连 PotPlayer 播放、打开文件位置，并新增<strong>「📥 同步此页资料」</strong>按钮——
+              直接把你浏览器里已打开页面的标题、演员、标签、高清封面与预览剧照一键推送到本地影库（无需服务端爬取，也支持手动指定本地影片注入）。
+            </div>
+
+            <div className="settings-field-grid">
+              <label>自定义监听域名</label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <input
+                  className="input mono"
+                  value={settings.userscriptExtraDomains ?? ''}
+                  onChange={(e) => update('userscriptExtraDomains', e.target.value)}
+                  placeholder="例如 javdb584.com, myjavdb.xyz, busfan.cfd（多个用逗号分隔，支持直接粘贴网址）"
+                />
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  会自动合并右侧刮削源中填写的 JavDB / JavBus 域名；填入新镜像域名后，点击下方任意按钮即会重新生成带精确 <code className="mono">@match</code> 规则的脚本。
+                </div>
+              </div>
             </div>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -722,17 +717,17 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
                 onClick={() => void handleDownloadUserscript()}
               >
                 <Download size={14} />
-                {downloadingScript ? '生成中...' : '下载油猴脚本 (.user.js)'}
+                {downloadingScript ? '生成中...' : '重新生成并下载脚本 (.user.js)'}
               </button>
 
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={handleOpenUserscriptInstall}
-                title="在系统默认浏览器打开脚本 URL，已装油猴会自动弹出安装确认页"
+                onClick={() => void handleOpenUserscriptInstall()}
+                title="在系统默认浏览器打开脚本 URL，已装油猴会自动弹出安装或覆盖更新确认页"
               >
                 <ExternalLink size={14} />
-                浏览器打开直装
+                浏览器打开直装 / 更新
               </button>
 
               <button
@@ -756,10 +751,10 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
                 lineHeight: 1.65,
               }}
             >
-              <div><strong>导入方法：</strong></div>
-              <div>1. 点击「下载油猴脚本」得到 <code className="mono">jav-shelf-helper.user.js</code>，拖进油猴管理面板 → 实用工具 → 从文件导入；</div>
-              <div>2. 或直接点「浏览器打开直装」，Tampermonkey 会自动拦截并弹出安装确认页；</div>
-              <div>3. 使用时保持 JAV Shelf 在桌面或右下角托盘运行，浏览器即可实时联动。</div>
+              <div><strong>导入 / 换域名重装方法：</strong></div>
+              <div>1. 在上方填入你要访问的 JavDB / JavBus 镜像站域名（可直接粘贴完整网址），点「浏览器打开直装 / 更新」，Tampermonkey 会弹出确认页，点「重新安装 / 更新」即可；</div>
+              <div>2. 或点「重新生成并下载脚本」得到 <code className="mono">jav-shelf-helper.user.js</code>，拖进油猴管理面板覆盖导入；</div>
+              <div>3. 在浏览器打开镜像站影片详情页，点击横幅上的「📥 同步此页资料」即可将当前页元数据与封面写入本地影库。</div>
             </div>
           </div>
         </div>
@@ -834,7 +829,7 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
               {
                 id: 'javdb',
                 name: 'JavDB',
-                desc: '覆盖面极广（含冷门/FC2/自制番号）；支持粘贴浏览器 Cookie 或在桌面端独立窗口登录',
+                desc: '覆盖面极广（含冷门/FC2/自制番号）；统一由 Node 发起请求，支持自定义镜像域名与填写浏览器 Cookie',
                 urlKey: 'javdbBaseUrl',
                 urlLabel: '站点域名',
                 placeholder: 'https://javdb.com',
@@ -868,13 +863,14 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
                 <div key={src.id} className={`provider-card ${enabled ? 'enabled' : ''}`}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer', fontWeight: 600, fontSize: 14 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 9, cursor: 'pointer', fontWeight: 600, fontSize: 14 }}>
                         <input
                           type="checkbox"
                           checked={enabled}
                           onChange={(e) => handleToggleProvider(src.id, e.target.checked)}
                         />
-                        {src.name}
+                        <SourceLogoIcon source={src.id} size={src.id === 'javdb' ? 21 : src.id === 'javbus' ? 19 : 16} />
+                        {src.id === 'custom' && <span>{src.name}</span>}
                       </label>
 
                       {enabled ? (
@@ -882,18 +878,6 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
                       ) : (
                         <span className="badge badge-part" style={{ color: 'var(--text-muted)' }}>
                           未启用
-                        </span>
-                      )}
-
-                      {src.id === 'javdb' && supportsJavDbLogin && (
-                        <span
-                          className="badge"
-                          style={{
-                            background: javdbSession?.hasSession ? 'var(--accent-emerald-soft)' : 'rgba(255,255,255,0.08)',
-                            color: javdbSession?.hasSession ? 'var(--accent-emerald)' : 'var(--text-muted)',
-                          }}
-                        >
-                          {javdbSession?.loggedIn ? '已登录' : javdbSession?.hasSession ? '已建会话' : '未登录'}
                         </span>
                       )}
                     </div>
@@ -935,31 +919,6 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
                         )}
                         测试连通
                       </button>
-
-                      {src.id === 'javdb' && supportsJavDbLogin && (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            disabled={openingJavDb}
-                            onClick={() => void handleOpenJavDbLogin()}
-                          >
-                            <KeyRound size={13} />
-                            {openingJavDb ? '等待关闭...' : '登录窗口'}
-                          </button>
-                          {javdbSession && javdbSession.cookieCount > 0 && (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              disabled={openingJavDb}
-                              onClick={() => void handleClearJavDbSession()}
-                              title="清除 JavDB 登录会话"
-                            >
-                              <LogOut size={13} />
-                            </button>
-                          )}
-                        </>
-                      )}
                     </div>
                   </div>
 

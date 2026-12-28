@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { Check, GitMerge, Loader2, Search, User, X } from 'lucide-react';
 import { api, mediaUrl } from '../api/client';
@@ -101,7 +102,7 @@ export function ActorMergeModal({
     return Array.from(new Set(out)).filter((n) => n !== targetActor.name);
   }, [selectedActors, targetActor.name]);
 
-  return (
+  return createPortal(
     <motion.div
       className="modal-backdrop"
       style={{ zIndex: 75 }}
@@ -238,6 +239,7 @@ export function ActorMergeModal({
           </div>
         </div>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }

@@ -25,6 +25,7 @@ export interface AppSettings {
   theme: string;
   themeBg: string;
   themeAccent: string;
+  userscriptExtraDomains: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -50,6 +51,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'rose',
   themeBg: 'obsidian',
   themeAccent: 'rose',
+  userscriptExtraDomains: '',
 };
 
 export function openDatabase(dbPath: string): DatabaseSync {

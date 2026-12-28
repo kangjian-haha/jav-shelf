@@ -164,6 +164,9 @@ export interface MovieQueryOptions {
   is4kOnly?: boolean;
   ltxOnly?: boolean;
   scrapeStatus?: string;
+  maxDurationSec?: number;
+  minDurationSec?: number;
+  excludeMovieId?: string;
   sortBy?: 'added_desc' | 'release_desc' | 'rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc';
   page?: number;
   pageSize?: number;
@@ -388,7 +391,7 @@ export class LibraryRepository {
       const k = compact(val);
       if (!k) return [];
       const keys = [k];
-      const fc2 = k.match(/^FC2(?:PPV)?(\d{5,8})$/);
+      const fc2 = k.match(/^FC2(?:PPV)?(\d{2,8})$/);
       if (fc2) {
         keys.push(`FC2${fc2[1]}`, `FC2PPV${fc2[1]}`);
       }
@@ -1283,6 +1286,18 @@ export class LibraryRepository {
       conditions.push('m.scrape_status = ?');
       params.push(opts.scrapeStatus);
     }
+    if (opts.maxDurationSec && opts.maxDurationSec > 0) {
+      conditions.push('m.duration_sec IS NOT NULL AND m.duration_sec > 0 AND m.duration_sec <= ?');
+      params.push(opts.maxDurationSec);
+    }
+    if (opts.minDurationSec && opts.minDurationSec > 0) {
+      conditions.push('m.duration_sec IS NOT NULL AND m.duration_sec >= ?');
+      params.push(opts.minDurationSec);
+    }
+    if (opts.excludeMovieId) {
+      conditions.push('m.id != ?');
+      params.push(opts.excludeMovieId);
+    }
 
     return {
       whereClause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
@@ -1376,6 +1391,225 @@ export class LibraryRepository {
       )
       .get(...params) as SqlRow | undefined;
     return row ? this.hydrateMovie(row) : null;
+  }
+
+  getHomeFeed(): {
+    spotlightPool: MovieSummary[];
+    continueWatching: {
+      movie: MovieSummary;
+      resumeSec: number;
+      durationSec: number;
+      progressPct: number;
+    }[];
+    recentlyAdded: MovieSummary[];
+    unwatchedGems: MovieSummary[];
+    favorites: MovieSummary[];
+    topActors: {
+      id: string;
+      name: string;
+      avatarPath: string | null;
+      samplePoster: string | null;
+      movieCount: number;
+      watchedCount: number;
+    }[];
+    becauseYouWatch: {
+      kind: 'actor' | 'studio';
+      id?: string;
+      name: string;
+      movies: MovieSummary[];
+    } | null;
+  } {
+    const selectBase = `
+      SELECT m.*, d.name AS drive_name, d.is_online AS drive_online, d.root_path AS drive_root_path
+      FROM movies m
+      JOIN drives d ON d.id = m.drive_id
+    `;
+
+    // 1. Spotlight pool: prefer online movies with crisp fanart/poster, weighted toward favorites/high-rating/4K
+    const spotlightRows = this.db
+      .prepare(
+        `${selectBase}
+         WHERE (m.fanart_path IS NOT NULL AND m.fanart_path != '')
+            OR (m.poster_path IS NOT NULL AND m.poster_path != '')
+         ORDER BY d.is_online DESC,
+                  (CASE WHEN m.fanart_path IS NOT NULL AND m.fanart_path != '' THEN 1 ELSE 0 END) DESC,
+                  (m.is_favorite * 2 + (CASE WHEN m.rating >= 4 THEN 2 ELSE 0 END) + m.is_4k) DESC,
+                  RANDOM()
+         LIMIT 8`,
+      )
+      .all() as SqlRow[];
+    const fallbackSpotlightRows =
+      spotlightRows.length > 0
+        ? spotlightRows
+        : (this.db
+            .prepare(`${selectBase} ORDER BY d.is_online DESC, m.added_at DESC LIMIT 6`)
+            .all() as SqlRow[]);
+    const spotlightPool = fallbackSpotlightRows.map((r) => this.hydrateMovie(r));
+
+    // 2. Continue watching: movies with resume_sec > 5 on any associated file
+    const resumeRows = this.db
+      .prepare(
+        `SELECT m.*, d.name AS drive_name, d.is_online AS drive_online, d.root_path AS drive_root_path,
+                MAX(f.resume_sec) AS max_resume_sec,
+                MAX(COALESCE(f.duration_sec, m.duration_sec, 0)) AS ref_duration_sec,
+                MAX(COALESCE(f.last_played_at, m.last_played_at, m.updated_at)) AS sort_played_at
+         FROM movies m
+         JOIN drives d ON d.id = m.drive_id
+         JOIN movie_files f ON f.movie_id = m.id
+         WHERE f.resume_sec > 5
+         GROUP BY m.id
+         ORDER BY sort_played_at DESC
+         LIMIT 10`,
+      )
+      .all() as SqlRow[];
+
+    const continueWatching = resumeRows.map((r) => {
+      const resumeSec = Number(r.max_resume_sec ?? 0);
+      const durationSec = Number(r.ref_duration_sec ?? 0);
+      const progressPct =
+        durationSec > 0 ? Math.min(99, Math.max(1, Math.round((resumeSec / durationSec) * 100))) : 0;
+      return {
+        movie: this.hydrateMovie(r),
+        resumeSec,
+        durationSec,
+        progressPct,
+      };
+    });
+
+    // 3. Recently added
+    const recentlyAdded = (
+      this.db.prepare(`${selectBase} ORDER BY m.added_at DESC LIMIT 12`).all() as SqlRow[]
+    ).map((r) => this.hydrateMovie(r));
+
+    // 4. Unwatched gems (prioritize online + artwork, randomized for fresh discovery)
+    const unwatchedGems = (
+      this.db
+        .prepare(
+          `${selectBase}
+           WHERE m.is_watched = 0
+           ORDER BY d.is_online DESC,
+                    (CASE WHEN m.fanart_path IS NOT NULL OR m.poster_path IS NOT NULL THEN 1 ELSE 0 END) DESC,
+                    RANDOM()
+           LIMIT 12`,
+        )
+        .all() as SqlRow[]
+    ).map((r) => this.hydrateMovie(r));
+
+    // 5. Favorites & high-rated
+    const favorites = (
+      this.db
+        .prepare(
+          `${selectBase}
+           WHERE m.is_favorite = 1 OR m.rating >= 4
+           ORDER BY m.is_favorite DESC, m.rating DESC, COALESCE(m.release_date, '') DESC, m.added_at DESC
+           LIMIT 12`,
+        )
+        .all() as SqlRow[]
+    ).map((r) => this.hydrateMovie(r));
+
+    // 6. Top actors rail (watched + collected count)
+    const actorRows = this.db
+      .prepare(
+        `SELECT a.id, a.name, a.avatar_path,
+                COUNT(DISTINCT ma.movie_id) AS movie_count,
+                SUM(CASE WHEN m.is_watched = 1 THEN 1 ELSE 0 END) AS watched_count,
+                (SELECT m2.poster_path FROM movies m2
+                 JOIN movie_actors ma2 ON ma2.movie_id = m2.id
+                 WHERE ma2.actor_id = a.id AND m2.poster_path IS NOT NULL
+                 ORDER BY m2.release_date DESC LIMIT 1) AS sample_poster
+         FROM actors a
+         JOIN movie_actors ma ON ma.actor_id = a.id
+         JOIN movies m ON m.id = ma.movie_id
+         GROUP BY a.id
+         ORDER BY watched_count DESC, movie_count DESC, a.name ASC
+         LIMIT 14`,
+      )
+      .all() as SqlRow[];
+
+    const topActors = actorRows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      avatarPath: r.avatar_path ? String(r.avatar_path) : null,
+      samplePoster: r.sample_poster ? String(r.sample_poster) : null,
+      movieCount: Number(r.movie_count ?? 0),
+      watchedCount: Number(r.watched_count ?? 0),
+    }));
+
+    // 7. Personalized "Because you watch..." shelf (top actor with >=2 movies, else top studio with >=2 movies)
+    let becauseYouWatch: {
+      kind: 'actor' | 'studio';
+      id?: string;
+      name: string;
+      movies: MovieSummary[];
+    } | null = null;
+
+    const topActorCandidate = topActors.find((a) => a.movieCount >= 2);
+    if (topActorCandidate) {
+      const actorMovies = (
+        this.db
+          .prepare(
+            `${selectBase}
+             WHERE EXISTS (SELECT 1 FROM movie_actors ma WHERE ma.movie_id = m.id AND ma.actor_id = ?)
+             ORDER BY m.is_watched ASC, COALESCE(m.release_date, '') DESC, m.added_at DESC
+             LIMIT 10`,
+          )
+          .all(topActorCandidate.id) as SqlRow[]
+      ).map((r) => this.hydrateMovie(r));
+
+      if (actorMovies.length >= 2) {
+        becauseYouWatch = {
+          kind: 'actor',
+          id: topActorCandidate.id,
+          name: topActorCandidate.name,
+          movies: actorMovies,
+        };
+      }
+    }
+
+    if (!becauseYouWatch) {
+      const topStudio = this.db
+        .prepare(
+          `SELECT studio AS name, COUNT(*) AS cnt
+           FROM movies
+           WHERE studio IS NOT NULL AND studio != ''
+           GROUP BY studio
+           HAVING cnt >= 2
+           ORDER BY SUM(play_count) DESC, cnt DESC
+           LIMIT 1`,
+        )
+        .get() as { name: string; cnt: number } | undefined;
+
+      if (topStudio?.name) {
+        const studioMovies = (
+          this.db
+            .prepare(
+              `${selectBase}
+               WHERE m.studio = ?
+               ORDER BY m.is_watched ASC, COALESCE(m.release_date, '') DESC, m.added_at DESC
+               LIMIT 10`,
+            )
+            .all(topStudio.name) as SqlRow[]
+        ).map((r) => this.hydrateMovie(r));
+
+        if (studioMovies.length >= 2) {
+          becauseYouWatch = {
+            kind: 'studio',
+            name: topStudio.name,
+            movies: studioMovies,
+          };
+        }
+      }
+    }
+
+    return {
+      spotlightPool,
+      continueWatching,
+      recentlyAdded,
+      unwatchedGems,
+      favorites,
+      topActors,
+      becauseYouWatch,
+    };
   }
 
   getDuplicateMovieGroups(): {

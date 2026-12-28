@@ -8,12 +8,7 @@ import { LibraryRepository } from './db/repository.js';
 import { LibraryScanner } from './scanner/libraryScanner.js';
 import { ScrapeQueue } from './scraper/scrapeQueue.js';
 import { GfriendsAvatarService } from './scraper/gfriendsAvatar.js';
-import type {
-  ScraperProvider,
-  SessionDownloadBinary,
-  SessionFetchBuffer,
-  SessionFetchText,
-} from './scraper/types.js';
+import type { ScraperProvider } from './scraper/types.js';
 import { registerApiRoutes } from './routes/api.js';
 import { registerStreamAndMediaRoutes } from './routes/stream.js';
 import { initAppPaths, type AppPaths } from './utils/paths.js';
@@ -41,9 +36,6 @@ export interface CreateServerOptions {
   host?: string;
   customProviders?: ScraperProvider[];
   minVideoBytes?: number;
-  javdbFetchText?: SessionFetchText;
-  javdbDownloadBinary?: SessionDownloadBinary;
-  javdbFetchBuffer?: SessionFetchBuffer;
 }
 
 export function createAppServer(opts: CreateServerOptions = {}): ServerInstance {
@@ -57,11 +49,7 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
   upgradeLowResPosters(db, paths);
   const repo = new LibraryRepository(db);
   const avatars = new GfriendsAvatarService(repo, paths);
-  const scraper = new ScrapeQueue(repo, paths, opts.customProviders, avatars, {
-    javdbFetchText: opts.javdbFetchText,
-    javdbDownloadBinary: opts.javdbDownloadBinary,
-    javdbFetchBuffer: opts.javdbFetchBuffer,
-  });
+  const scraper = new ScrapeQueue(repo, paths, opts.customProviders, avatars);
   const scanner = new LibraryScanner(
     repo,
     paths,

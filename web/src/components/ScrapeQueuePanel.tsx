@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, KeyRound, Play, RefreshCw, Search, Sparkles, Square } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Play, RefreshCw, Search, Sparkles, Square } from 'lucide-react';
 import { api, formatDuration } from '../api/client';
-import type { JavDbSessionStatus, LibraryStats, ScrapedMetadataPreview, ScrapeQueueStatus } from '../types';
+import type { LibraryStats, ScrapedMetadataPreview, ScrapeQueueStatus } from '../types';
+import { SourceBadge, SourceLogoIcon } from './SiteLogo';
 
 interface ScrapeQueuePanelProps {
   stats: LibraryStats | null;
@@ -24,8 +25,6 @@ function previewImgSrc(url: string | null | undefined, source: string): string |
 
 export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: ScrapeQueuePanelProps) {
   const [status, setStatus] = useState<ScrapeQueueStatus | null>(null);
-  const [javdbStatus, setJavdbStatus] = useState<JavDbSessionStatus | null>(null);
-  const [openingLogin, setOpeningLogin] = useState(false);
 
   // Standalone code scrape tester (JavDB / JavBus / Auto)
   const [testCode, setTestCode] = useState('');
@@ -33,34 +32,6 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
   const [testingCode, setTestingCode] = useState(false);
   const [testResult, setTestResult] = useState<ScrapedMetadataPreview | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
-
-  const isElectron = Boolean(window.javShelfDesktop?.isElectron && window.javShelfDesktop?.openJavDbLogin);
-
-  useEffect(() => {
-    if (!isElectron || !window.javShelfDesktop?.getJavDbSessionStatus) return;
-    window.javShelfDesktop
-      .getJavDbSessionStatus()
-      .then(setJavdbStatus)
-      .catch(() => {});
-  }, [isElectron]);
-
-  const handleOpenJavDbLogin = async () => {
-    if (!window.javShelfDesktop?.openJavDbLogin) return;
-    setOpeningLogin(true);
-    try {
-      const next = await window.javShelfDesktop.openJavDbLogin();
-      setJavdbStatus(next);
-      onNotify(
-        next.hasSession
-          ? 'JavDB 会话已保存，后续刮削将自动复用该会话'
-          : '已关闭 JavDB 登录窗口（未检测到有效登录会话）',
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '打开 JavDB 登录窗口失败');
-    } finally {
-      setOpeningLogin(false);
-    }
-  };
 
   useEffect(() => {
     let alive = true;
@@ -128,21 +99,6 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {isElectron && (
-            <button
-              className="btn btn-secondary"
-              disabled={openingLogin}
-              onClick={() => void handleOpenJavDbLogin()}
-              title="在桌面端独立窗口中手动登录 JavDB，刮削时将自动复用同一会话与代理"
-            >
-              <KeyRound size={14} color={javdbStatus?.hasSession ? 'var(--accent-emerald)' : 'var(--accent-amber)'} />
-              {openingLogin
-                ? '等待登录窗口关闭...'
-                : javdbStatus?.hasSession
-                  ? 'JavDB 已建会话'
-                  : '登录 JavDB'}
-            </button>
-          )}
           <button className="btn btn-primary" onClick={() => void handleStart(false)}>
             <Play size={14} fill="currentColor" /> 刮削待处理影片
           </button>
@@ -209,7 +165,8 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
                 className={`chip ${testProvider === src ? 'active' : ''}`}
                 onClick={() => setTestProvider(src)}
               >
-                {SOURCE_LABELS[src]}
+                <SourceLogoIcon source={src} size={src === 'javdb' ? 15 : src === 'javbus' ? 14 : 13} />
+                {src === 'auto' && <span>{SOURCE_LABELS[src]}</span>}
               </button>
             ))}
           </div>
@@ -268,7 +225,12 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
                 <span className="mono" style={{ fontWeight: 700, color: 'var(--accent-amber)', fontSize: 15 }}>
                   {testResult.code}
                 </span>
-                <span className="badge badge-sub">来源：{SOURCE_LABELS[testResult.source] || testResult.source}</span>
+                <SourceBadge
+                  source={testResult.source}
+                  prefix="来源："
+                  height={14}
+                  className="badge badge-sub"
+                />
                 {testResult.releaseDate && <span className="badge badge-part">{testResult.releaseDate}</span>}
                 {testResult.durationSec && <span className="badge badge-part">{formatDuration(testResult.durationSec)}</span>}
               </div>

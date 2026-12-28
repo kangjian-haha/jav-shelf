@@ -8,12 +8,12 @@ import {
   Building2,
   Calendar,
   CheckSquare,
-  Dices,
   Film,
   FolderTree,
   Grid2x2,
   HardDrive,
   Heart,
+  Home,
   Layers,
   LayoutGrid,
   List,
@@ -57,8 +57,9 @@ import { CustomSelect } from './components/CustomSelect';
 import { FolderBrowser } from './components/FolderBrowser';
 import { TaxonomyPanel } from './components/TaxonomyPanel';
 import { DashboardPanel } from './components/DashboardPanel';
+import { HomePanel } from './components/HomePanel';
 
-type ActiveTab = 'library' | 'dashboard' | 'actors' | 'taxonomy' | 'drives' | 'scraper' | 'settings';
+type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'taxonomy' | 'drives' | 'scraper' | 'settings';
 type ViewMode = 'poster' | 'landscape' | 'list' | 'folder';
 
 function getDefaultViewMode(): ViewMode {
@@ -69,7 +70,7 @@ function getDefaultViewMode(): ViewMode {
 }
 
 export function App() {
-  const [tab, setTab] = useState<ActiveTab>('library');
+  const [tab, setTab] = useState<ActiveTab>('home');
   const [drivesSubTab, setDrivesSubTab] = useState<'drives' | 'duplicates'>('drives');
   const [viewingActorId, setViewingActorId] = useState<string | null>(null);
   const [movieRefreshTick, setMovieRefreshTick] = useState(0);
@@ -339,61 +340,6 @@ export function App() {
     }
   };
 
-  const handlePickRandom = useCallback(
-    async (originRect?: DOMRect) => {
-      try {
-        const res = await api.getRandomMovie(
-          tab === 'library'
-            ? {
-                search: debouncedSearch,
-                driveId,
-                actorId,
-                tagId,
-                studio,
-                series,
-                year,
-                onlineOnly,
-                favoriteOnly,
-                subtitleOnly,
-                ltxOnly,
-                uncensoredOnly,
-                is4kOnly,
-                watched: watched === 'all' ? undefined : watched,
-                scrapeStatus,
-              }
-            : {},
-        );
-        if (!res.movie) {
-          notify('当前筛选条件下没有可抽取的影片');
-          return;
-        }
-        openMovieWithRect(res.movie, originRect);
-      } catch (err) {
-        notify(err instanceof Error ? err.message : '随机选片失败');
-      }
-    },
-    [
-      tab,
-      debouncedSearch,
-      driveId,
-      actorId,
-      tagId,
-      studio,
-      series,
-      year,
-      onlineOnly,
-      favoriteOnly,
-      subtitleOnly,
-      ltxOnly,
-      uncensoredOnly,
-      is4kOnly,
-      watched,
-      scrapeStatus,
-      openMovieWithRect,
-      notify,
-    ],
-  );
-
   const clearFilters = () => {
     setSearch('');
     setDriveId('');
@@ -422,7 +368,7 @@ export function App() {
     setSelectedActor(null);
     setViewingActorId(null);
     setActiveMovie(null);
-    setTab('library');
+    setTab('home');
     setPage(1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
@@ -460,7 +406,7 @@ export function App() {
         {/* Desktop Sidebar */}
         <aside className="sidebar">
           <div className="brand-wrap">
-            <button type="button" className="brand brand-clickable" onClick={goHomeLibrary} title="返回全部影片">
+            <button type="button" className="brand brand-clickable" onClick={goHomeLibrary} title="返回首页">
               <AppLogo size={38} className="brand-logo" />
               <div style={{ textAlign: 'left' }}>
                 <div className="brand-title">JAV Shelf</div>
@@ -470,6 +416,18 @@ export function App() {
           </div>
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <button
+            className={`nav-item ${tab === 'home' ? 'active' : ''}`}
+            onClick={() => {
+              setViewingActorId(null);
+              setTab('home');
+            }}
+          >
+            {tab === 'home' && renderNavBar()}
+            <Home size={17} />
+            <span>首页</span>
+          </button>
+
           <button
             className={`nav-item ${tab === 'library' && !driveId && !selectedActor ? 'active' : ''}`}
             onClick={() => {
@@ -483,12 +441,6 @@ export function App() {
             <Film size={17} />
             <span>全部影片</span>
             <span className="nav-badge">{stats?.totalMovies ?? 0}</span>
-          </button>
-
-          <button className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}>
-            {tab === 'dashboard' && renderNavBar()}
-            <BarChart3 size={17} />
-            <span>数据概览</span>
           </button>
 
           <button
@@ -523,6 +475,12 @@ export function App() {
             <span className="nav-badge">
               {stats?.onlineDrivesCount ?? 0}/{stats?.drivesCount ?? 0}
             </span>
+          </button>
+
+          <button className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}>
+            {tab === 'dashboard' && renderNavBar()}
+            <BarChart3 size={17} />
+            <span>数据概览</span>
           </button>
 
           <button className={`nav-item ${tab === 'scraper' ? 'active' : ''}`} onClick={() => setTab('scraper')}>
@@ -732,16 +690,6 @@ export function App() {
               />
 
               <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  title="从当前筛选条件中随机抽一部影片"
-                  onClick={(e) => void handlePickRandom(e.currentTarget.getBoundingClientRect())}
-                >
-                  <Dices size={14} color="var(--accent)" />
-                  <span className="hide-mobile">随机选片</span>
-                </button>
-
                 {viewMode !== 'folder' && (
                   <button
                     className={`btn btn-sm ${selectMode ? 'btn-primary' : 'btn-secondary'}`}
@@ -934,8 +882,38 @@ export function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -10, scale: 0.992 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              style={{ willChange: 'transform, opacity' }}
             >
+          {tab === 'home' && (
+            <HomePanel
+              onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
+              onQuickPlay={(m) => void handleQuickPlay(m)}
+              onOpenActor={(id) => {
+                setViewingActorId(id);
+                setTab('actors');
+              }}
+              onSearchLibrary={(q) => {
+                clearFilters();
+                setSearch(q);
+                setDebouncedSearch(q);
+                setTab('library');
+              }}
+              onBrowseLibrary={(preset) => {
+                clearFilters();
+                if (preset?.sortBy) setSortBy(preset.sortBy);
+                if (preset?.watched) setWatched(preset.watched);
+                if (preset?.favoriteOnly) setFavoriteOnly(true);
+                if (preset?.studio) setStudio(preset.studio);
+                setTab('library');
+              }}
+              onOpenDrives={() => {
+                setDrivesSubTab('drives');
+                setTab('drives');
+              }}
+              onNotify={notify}
+              refreshTick={movieRefreshTick}
+            />
+          )}
+
           {tab === 'library' && (
             <>
               {selectedActor && (
@@ -1085,7 +1063,6 @@ export function App() {
                 setDrivesSubTab('duplicates');
                 setTab('drives');
               }}
-              onPickRandom={() => void handlePickRandom()}
               onNotify={notify}
             />
           )}
@@ -1185,6 +1162,10 @@ export function App() {
 
       {/* Mobile Bottom Tab Bar */}
       <nav className="mobile-nav">
+        <button className={`mobile-nav-btn ${tab === 'home' ? 'active' : ''}`} onClick={() => setTab('home')}>
+          <Home size={20} />
+          <span>首页</span>
+        </button>
         <button className={`mobile-nav-btn ${tab === 'library' ? 'active' : ''}`} onClick={() => setTab('library')}>
           <Film size={20} />
           <span>影库</span>
@@ -1202,10 +1183,6 @@ export function App() {
         <button className={`mobile-nav-btn ${tab === 'drives' ? 'active' : ''}`} onClick={() => setTab('drives')}>
           <HardDrive size={20} />
           <span>硬盘</span>
-        </button>
-        <button className={`mobile-nav-btn ${tab === 'scraper' ? 'active' : ''}`} onClick={() => setTab('scraper')}>
-          <Sparkles size={20} />
-          <span>刮削</span>
         </button>
         <button className={`mobile-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
           <Settings size={20} />

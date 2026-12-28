@@ -23,6 +23,8 @@ import {
   type AppPaths,
 } from '../utils/paths.js';
 import { downloadBinaryFile } from '../scraper/httpClient.js';
+import { getSiteLogo } from '../scraper/brandLogos.js';
+import { getStudioLogo } from '../scraper/studioLogos.js';
 import { generateUserscript } from '../utils/userscriptGenerator.js';
 
 export function registerApiRoutes(
@@ -40,6 +42,8 @@ export function registerApiRoutes(
   app.get('/api/stats', async () => repo.getStats());
 
   app.get('/api/stats/analytics', async () => repo.getAnalytics());
+
+  app.get('/api/home', async () => repo.getHomeFeed());
 
   app.get('/api/facets', async () => ({
     studios: repo.listStudios(),
@@ -203,6 +207,9 @@ export function registerApiRoutes(
       is4kOnly?: string;
       ltxOnly?: string;
       scrapeStatus?: string;
+      maxDurationSec?: string;
+      minDurationSec?: string;
+      excludeId?: string;
     };
   }>('/api/movies/random', async (request) => {
     const q = request.query;
@@ -222,6 +229,9 @@ export function registerApiRoutes(
       is4kOnly: q.is4kOnly === 'true' || q.is4kOnly === '1',
       ltxOnly: q.ltxOnly === 'true' || q.ltxOnly === '1',
       scrapeStatus: q.scrapeStatus || undefined,
+      maxDurationSec: q.maxDurationSec ? Number.parseInt(q.maxDurationSec, 10) : undefined,
+      minDurationSec: q.minDurationSec ? Number.parseInt(q.minDurationSec, 10) : undefined,
+      excludeMovieId: q.excludeId || undefined,
     });
     return { movie };
   });
@@ -797,6 +807,44 @@ export function registerApiRoutes(
     },
   );
 
+  app.get<{ Params: { site: string }; Querystring: { refresh?: string; offline?: string } }>(
+    '/api/assets/site-logo/:site',
+    async (request, reply) => {
+      const settings = repo.getSettings();
+      const refresh = request.query.refresh === '1' || request.query.refresh === 'true';
+      const offlineOnly = request.query.offline === '1' || request.query.offline === 'true';
+      const result = await getSiteLogo(request.params.site, {
+        paths,
+        settings,
+        refresh,
+        offlineOnly,
+      });
+      reply.header('Content-Type', result.contentType);
+      reply.header('Cache-Control', result.isFallback ? 'public, max-age=300' : 'public, max-age=86400');
+      return reply.send(result.data);
+    },
+  );
+
+  app.get<{ Querystring: { name?: string; refresh?: string; offline?: string } }>(
+    '/api/assets/studio-logo',
+    async (request, reply) => {
+      const name = request.query.name?.trim();
+      if (!name) return reply.code(400).send({ error: 'Missing studio name' });
+      const settings = repo.getSettings();
+      const refresh = request.query.refresh === '1' || request.query.refresh === 'true';
+      const offlineOnly = request.query.offline === '1' || request.query.offline === 'true';
+      const result = await getStudioLogo(name, {
+        paths,
+        settings,
+        refresh,
+        offlineOnly,
+      });
+      reply.header('Content-Type', result.contentType);
+      reply.header('Cache-Control', result.isFallback ? 'public, max-age=600' : 'public, max-age=86400');
+      return reply.send(result.data);
+    },
+  );
+
   // ---------- Settings & Player Detection ----------
 
   app.get('/api/settings', async () => repo.getSettings());
@@ -808,6 +856,47 @@ export function registerApiRoutes(
   app.get('/api/player/detect', async () => detectLocalPlayers());
 
   // ---------- Browser Userscript Integration ----------
+
+  const saveImageDataUrl = (
+    dataUrl: string | null | undefined,
+    targetDir: string,
+    baseName: string,
+    maxBytes = 12 * 1024 * 1024,
+  ): string | null => {
+    const raw = dataUrl?.trim();
+    if (!raw) return null;
+    const match = raw.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!match) return null;
+    const rawExt = match[1].toLowerCase();
+    const ext = rawExt === 'jpeg' ? '.jpg' : `.${rawExt}`;
+    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (buf.length < 64 || buf.length > maxBytes) return null;
+    fs.mkdirSync(targetDir, { recursive: true });
+    const fileName = `${baseName}${ext}`;
+    fs.writeFileSync(path.join(targetDir, fileName), buf);
+    return fileName;
+  };
+
+  const cleanText = (val: unknown): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.replace(/\s+/g, ' ').trim();
+    return trimmed ? trimmed : undefined;
+  };
+
+  const cleanStringList = (val: unknown, maxItems = 40): string[] | undefined => {
+    if (!Array.isArray(val)) return undefined;
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of val) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.replace(/\s+/g, ' ').trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+      if (out.length >= maxItems) break;
+    }
+    return out;
+  };
 
   app.post<{ Body: { codes?: string[] } }>('/api/integration/check-codes', async (request, reply) => {
     const codes = Array.isArray(request.body?.codes) ? request.body.codes : [];
@@ -821,7 +910,246 @@ export function registerApiRoutes(
     return { matches };
   });
 
-  app.get<{ Querystring: { download?: string; origin?: string } }>(
+  app.get<{ Querystring: { q?: string; limit?: string } }>(
+    '/api/integration/search-local',
+    async (request) => {
+      const q = request.query.q?.trim() || undefined;
+      const rawLimit = Number.parseInt(request.query.limit ?? '15', 10);
+      const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 40) : 15;
+      const result = repo.queryMovies({
+        search: q,
+        page: 1,
+        pageSize: limit,
+        sortBy: 'added_desc',
+      });
+      return {
+        total: result.total,
+        items: result.items.map((m) => ({
+          id: m.id,
+          code: m.code,
+          title: m.title,
+          driveName: m.driveName,
+          driveOnline: m.driveOnline,
+          scrapeStatus: m.scrapeStatus,
+          hasCover: Boolean(m.fanartPath || m.posterPath),
+        })),
+      };
+    },
+  );
+
+  app.post<{
+    Body: {
+      movieId?: string;
+      targetCode?: string;
+      source?: string;
+      pageUrl?: string;
+      overwriteArtwork?: boolean;
+      lockManual?: boolean;
+      syncAvatars?: boolean;
+      metadata?: {
+        code?: string;
+        title?: string;
+        releaseDate?: string | null;
+        durationSec?: number | null;
+        studio?: string | null;
+        label?: string | null;
+        series?: string | null;
+        director?: string | null;
+        plot?: string | null;
+        actors?: string[];
+        genres?: string[];
+        coverUrl?: string | null;
+        posterUrl?: string | null;
+        stillsUrls?: string[];
+        coverDataUrl?: string | null;
+        posterDataUrl?: string | null;
+        stillsDataUrls?: string[];
+      };
+    };
+  }>(
+    '/api/integration/import-metadata',
+    { bodyLimit: 36 * 1024 * 1024 },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const meta = body.metadata;
+      if (!meta || typeof meta !== 'object') {
+        return reply.code(400).send({ error: '缺少有效的影片元数据 (metadata)' });
+      }
+
+      // 1. Resolve target movie in local library (by movieId or normalized code)
+      let movie = body.movieId?.trim() ? repo.getMovie(body.movieId.trim()) : null;
+      if (!movie) {
+        const candidateCodes = [body.targetCode, meta.code]
+          .map((c) => (typeof c === 'string' ? c.trim() : ''))
+          .filter(Boolean);
+        if (candidateCodes.length > 0) {
+          const ownedMap = repo.checkOwnedMovieCodes(candidateCodes);
+          const firstMatch = Object.values(ownedMap)[0];
+          if (firstMatch) {
+            movie = repo.getMovie(firstMatch.id);
+          }
+        }
+      }
+
+      if (!movie) {
+        return reply.code(404).send({
+          error: '未在本地影库找到对应影片，请先扫描硬盘或手动指定本地影片',
+        });
+      }
+
+      const overwriteArtwork = body.overwriteArtwork !== false;
+      const lockManual = body.lockManual !== false;
+      const settings = repo.getSettings();
+      const referer =
+        body.pageUrl && /^https?:\/\//i.test(body.pageUrl) ? body.pageUrl : undefined;
+
+      const patch: Parameters<LibraryRepository['updateMovieMetadata']>[1] = {
+        scrapeStatus: 'done',
+        scrapeSource: cleanText(body.source) || 'userscript',
+        scrapeError: null,
+        manualLocked: lockManual,
+      };
+
+      const title = cleanText(meta.title);
+      if (title) patch.title = title;
+
+      const releaseDate = cleanText(meta.releaseDate);
+      if (releaseDate) {
+        patch.releaseDate = releaseDate;
+        const yearMatch = releaseDate.match(/^(\d{4})/);
+        if (yearMatch) {
+          const parsedYear = Number.parseInt(yearMatch[1], 10);
+          if (parsedYear >= 1970 && parsedYear <= 2100) {
+            patch.year = parsedYear;
+          }
+        }
+      }
+
+      if (typeof meta.durationSec === 'number' && Number.isFinite(meta.durationSec) && meta.durationSec > 0) {
+        patch.durationSec = Math.round(meta.durationSec);
+      }
+
+      const studio = cleanText(meta.studio);
+      if (studio) patch.studio = studio;
+
+      const label = cleanText(meta.label);
+      if (label) patch.label = label;
+
+      const series = cleanText(meta.series);
+      if (series) patch.series = series;
+
+      const director = cleanText(meta.director);
+      if (director) patch.director = director;
+
+      const plot = cleanText(meta.plot);
+      if (plot) patch.plot = plot;
+
+      const actors = cleanStringList(meta.actors, 30);
+      if (actors && actors.length > 0) {
+        patch.actors = actors;
+      }
+
+      const genres = cleanStringList(meta.genres, 60);
+      if (genres && genres.length > 0) {
+        patch.scrapedTags = genres;
+      }
+
+      let savedCover = false;
+      let savedStillsCount = 0;
+
+      if (overwriteArtwork) {
+        const stamp = Date.now();
+        const safeId = sanitizeFilename(movie.id);
+
+        // Cover (fanart + high-res portrait poster reuse)
+        let coverFile = saveImageDataUrl(meta.coverDataUrl, paths.fanartDir, `${safeId}-${stamp}`);
+        if (!coverFile && meta.coverUrl && /^https?:\/\//i.test(meta.coverUrl.trim())) {
+          const urlStr = meta.coverUrl.trim();
+          const extMatch = urlStr.split('?')[0].match(/\.(jpg|jpeg|png|webp|gif)$/i);
+          const ext = extMatch ? `.${extMatch[1].toLowerCase().replace('jpeg', 'jpg')}` : '.jpg';
+          const candidateName = `${safeId}-${stamp}${ext}`;
+          fs.mkdirSync(paths.fanartDir, { recursive: true });
+          const ok = await downloadBinaryFile(urlStr, path.join(paths.fanartDir, candidateName), {
+            proxyEnabled: settings.proxyEnabled,
+            proxyUrl: settings.proxyUrl,
+            timeoutMs: 20000,
+            headers: referer ? { Referer: referer } : undefined,
+          });
+          if (ok) coverFile = candidateName;
+        }
+
+        if (coverFile) {
+          const relCover = `fanart/${coverFile}`;
+          patch.fanartPath = relCover;
+          patch.posterPath = relCover;
+          savedCover = true;
+        }
+
+        // Optional explicit portrait poster override
+        const posterFile = saveImageDataUrl(meta.posterDataUrl, paths.postersDir, `${safeId}-${stamp}`);
+        if (posterFile) {
+          patch.posterPath = `posters/${posterFile}`;
+        }
+
+        // Preview stills (extrafanart)
+        const savedStills: string[] = [];
+        if (Array.isArray(meta.stillsDataUrls) && meta.stillsDataUrls.length > 0) {
+          const maxStills = Math.min(meta.stillsDataUrls.length, 12);
+          for (let i = 0; i < maxStills; i++) {
+            const file = saveImageDataUrl(
+              meta.stillsDataUrls[i],
+              paths.extrafanartDir,
+              `${safeId}-${stamp}-${i + 1}`,
+              8 * 1024 * 1024,
+            );
+            if (file) savedStills.push(`extrafanart/${file}`);
+          }
+        } else if (Array.isArray(meta.stillsUrls) && meta.stillsUrls.length > 0) {
+          fs.mkdirSync(paths.extrafanartDir, { recursive: true });
+          const urls = meta.stillsUrls
+            .filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u.trim()))
+            .slice(0, 8);
+          for (let i = 0; i < urls.length; i++) {
+            const urlStr = urls[i].trim();
+            const extMatch = urlStr.split('?')[0].match(/\.(jpg|jpeg|png|webp|gif)$/i);
+            const ext = extMatch ? `.${extMatch[1].toLowerCase().replace('jpeg', 'jpg')}` : '.jpg';
+            const candidateName = `${safeId}-${stamp}-${i + 1}${ext}`;
+            const ok = await downloadBinaryFile(
+              urlStr,
+              path.join(paths.extrafanartDir, candidateName),
+              {
+                proxyEnabled: settings.proxyEnabled,
+                proxyUrl: settings.proxyUrl,
+                timeoutMs: 15000,
+                headers: referer ? { Referer: referer } : undefined,
+              },
+            );
+            if (ok) savedStills.push(`extrafanart/${candidateName}`);
+          }
+        }
+
+        if (savedStills.length > 0) {
+          patch.extrafanart = savedStills;
+          savedStillsCount = savedStills.length;
+        }
+      }
+
+      const updated = repo.updateMovieMetadata(movie.id, patch);
+
+      if (body.syncAvatars !== false && actors && actors.length > 0) {
+        void avatars.syncActorsForMovie(actors).catch(() => {});
+      }
+
+      return {
+        ok: true,
+        movie: updated,
+        savedCover,
+        savedStillsCount,
+      };
+    },
+  );
+
+  app.get<{ Querystring: { download?: string; origin?: string; domains?: string } }>(
     '/api/integration/userscript.user.js',
     async (request, reply) => {
       const settings = repo.getSettings();
@@ -830,9 +1158,17 @@ export function registerApiRoutes(
       const serverOrigin =
         customOrigin && /^https?:\/\/[^/\s]+$/i.test(customOrigin) ? customOrigin : defaultOrigin;
 
+      const extraDomains = [
+        settings.javdbBaseUrl,
+        settings.javbusBaseUrl,
+        settings.userscriptExtraDomains,
+        request.query.domains,
+      ].filter((v): v is string => Boolean(v && v.trim()));
+
       const script = generateUserscript({
         serverOrigin,
-        version: '1.1.0',
+        version: '1.2.1',
+        extraDomains,
       });
 
       reply.header('Content-Type', 'text/javascript; charset=utf-8');

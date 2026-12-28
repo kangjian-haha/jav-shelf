@@ -3,22 +3,17 @@ import { AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
   ArrowUpDown,
-  Calendar,
   Camera,
   Check,
-  Dices,
   Edit3,
-  ExternalLink,
   Film,
   GitMerge,
   Grid2x2,
   Heart,
   LayoutGrid,
   List,
-  MapPin,
   Plus,
   RefreshCw,
-  Ruler,
   Sparkles,
   User,
   X,
@@ -30,6 +25,8 @@ import { ActorMergeModal } from './ActorMergeModal';
 import { CustomSelect } from './CustomSelect';
 import { MovieCard } from './MovieCard';
 import { PosterImage } from './PosterImage';
+import { JavDbWordmarkSvg, SiteLogo } from './SiteLogo';
+import javbusLogoUrl from '../assets/javbus-logo.png';
 
 interface ActorDetailProps {
   actorId: string;
@@ -349,35 +346,6 @@ export function ActorDetail({
             <RefreshCw size={13} className={fetchingProfile ? 'spin' : ''} />
             {fetchingProfile ? '获取资料中...' : '刷新演员资料'}
           </button>
-
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={() => openExternalUrl(links.javbusUrl)}
-            title={links.javbusUrl}
-          >
-            <ExternalLink size={13} />
-            JavBus 演员主页
-          </button>
-
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => openExternalUrl(links.javdbUrl)}
-            title={links.javdbUrl}
-          >
-            <ExternalLink size={13} />
-            JavDB 主页
-          </button>
-
-          {links.wikiUrl && (
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={() => openExternalUrl(links.wikiUrl!)}
-              title={links.wikiUrl}
-            >
-              <ExternalLink size={13} />
-              Wikipedia
-            </button>
-          )}
         </div>
       </div>
 
@@ -469,21 +437,6 @@ export function ActorDetail({
                 </>
               )}
               {actor.cup && <span className="badge badge-4k">{actor.cup} Cup</span>}
-              {actor.debutYear && (
-                <span className="badge badge-part" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <Calendar size={10} /> {actor.debutYear}出道
-                </span>
-              )}
-              {actor.birthplace && (
-                <span className="badge badge-part" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <MapPin size={10} /> {actor.birthplace}
-                </span>
-              )}
-              {actor.heightCm && (
-                <span className="badge badge-part" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <Ruler size={10} /> {actor.heightCm}cm
-                </span>
-              )}
             </div>
 
             {/* Aliases / Former Names Bar */}
@@ -595,36 +548,79 @@ export function ActorDetail({
               </div>
             )}
 
-            {/* Local Library Summary Strip */}
-            <div className="actor-stats-row">
-              <div className="actor-stat-pill">
+            {/* Unified Local Library Summary Strip */}
+            <div className="actor-stats-bar">
+              <div className="actor-stat-cell">
                 <Film size={13} color="var(--accent)" />
                 <span>收录</span>
                 <strong className="mono">{stats.totalMovies}</strong>
                 <span>部</span>
               </div>
-              <div className="actor-stat-pill">
+              <span className="actor-stat-sep" />
+              <div className="actor-stat-cell">
                 <span>在线</span>
                 <strong className="mono">{stats.onlineMovies}</strong>
               </div>
-              <div className="actor-stat-pill">
+              <span className="actor-stat-sep" />
+              <div className="actor-stat-cell">
                 <span>已看</span>
                 <strong className="mono">{stats.watchedMovies}</strong>
               </div>
-              <div className="actor-stat-pill">
+              <span className="actor-stat-sep" />
+              <div className="actor-stat-cell">
                 <Heart size={12} color="var(--accent-crimson)" />
                 <span>收藏</span>
                 <strong className="mono">{stats.favoriteMovies}</strong>
               </div>
-              <div className="actor-stat-pill">
-                <span>总体积</span>
+              <span className="actor-stat-sep" />
+              <div className="actor-stat-cell">
+                <span>体积</span>
                 <strong className="mono">{formatBytes(stats.totalSizeBytes)}</strong>
               </div>
               {stats.topStudios.length > 0 && (
-                <div className="actor-stat-pill">
-                  <Sparkles size={12} color="var(--accent)" />
-                  <span>主要片商：{stats.topStudios.map((s) => s.name).join(' / ')}</span>
-                </div>
+                <>
+                  <span className="actor-stat-sep" />
+                  <div className="actor-stat-cell actor-stat-studios">
+                    <Sparkles size={12} color="var(--accent)" />
+                    <span>主要片商：{stats.topStudios.map((s) => s.name).join(' / ')}</span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Uniform Branded External Profile Buttons Row */}
+            <div className="actor-external-links">
+              <button
+                type="button"
+                className="actor-brand-btn brand-javbus"
+                onClick={() => openExternalUrl(links.javbusUrl)}
+                title={`前往 JavBus：${links.javbusUrl}`}
+                aria-label="打开 JavBus"
+              >
+                <img src={javbusLogoUrl} alt="JavBus" />
+              </button>
+
+              <button
+                type="button"
+                className="actor-brand-btn brand-javdb"
+                onClick={() => openExternalUrl(links.javdbUrl)}
+                title={`前往 JavDB：${links.javdbUrl}`}
+                aria-label="打开 JavDB"
+              >
+                <JavDbWordmarkSvg height={21} />
+              </button>
+
+              {links.wikiUrl && (
+                <button
+                  type="button"
+                  className="actor-brand-btn brand-wiki"
+                  onClick={() => openExternalUrl(links.wikiUrl!)}
+                  title={`前往 Wikipedia：${links.wikiUrl}`}
+                  aria-label="打开 Wikipedia"
+                >
+                  <SiteLogo site="wikipedia" height={16} />
+                  <span>Wikipedia</span>
+                </button>
               )}
             </div>
           </div>
@@ -673,20 +669,6 @@ export function ActorDetail({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {movies.length > 0 && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              title="从当前演员筛选结果中随机抽一部"
-              onClick={(e) => {
-                const picked = movies[Math.floor(Math.random() * movies.length)];
-                if (picked) onOpenMovie(picked, e.currentTarget.getBoundingClientRect());
-              }}
-            >
-              <Dices size={14} color="var(--accent)" /> 随机一部
-            </button>
-          )}
-
           <CustomSelect
             value={sortBy}
             icon={<ArrowUpDown size={13} />}

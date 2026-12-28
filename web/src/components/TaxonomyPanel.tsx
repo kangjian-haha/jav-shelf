@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { api, formatBytes } from '../api/client';
 import type { TaxonomyOverviewResponse } from '../types';
+import { resolveBundledStudioLogo } from './studioAssets';
 
 interface TaxonomyPanelProps {
   onFilterStudio: (studio: string) => void;
@@ -214,36 +215,74 @@ export function TaxonomyPanel({
 
       {loading ? (
         <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在汇总分类数据...</div>
-      ) : (
-        <div className="taxonomy-grid">
-          {activeTab === 'studios' &&
-            filteredStudios.map((s) => {
+      ) : activeTab === 'studios' ? (
+        filteredStudios.length === 0 ? (
+          <div className="empty-state" style={{ marginTop: 12 }}>
+            <Building2 size={32} color="var(--text-muted)" />
+            <h3>暂无匹配的片商</h3>
+          </div>
+        ) : (
+          <div className="studio-masonry-wall">
+            {filteredStudios.map((s) => {
               const selected = selectedKeys.includes(s.name);
+              const bundled = resolveBundledStudioLogo(s.name);
+
               return (
                 <button
                   key={s.name}
                   type="button"
-                  className={`taxonomy-card ${selected ? 'selected' : ''}`}
+                  className={`studio-flip-card ${mergeMode ? 'merge-mode' : ''} ${selected ? 'selected' : ''}`}
                   onClick={() => (mergeMode ? toggleKey(s.name, s.name) : onFilterStudio(s.name))}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    {mergeMode && (
-                      <span className={`actor-merge-check ${selected ? 'checked' : ''}`}>
-                        {selected && <Check size={11} strokeWidth={3} />}
-                      </span>
-                    )}
-                    <span className="taxonomy-card-name" title={s.name}>
-                      {s.name}
-                    </span>
-                  </div>
-                  <div className="taxonomy-card-meta mono">
-                    <span>{s.count} 部</span>
-                    <span>{formatBytes(s.totalSizeBytes)}</span>
+                  <div className="studio-flip-inner">
+                    {/* Front Face: Pure Organic Brand Logo */}
+                    <div
+                      className={`studio-flip-face studio-flip-front ${
+                        bundled ? `plate-${bundled.plate}` : 'plate-custom'
+                      }`}
+                    >
+                      {mergeMode && (
+                        <span className={`studio-flip-check actor-merge-check ${selected ? 'checked' : ''}`}>
+                          {selected && <Check size={11} strokeWidth={3} />}
+                        </span>
+                      )}
+
+                      {bundled ? (
+                        <img
+                          src={bundled.url}
+                          alt={s.name}
+                          loading="lazy"
+                          className="studio-wall-logo-img"
+                        />
+                      ) : (
+                        <div className="studio-wall-typographic">
+                          <span className="studio-wall-typo-name">{s.name}</span>
+                          <span className="studio-wall-typo-sub mono">{s.count} 部</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Back Face: Pure Black Minimalist Info Card */}
+                    <div className="studio-flip-face studio-flip-back">
+                      <div className="studio-back-name" title={s.name}>
+                        {s.name}
+                      </div>
+                      <div className="studio-back-stats mono">
+                        <span className="studio-back-count">
+                          <strong>{s.count}</strong> 部影片
+                        </span>
+                        <span className="studio-back-dot">·</span>
+                        <span className="studio-back-size">{formatBytes(s.totalSizeBytes)}</span>
+                      </div>
+                    </div>
                   </div>
                 </button>
               );
             })}
-
+          </div>
+        )
+      ) : (
+        <div className="taxonomy-grid">
           {activeTab === 'series' &&
             filteredSeries.map((s) => {
               const selected = selectedKeys.includes(s.name);

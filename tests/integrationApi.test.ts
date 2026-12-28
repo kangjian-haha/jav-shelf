@@ -1,8 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAppServer } from '../server/app.js';
+
+// Tiny valid 1x1 PNG (> 64 bytes) for artwork DataURL tests
+const SAMPLE_PNG_DATA_URL =
+  'data:image/png;base64,' +
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
 
 describe('browser userscript integration APIs', () => {
   const dirs: string[] = [];
@@ -14,7 +20,7 @@ describe('browser userscript integration APIs', () => {
     dirs.length = 0;
   });
 
-  it('batch-checks owned codes with hyphen/casing/FC2 normalization and serves downloadable userscript', async () => {
+  it('batch-checks owned codes with hyphen/casing/FC2 normalization and serves valid downloadable userscript v1.2.0', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jav-shelf-userscript-'));
     dirs.push(tmp);
     const dataDir = path.join(tmp, 'data');
@@ -58,15 +64,178 @@ describe('browser userscript integration APIs', () => {
       expect(checkJson.matches['FC21234567']?.code).toBe('FC2-PPV-1234567');
       expect(checkJson.matches['SSIS999']).toBeUndefined();
 
+      srv.repo.updateSettings({
+        javdbBaseUrl: 'https://javdb584.com',
+        userscriptExtraDomains: 'https://www.my-mirror.xyz/v/abc, busfan.cfd',
+      });
+
       const scriptRes = await srv.app.inject({
         method: 'GET',
-        url: '/api/integration/userscript.user.js?download=1',
+        url: '/api/integration/userscript.user.js?download=1&domains=extra-db.org',
       });
       expect(scriptRes.statusCode).toBe(200);
       expect(scriptRes.headers['content-disposition']).toContain('jav-shelf-helper.user.js');
       expect(scriptRes.body).toContain('// ==UserScript==');
+      expect(scriptRes.body).toContain('@version      1.2.1');
       expect(scriptRes.body).toContain('http://127.0.0.1:9821');
+      expect(scriptRes.body).toContain('// @match        *://javdb584.com/*');
+      expect(scriptRes.body).toContain('// @match        *://*.javdb584.com/*');
+      expect(scriptRes.body).toContain('// @match        *://my-mirror.xyz/*');
+      expect(scriptRes.body).toContain('// @match        *://busfan.cfd/*');
+      expect(scriptRes.body).toContain('// @match        *://extra-db.org/*');
       expect(scriptRes.body).toContain('/api/integration/check-codes');
+      expect(scriptRes.body).toContain('/api/integration/import-metadata');
+      expect(scriptRes.body).toContain('/api/integration/search-local');
+
+      // Validate generated userscript parses with zero JS syntax errors
+      expect(() => new vm.Script(scriptRes.body)).not.toThrow();
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  it('imports clipped metadata, cover, and preview stills while preserving custom tags and supports local search', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jav-shelf-clipper-'));
+    dirs.push(tmp);
+    const dataDir = path.join(tmp, 'data');
+    const mediaDrive = path.join(tmp, 'driveB');
+    fs.mkdirSync(mediaDrive, { recursive: true });
+
+    const srv = createAppServer({ defaultDataDir: dataDir });
+    try {
+      const drive = srv.repo.createDrive({ name: '主力盘', rootPath: mediaDrive });
+      const movieAId = srv.repo.createMovie({
+        driveId: drive.id,
+        code: 'FC2-PPV-032',
+        title: 'FC2-032',
+        totalSizeBytes: 1_500_000_000,
+      });
+      const movieBId = srv.repo.createMovie({
+        driveId: drive.id,
+        code: 'ABP-123',
+        title: 'Old Title',
+        totalSizeBytes: 2_500_000_000,
+      });
+
+      // Add a custom user tag on movieA to verify it survives clipping
+      srv.repo.addTagToMovie(movieAId, '必看收藏', 'custom');
+
+      // 1. Test local search endpoint used by manual picker
+      const searchRes = await srv.app.inject({
+        method: 'GET',
+        url: '/api/integration/search-local?q=FC2',
+      });
+      expect(searchRes.statusCode).toBe(200);
+      const searchJson = searchRes.json() as { total: number; items: { id: string; code: string }[] };
+      expect(searchJson.total).toBe(1);
+      expect(searchJson.items[0].id).toBe(movieAId);
+
+      // 2. Import by normalized targetCode (FC2-032 -> FC2-PPV-032) with DataURL cover & stills
+      const importRes = await srv.app.inject({
+        method: 'POST',
+        url: '/api/integration/import-metadata',
+        payload: {
+          targetCode: 'FC2-032',
+          source: 'userscript-javdb',
+          pageUrl: 'https://javdb.com/v/test123',
+          syncAvatars: false,
+          metadata: {
+            code: 'FC2-032',
+            title: '网页剪藏测试标题',
+            releaseDate: '2025-03-18',
+            durationSec: 3600,
+            studio: 'FC2卖家',
+            director: '测试导演',
+            actors: ['石川澪'],
+            genres: ['单体作品', '高画质'],
+            coverDataUrl: SAMPLE_PNG_DATA_URL,
+            stillsDataUrls: [SAMPLE_PNG_DATA_URL, SAMPLE_PNG_DATA_URL],
+          },
+        },
+      });
+      expect(importRes.statusCode).toBe(200);
+      const importJson = importRes.json() as {
+        ok: boolean;
+        savedCover: boolean;
+        savedStillsCount: number;
+        movie: {
+          id: string;
+          title: string;
+          releaseDate: string;
+          year: number;
+          durationSec: number;
+          studio: string;
+          scrapeStatus: string;
+          scrapeSource: string;
+          manualLocked: boolean;
+          fanartPath: string | null;
+          posterPath: string | null;
+          extrafanart: string[];
+          actors: { name: string }[];
+          tags: { name: string; kind: string }[];
+        };
+      };
+
+      expect(importJson.ok).toBe(true);
+      expect(importJson.savedCover).toBe(true);
+      expect(importJson.savedStillsCount).toBe(2);
+      expect(importJson.movie.id).toBe(movieAId);
+      expect(importJson.movie.title).toBe('网页剪藏测试标题');
+      expect(importJson.movie.releaseDate).toBe('2025-03-18');
+      expect(importJson.movie.year).toBe(2025);
+      expect(importJson.movie.durationSec).toBe(3600);
+      expect(importJson.movie.studio).toBe('FC2卖家');
+      expect(importJson.movie.scrapeStatus).toBe('done');
+      expect(importJson.movie.scrapeSource).toBe('userscript-javdb');
+      expect(importJson.movie.manualLocked).toBe(true);
+      expect(importJson.movie.fanartPath).toMatch(/^fanart\/.+\.png$/);
+      expect(importJson.movie.posterPath).toBe(importJson.movie.fanartPath);
+      expect(importJson.movie.extrafanart).toHaveLength(2);
+      expect(importJson.movie.actors.map((a) => a.name)).toEqual(['石川澪']);
+
+      // Custom tag preserved alongside scraped tags
+      expect(importJson.movie.tags.some((t) => t.name === '必看收藏' && t.kind === 'custom')).toBe(true);
+      expect(importJson.movie.tags.some((t) => t.name === '单体作品' && t.kind === 'scraped')).toBe(true);
+
+      // Verify files actually written to disk
+      expect(fs.existsSync(path.join(srv.paths.mediaDir, importJson.movie.fanartPath!))).toBe(true);
+      for (const stillRel of importJson.movie.extrafanart) {
+        expect(fs.existsSync(path.join(srv.paths.mediaDir, stillRel))).toBe(true);
+      }
+
+      // 3. Import directly by explicit movieId (manual binding when page code differs)
+      const bindRes = await srv.app.inject({
+        method: 'POST',
+        url: '/api/integration/import-metadata',
+        payload: {
+          movieId: movieBId,
+          source: 'userscript-javbus',
+          syncAvatars: false,
+          metadata: {
+            title: '手动指定绑定标题',
+            studio: 'Prestige',
+            genres: ['4K'],
+          },
+        },
+      });
+      expect(bindRes.statusCode).toBe(200);
+      const bindJson = bindRes.json() as { ok: boolean; movie: { title: string; studio: string; scrapeSource: string } };
+      expect(bindJson.ok).toBe(true);
+      expect(bindJson.movie.title).toBe('手动指定绑定标题');
+      expect(bindJson.movie.studio).toBe('Prestige');
+      expect(bindJson.movie.scrapeSource).toBe('userscript-javbus');
+
+      // 4. Returns 404 when movie cannot be found
+      const missRes = await srv.app.inject({
+        method: 'POST',
+        url: '/api/integration/import-metadata',
+        payload: {
+          targetCode: 'NONEXIST-999',
+          syncAvatars: false,
+          metadata: { title: 'Missing' },
+        },
+      });
+      expect(missRes.statusCode).toBe(404);
     } finally {
       await srv.stop();
     }

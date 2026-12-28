@@ -14,6 +14,8 @@ export interface AppPaths {
   extrafanartDir: string;
   actorsDir: string;
   thumbsDir: string;
+  brandsDir: string;
+  studiosDir: string;
 }
 
 export interface BootstrapConfig {
@@ -91,6 +93,8 @@ export function initAppPaths(options?: {
     extrafanartDir: path.join(mediaDir, 'extrafanart'),
     actorsDir: path.join(mediaDir, 'actors'),
     thumbsDir: path.join(mediaDir, 'thumbs'),
+    brandsDir: path.join(mediaDir, 'brands'),
+    studiosDir: path.join(mediaDir, 'studios'),
   };
 
   for (const dir of [
@@ -101,6 +105,8 @@ export function initAppPaths(options?: {
     paths.extrafanartDir,
     paths.actorsDir,
     paths.thumbsDir,
+    paths.brandsDir,
+    paths.studiosDir,
   ]) {
     fs.mkdirSync(dir, { recursive: true });
   }

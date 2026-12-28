@@ -210,6 +210,35 @@ export interface AnalyticsResponse {
   byDrive: { id: string; name: string; isOnline: boolean; movieCount: number; totalSizeBytes: number }[];
 }
 
+export interface HomeContinueWatchingItem {
+  movie: MovieSummary;
+  resumeSec: number;
+  durationSec: number;
+  progressPct: number;
+}
+
+export interface HomeFeedResponse {
+  spotlightPool: MovieSummary[];
+  continueWatching: HomeContinueWatchingItem[];
+  recentlyAdded: MovieSummary[];
+  unwatchedGems: MovieSummary[];
+  favorites: MovieSummary[];
+  topActors: {
+    id: string;
+    name: string;
+    avatarPath: string | null;
+    samplePoster: string | null;
+    movieCount: number;
+    watchedCount: number;
+  }[];
+  becauseYouWatch: {
+    kind: 'actor' | 'studio';
+    id?: string;
+    name: string;
+    movies: MovieSummary[];
+  } | null;
+}
+
 export interface AppSettings {
   playerMode: 'potplayer' | 'mpv' | 'vlc' | 'system' | 'browser';
   potplayerPath: string;
@@ -233,6 +262,7 @@ export interface AppSettings {
   theme?: string;
   themeBg?: string;
   themeAccent?: string;
+  userscriptExtraDomains?: string;
 }
 
 export interface LibraryStats {
@@ -317,14 +347,6 @@ export interface ScrapedMetadataPreview {
   referer?: string;
 }
 
-export interface JavDbSessionStatus {
-  available: boolean;
-  loggedIn: boolean;
-  hasSession: boolean;
-  cookieCount: number;
-  windowOpen: boolean;
-}
-
 declare global {
   interface Window {
     javShelfDesktop?: {
@@ -332,9 +354,6 @@ declare global {
       pickFolder: () => Promise<string | null>;
       pickExecutable: () => Promise<string | null>;
       relaunchApp: () => Promise<void>;
-      openJavDbLogin?: () => Promise<JavDbSessionStatus>;
-      getJavDbSessionStatus?: () => Promise<JavDbSessionStatus>;
-      clearJavDbSession?: () => Promise<JavDbSessionStatus>;
       setTitleBarTheme?: (theme: {
         color: string;
         symbolColor: string;
