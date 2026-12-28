@@ -203,6 +203,30 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  previewScrapeCode: (code: string, provider?: string) =>
+    request<{
+      ok: boolean;
+      error?: string;
+      metadata?: ScrapedMetadataPreview;
+      triedProviders: string[];
+    }>('/api/scraper/preview', {
+      method: 'POST',
+      body: JSON.stringify({ code, provider }),
+    }),
+
+  searchJavDb: (q: string) =>
+    request<{
+      ok: boolean;
+      error?: string;
+      items: {
+        uid: string;
+        title: string;
+        href: string;
+        coverUrl: string | null;
+        releaseDate: string | null;
+      }[];
+    }>(`/api/scraper/javdb/search?q=${encodeURIComponent(q)}`),
+
   addMovieTag: (id: string, name: string) =>
     request<{ tag: TagRecord; movie: MovieSummary }>(`/api/movies/${id}/tags`, {
       method: 'POST',

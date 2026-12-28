@@ -86,16 +86,30 @@ async function applyJavDbSessionProxy(proxyEnabled?: boolean, proxyUrl?: string)
   }
 }
 
+function getJavDbOriginAndDomain(): { origin: string; domain: string } {
+  const raw = (serverInstance?.repo.getSettings()?.javdbBaseUrl?.trim() || 'https://javdb.com').replace(/\/+$/, '');
+  try {
+    const parsed = new URL(raw);
+    return {
+      origin: parsed.origin,
+      domain: parsed.hostname.replace(/^www\./i, ''),
+    };
+  } catch {
+    return { origin: 'https://javdb.com', domain: 'javdb.com' };
+  }
+}
+
 async function ensureJavDbBaseCookies(): Promise<void> {
   const ses = getJavDbSession();
-  const existing = await ses.cookies.get({ domain: 'javdb.com' });
+  const { origin, domain } = getJavDbOriginAndDomain();
+  const existing = await ses.cookies.get({ domain });
   const names = new Set(existing.map((c) => c.name));
   const expireAt = Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
   if (!names.has('over18')) {
-    await ses.cookies.set({ url: 'https://javdb.com', name: 'over18', value: '1', path: '/', expirationDate: expireAt }).catch(() => {});
+    await ses.cookies.set({ url: origin, name: 'over18', value: '1', path: '/', expirationDate: expireAt }).catch(() => {});
   }
   if (!names.has('locale')) {
-    await ses.cookies.set({ url: 'https://javdb.com', name: 'locale', value: 'zh', path: '/', expirationDate: expireAt }).catch(() => {});
+    await ses.cookies.set({ url: origin, name: 'locale', value: 'zh', path: '/', expirationDate: expireAt }).catch(() => {});
   }
 }
 
@@ -107,7 +121,8 @@ async function getJavDbSessionStatus(): Promise<{
   windowOpen: boolean;
 }> {
   const ses = getJavDbSession();
-  const cookies = await ses.cookies.get({ domain: 'javdb.com' });
+  const { domain } = getJavDbOriginAndDomain();
+  const cookies = await ses.cookies.get({ domain });
   const names = new Set(cookies.map((c) => c.name));
   const loggedIn = names.has('remember_user_token') || names.has('_jdb_session');
   const hasSession = loggedIn || names.has('cf_clearance');

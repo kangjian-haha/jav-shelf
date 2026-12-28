@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, KeyRound, Play, RefreshCw, Sparkles, Square } from 'lucide-react';
-import { api } from '../api/client';
-import type { JavDbSessionStatus, LibraryStats, ScrapeQueueStatus } from '../types';
+import { AlertCircle, CheckCircle2, KeyRound, Play, RefreshCw, Search, Sparkles, Square } from 'lucide-react';
+import { api, formatDuration } from '../api/client';
+import type { JavDbSessionStatus, LibraryStats, ScrapedMetadataPreview, ScrapeQueueStatus } from '../types';
 
 interface ScrapeQueuePanelProps {
   stats: LibraryStats | null;
@@ -10,10 +10,29 @@ interface ScrapeQueuePanelProps {
   onNotify: (msg: string) => void;
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  javdb: 'JavDB',
+  javbus: 'JavBus',
+  auto: '自动优先级',
+  custom: '自定义 API',
+};
+
+function previewImgSrc(url: string | null | undefined, source: string): string | null {
+  if (!url) return null;
+  return `/api/scraper/preview-image?url=${encodeURIComponent(url)}&source=${encodeURIComponent(source)}`;
+}
+
 export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: ScrapeQueuePanelProps) {
   const [status, setStatus] = useState<ScrapeQueueStatus | null>(null);
   const [javdbStatus, setJavdbStatus] = useState<JavDbSessionStatus | null>(null);
   const [openingLogin, setOpeningLogin] = useState(false);
+
+  // Standalone code scrape tester (JavDB / JavBus / Auto)
+  const [testCode, setTestCode] = useState('');
+  const [testProvider, setTestProvider] = useState<'javdb' | 'javbus' | 'auto'>('javdb');
+  const [testingCode, setTestingCode] = useState(false);
+  const [testResult, setTestResult] = useState<ScrapedMetadataPreview | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   const isElectron = Boolean(window.javShelfDesktop?.isElectron && window.javShelfDesktop?.openJavDbLogin);
 
@@ -72,6 +91,31 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
     const res = await api.stopScrape();
     setStatus(res.status);
     onNotify('已停止刮削队列');
+  };
+
+  const handleTestScrape = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = testCode.trim();
+    if (!q) {
+      setTestError('请输入要爬取的番号（如 FCZ-032、SSIS-001）或 JavDB 链接');
+      return;
+    }
+    setTestingCode(true);
+    setTestError(null);
+    setTestResult(null);
+    try {
+      const res = await api.previewScrapeCode(q, testProvider);
+      if (res.ok && res.metadata) {
+        setTestResult(res.metadata);
+        onNotify(`已从 ${SOURCE_LABELS[res.metadata.source] || res.metadata.source} 爬取到 ${res.metadata.code}`);
+      } else {
+        setTestError(res.error || '未匹配到该番号的在线资料');
+      }
+    } catch (err) {
+      setTestError(err instanceof Error ? err.message : '爬取失败');
+    } finally {
+      setTestingCode(false);
+    }
   };
 
   return (
@@ -134,6 +178,153 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
           <div className="stat-num">{status?.queuedCount ?? 0}</div>
           <div className="stat-label">队列剩余</div>
         </div>
+      </div>
+
+      {/* Direct JavDB / JavBus Scrape Tester */}
+      <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div>
+          <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Search size={16} color="var(--accent-amber)" />
+            在线番号试爬（JavDB / JavBus）
+          </div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
+            直接输入番号（如 FCZ-032、SSIS-001）或 JavDB 详情链接，实时测试抓取封面、演员、标签与剧照
+          </div>
+        </div>
+
+        <form onSubmit={(e) => void handleTestScrape(e)} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            id="scrape-test-code-input"
+            className="input mono"
+            value={testCode}
+            onChange={(e) => setTestCode(e.target.value)}
+            placeholder="输入番号，如 FCZ-032 或 /v/GZQpGJ"
+            style={{ width: 250 }}
+          />
+          <div style={{ display: 'flex', gap: 6 }}>
+            {(['javdb', 'javbus', 'auto'] as const).map((src) => (
+              <button
+                key={src}
+                type="button"
+                className={`chip ${testProvider === src ? 'active' : ''}`}
+                onClick={() => setTestProvider(src)}
+              >
+                {SOURCE_LABELS[src]}
+              </button>
+            ))}
+          </div>
+          <button id="scrape-test-submit-btn" type="submit" className="btn btn-primary" disabled={testingCode}>
+            {testingCode ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
+            {testingCode ? '正在爬取...' : '立即试爬'}
+          </button>
+        </form>
+
+        {testError && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '10px 12px',
+              borderRadius: 8,
+              background: 'var(--accent-crimson-soft)',
+              color: 'var(--accent-crimson)',
+              fontSize: 13,
+            }}
+          >
+            <AlertCircle size={15} />
+            <span>{testError}</span>
+          </div>
+        )}
+
+        {testResult && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(200px, 280px) 1fr',
+              gap: 18,
+              padding: 16,
+              borderRadius: 12,
+              background: 'var(--bg-rail)',
+              border: '1px solid var(--border-default)',
+            }}
+          >
+            <div>
+              {previewImgSrc(testResult.fanartUrl || testResult.posterUrl, testResult.source) ? (
+                <img
+                  src={previewImgSrc(testResult.fanartUrl || testResult.posterUrl, testResult.source)!}
+                  alt={testResult.code}
+                  style={{ width: '100%', borderRadius: 10, border: '1px solid var(--border-subtle)' }}
+                />
+              ) : (
+                <div className="poster-fallback" style={{ aspectRatio: '16/10', borderRadius: 10 }}>
+                  <div className="poster-fallback-code">{testResult.code}</div>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="mono" style={{ fontWeight: 700, color: 'var(--accent-amber)', fontSize: 15 }}>
+                  {testResult.code}
+                </span>
+                <span className="badge badge-sub">来源：{SOURCE_LABELS[testResult.source] || testResult.source}</span>
+                {testResult.releaseDate && <span className="badge badge-part">{testResult.releaseDate}</span>}
+                {testResult.durationSec && <span className="badge badge-part">{formatDuration(testResult.durationSec)}</span>}
+              </div>
+
+              <div style={{ fontWeight: 600, fontSize: 16, lineHeight: 1.4 }}>{testResult.title}</div>
+              {testResult.originalTitle && testResult.originalTitle !== testResult.title && (
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>原标题：{testResult.originalTitle}</div>
+              )}
+
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                {testResult.studio && <span>片商：<strong style={{ color: 'var(--text-primary)' }}>{testResult.studio}</strong></span>}
+                {testResult.label && <span>发行：<strong style={{ color: 'var(--text-primary)' }}>{testResult.label}</strong></span>}
+                {testResult.series && <span>系列：<strong style={{ color: 'var(--text-primary)' }}>{testResult.series}</strong></span>}
+                {testResult.director && <span>导演：<strong style={{ color: 'var(--text-primary)' }}>{testResult.director}</strong></span>}
+              </div>
+
+              {testResult.actors.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>演员：</span>
+                  {testResult.actors.map((name) => (
+                    <span key={name} className="tag-pill custom">{name}</span>
+                  ))}
+                </div>
+              )}
+
+              {testResult.tags.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {testResult.tags.map((tag) => (
+                    <span key={tag} className="tag-pill">{tag}</span>
+                  ))}
+                </div>
+              )}
+
+              {testResult.extrafanartUrls.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
+                    预览剧照 ({testResult.extrafanartUrls.length} 张)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 8 }}>
+                    {testResult.extrafanartUrls.slice(0, 6).map((url) => {
+                      const proxied = previewImgSrc(url, testResult.source);
+                      return proxied ? (
+                        <img
+                          key={url}
+                          src={proxied}
+                          alt="剧照预览"
+                          style={{ width: '100%', aspectRatio: '16/10', objectFit: 'cover', borderRadius: 6 }}
+                        />
+                      ) : null;
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {status?.running && (

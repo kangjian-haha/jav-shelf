@@ -111,8 +111,10 @@ export class ScrapeQueue {
     const movie = this.repo.getMovie(movieId);
     if (!movie) return { ok: false, error: '影片不存在' };
 
-    const targetCode = overrideCode?.trim() ? overrideCode.trim().toUpperCase() : movie.code;
-    if (overrideCode?.trim()) {
+    const raw = overrideCode?.trim();
+    const isDirectUrl = Boolean(raw && /^(?:https?:\/\/|\/v\/)/i.test(raw));
+    const targetCode = raw ? (isDirectUrl ? raw : raw.toUpperCase()) : movie.code;
+    if (raw && !isDirectUrl) {
       this.repo.updateMovieMetadata(movieId, { code: targetCode });
     }
 
@@ -127,7 +129,9 @@ export class ScrapeQueue {
     code: string,
     providerId?: string,
   ): Promise<{ ok: boolean; error?: string; metadata?: ScrapedMetadata; triedProviders: string[] }> {
-    const targetCode = code.trim().toUpperCase();
+    const raw = code.trim();
+    const isDirectUrl = /^(?:https?:\/\/|\/v\/)/i.test(raw);
+    const targetCode = isDirectUrl ? raw : raw.toUpperCase();
     if (!targetCode) {
       return { ok: false, error: '请输入有效番号', triedProviders: [] };
     }
@@ -166,6 +170,25 @@ export class ScrapeQueue {
           : `未在已启用的数据源中匹配到番号 ${targetCode}`;
 
     return { ok: false, error: errorMsg, triedProviders };
+  }
+
+  async searchJavDbCandidates(query: string) {
+    const trimmed = query.trim();
+    if (!trimmed) return { ok: false as const, error: '请输入搜索关键词或番号', items: [] };
+    const provider = this.providers.get('javdb');
+    if (!(provider instanceof JavDbProvider)) {
+      return { ok: false as const, error: 'JavDB 数据源未启用', items: [] };
+    }
+    try {
+      const items = await provider.searchCandidates(trimmed, this.buildContext());
+      return { ok: true as const, items };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+        items: [],
+      };
+    }
   }
 
   /**

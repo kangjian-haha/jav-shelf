@@ -4,152 +4,385 @@ import type { ScrapedMetadata, ScraperContext, ScraperProvider } from '../types.
 
 const DEFAULT_BASE_URL = 'https://javdb.com';
 
+export interface JavDbSearchCandidate {
+  uid: string;
+  title: string;
+  href: string;
+  coverUrl: string | null;
+  releaseDate: string | null;
+}
+
+/**
+ * Normalizes a JAV code for resilient comparison across hyphen, zero-padding,
+ * underscore, and FC2-PPV vs FC2 formatting differences.
+ */
+export function normalizeJavDbCode(raw: string): string {
+  const upper = raw.trim().toUpperCase();
+  const fc2 = upper.match(/^FC2[-_\s]*(?:PPV[-_\s]*)?(\d{5,8})$/);
+  if (fc2) {
+    return `FC2-${fc2[1]}`;
+  }
+
+  const std = upper.match(/^([A-Z0-9]{2,8})[-_\s]+0*(\d+)$/);
+  if (std) {
+    return `${std[1]}-${std[2]}`;
+  }
+
+  return upper.replace(/[-_\s]+/g, '');
+}
+
+export function buildJavDbSearchQueries(code: string): string[] {
+  const normalized = code.trim().toUpperCase();
+  const queries: string[] = [normalized];
+
+  // FC2-PPV-1234567 -> also try FC2-1234567 (JavDB indexes FC2 without PPV)
+  const fc2 = normalized.match(/^FC2[-_\s]*(?:PPV[-_\s]*)?(\d{5,8})$/);
+  if (fc2) {
+    const shortFc2 = `FC2-${fc2[1]}`;
+    if (!queries.includes(shortFc2)) queries.push(shortFc2);
+    const fullFc2 = `FC2-PPV-${fc2[1]}`;
+    if (!queries.includes(fullFc2)) queries.push(fullFc2);
+  }
+
+  return queries;
+}
+
+export function detectJavDbBlockReason(
+  status: number,
+  body: string,
+  useElectronSession: boolean,
+): string | null {
+  const loginHint = useElectronSession
+    ? '请在「设置 / 刮削中心」点击「打开 JavDB 登录窗口」手动完成后重试'
+    : '请在 Electron 桌面端打开 JavDB 登录窗口或配置可用代理/Cookie 后重试';
+
+  if (looksLikeAntiBotPage(status, body)) {
+    return `JavDB 触发 Cloudflare / 访问限制（HTTP ${status}），${loginHint}`;
+  }
+
+  // Some JavDB restrictions return HTTP 200 with a warning/login page
+  if (/<title[^>]*>[^<]*(?:Just a moment|Attention Required|Access denied|403 Forbidden)/i.test(body)) {
+    return `JavDB 触发人机验证或访问限制，${loginHint}`;
+  }
+
+  if (
+    /由於版權限制|由于版权限制|禁止訪問|禁止访问|您所在的地區|您所在的地区/.test(body) &&
+    !body.includes('movie-list') &&
+    !body.includes('movie-panel-info')
+  ) {
+    return 'JavDB 当前节点 IP 受地区或版权限制，请切换代理节点（如新加坡/日本）或备用域名后重试';
+  }
+
+  if (
+    /請求過於頻繁|请求过于频繁|Too Many Requests|暫時禁止|暂时禁止/i.test(body) &&
+    !body.includes('movie-list') &&
+    !body.includes('movie-panel-info')
+  ) {
+    return 'JavDB 请求频率过高被临时限流，请调大刮削请求间隔或稍后再试';
+  }
+
+  if (
+    (/action="\/auth\/signin"|action="\/users\/sign_in"|name="user\[email\]"/i.test(body) ||
+      /<title[^>]*>\s*(?:登入|登录|Sign\s*in|Login)\s*\|/i.test(body)) &&
+    !body.includes('movie-list') &&
+    !body.includes('movie-panel-info')
+  ) {
+    return `JavDB 游客搜索已达上限或需要登录账号（已跳转至登录页），${loginHint}`;
+  }
+
+  return null;
+}
+
+export function parseJavDbSearchHtml(html: string, baseUrl: string): JavDbSearchCandidate[] {
+  const $ = cheerio.load(html);
+  const items: JavDbSearchCandidate[] = [];
+
+  $('.movie-list .item a.box').each((_, el) => {
+    const href = $(el).attr('href')?.trim();
+    if (!href) return;
+    const uid = $(el).find('.video-title strong').first().text().trim().toUpperCase();
+    const rawTitle = $(el).find('.video-title').first().text().replace(/\s+/g, ' ').trim();
+    const title = uid ? rawTitle.replace(new RegExp(`^${escapeRegExp(uid)}\\s*`, 'i'), '').trim() || rawTitle : rawTitle;
+    const imgSrc =
+      $(el).find('.cover img').first().attr('data-src') ||
+      $(el).find('.cover img').first().attr('src') ||
+      $(el).find('img').first().attr('src') ||
+      null;
+    const metaText = $(el).find('.meta').first().text().trim();
+    const dateMatch = metaText.match(/(\d{4}-\d{2}-\d{2})/);
+
+    items.push({
+      uid,
+      title,
+      href,
+      coverUrl: imgSrc ? resolveUrl(imgSrc, baseUrl) : null,
+      releaseDate: dateMatch ? dateMatch[1] : null,
+    });
+  });
+
+  return items;
+}
+
+export function findBestJavDbCandidate(
+  candidates: JavDbSearchCandidate[],
+  targetCode: string,
+): JavDbSearchCandidate | null {
+  const targetExact = targetCode.trim().toUpperCase();
+  const targetNorm = normalizeJavDbCode(targetCode);
+  const targetFlat = targetExact.replace(/[-_\s]+/g, '');
+
+  for (const item of candidates) {
+    if (item.uid === targetExact) return item;
+  }
+  for (const item of candidates) {
+    if (item.uid.replace(/[-_\s]+/g, '') === targetFlat) return item;
+  }
+  for (const item of candidates) {
+    if (normalizeJavDbCode(item.uid) === targetNorm) return item;
+  }
+
+  return null;
+}
+
+export function parseJavDbDetailHtml(
+  html: string,
+  fallbackCode: string,
+  baseUrl: string,
+): ScrapedMetadata | null {
+  const $ = cheerio.load(html);
+
+  const currentTitle = $('h2.title .current-title').first().text().trim() || $('.current-title').first().text().trim();
+  const originTitle = $('h2.title .origin-title').first().text().trim() || $('.origin-title').first().text().trim();
+
+  let titleRaw = currentTitle || originTitle;
+  if (!titleRaw) {
+    const h2 = $('h2.title').first().clone();
+    h2.find('.meta-link, .origin-title').remove();
+    titleRaw = h2.text().replace(/\s+/g, ' ').trim();
+  }
+  if (!titleRaw) return null;
+
+  const fanartSrc =
+    $('.video-cover').first().attr('src') ||
+    $('.column-video-cover img').first().attr('src') ||
+    $('img.video-cover').first().attr('src') ||
+    null;
+  const fanartUrl = fanartSrc ? resolveUrl(fanartSrc, baseUrl) : null;
+
+  let canonicalCode = fallbackCode.trim().toUpperCase();
+  let releaseDate: string | null = null;
+  let durationSec: number | null = null;
+  let director: string | null = null;
+  let studio: string | null = null;
+  let label: string | null = null;
+  let series: string | null = null;
+  const tags: string[] = [];
+  const actors: string[] = [];
+
+  $('.movie-panel-info .panel-block').each((_, el) => {
+    const labelText = $(el).find('strong').first().text().trim();
+    const valueEl = $(el).find('.value');
+    const valueText = valueEl.text().trim();
+
+    if (/番號|番号|^ID[:：]?$/i.test(labelText)) {
+      const parsedCode = valueEl.find('span').first().text().trim() || valueText.split(/\s+/)[0]?.trim();
+      if (parsedCode) canonicalCode = parsedCode.toUpperCase();
+    } else if (/日期|Released Date/i.test(labelText)) {
+      const m = valueText.match(/(\d{4}-\d{2}-\d{2})/);
+      if (m) releaseDate = m[1];
+    } else if (/時長|时长|Duration/i.test(labelText)) {
+      const m = valueText.match(/(\d+)/);
+      if (m) durationSec = Number.parseInt(m[1], 10) * 60;
+    } else if (/導演|导演|Director/i.test(labelText)) {
+      director = valueEl.find('a').first().text().trim() || null;
+    } else if (/片商|Maker/i.test(labelText)) {
+      studio = valueEl.find('a').first().text().trim() || null;
+    } else if (/發行|发行|Publisher/i.test(labelText)) {
+      label = valueEl.find('a').first().text().trim() || null;
+    } else if (/系列|Series/i.test(labelText)) {
+      series = valueEl.find('a').first().text().trim() || null;
+    } else if (/類別|类别|Tags/i.test(labelText)) {
+      valueEl.find('a').each((__, a) => {
+        const t = $(a).text().trim();
+        if (t && !tags.includes(t)) tags.push(t);
+      });
+    } else if (/演員|演员|Actor/i.test(labelText)) {
+      // Prefer female actresses (class="actor-female" or adjacent .symbol.female) so male actors don't pollute the actress wall
+      const femaleActors: string[] = [];
+      const allActors: string[] = [];
+
+      valueEl.find('a').each((__, a) => {
+        const $a = $(a);
+        const name = $a.text().trim();
+        if (!name || name === 'N/A') return;
+        if (!allActors.includes(name)) allActors.push(name);
+
+        const isFemaleClass = $a.hasClass('actor-female');
+        const nextSym = $a.next('strong.symbol');
+        const isFemaleSymbol = nextSym.length > 0 && (nextSym.hasClass('female') || nextSym.text().includes('♀'));
+        if ((isFemaleClass || isFemaleSymbol) && !femaleActors.includes(name)) {
+          femaleActors.push(name);
+        }
+      });
+
+      const chosen = femaleActors.length > 0 ? femaleActors : allActors;
+      for (const name of chosen) {
+        if (!actors.includes(name)) actors.push(name);
+      }
+    }
+  });
+
+  const extrafanartUrls: string[] = [];
+  $('.preview-images a.tile-item').each((_, el) => {
+    const $el = $(el);
+    if ($el.hasClass('preview-video')) return;
+    const href = $el.attr('href')?.trim();
+    if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+    const resolved = resolveUrl(href, baseUrl);
+    if (resolved && !extrafanartUrls.includes(resolved)) {
+      extrafanartUrls.push(resolved);
+    }
+  });
+
+  const cleanTitle =
+    titleRaw.replace(new RegExp(`^${escapeRegExp(canonicalCode)}\\s*`, 'i'), '').trim() || titleRaw;
+  const finalReleaseDate = releaseDate as string | null;
+  const year = finalReleaseDate ? Number.parseInt(finalReleaseDate.slice(0, 4), 10) : null;
+
+  return {
+    source: 'javdb',
+    code: canonicalCode,
+    title: cleanTitle,
+    originalTitle: originTitle || cleanTitle,
+    studio,
+    label,
+    series,
+    director,
+    releaseDate: finalReleaseDate,
+    year: year && Number.isFinite(year) ? year : null,
+    durationSec,
+    posterUrl: fanartUrl,
+    fanartUrl,
+    extrafanartUrls: extrafanartUrls.slice(0, 12),
+    actors,
+    tags,
+    referer: `${baseUrl}/`,
+  };
+}
+
 export class JavDbProvider implements ScraperProvider {
   readonly id = 'javdb';
   readonly name = 'JavDB';
 
-  async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
+  async searchCandidates(query: string, ctx: ScraperContext): Promise<JavDbSearchCandidate[]> {
     const baseUrl = (ctx.javdbBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
-    const normalized = code.trim().toUpperCase();
-    const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(normalized)}&f=all`;
     const fetcher = ctx.javdbFetchText ?? fetchText;
     const useElectronSession = Boolean(ctx.javdbFetchText);
-    const blockedHint = useElectronSession
-      ? 'JavDB 触发访问限制或登录已过期，请在「设置 / 刮削中心」点击「打开 JavDB 登录窗口」手动完成后重试'
-      : 'JavDB 触发访问限制，请在 Electron 桌面端打开 JavDB 登录窗口后重试';
-
-    const userCookie = ctx.javdbCookie?.trim() || '';
-    const cookieHeader = userCookie
-      ? [
-          userCookie,
-          /\bover18=/i.test(userCookie) ? '' : 'over18=1',
-          /\blocale=/i.test(userCookie) ? '' : 'locale=zh',
-        ]
-          .filter(Boolean)
-          .join('; ')
-      : 'over18=1; locale=zh';
+    const cookieHeader = buildCookieHeader(ctx.javdbCookie);
 
     const searchHeaders: Record<string, string> = { Referer: `${baseUrl}/` };
-    if (!useElectronSession || userCookie) {
+    if (!useElectronSession || ctx.javdbCookie?.trim()) {
       searchHeaders.Cookie = cookieHeader;
     }
 
+    const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(query.trim())}&f=all`;
     const searchRes = await fetcher(searchUrl, {
       proxyEnabled: ctx.proxyEnabled,
       proxyUrl: ctx.proxyUrl,
       headers: searchHeaders,
     });
 
-    if (looksLikeAntiBotPage(searchRes.status, searchRes.body)) {
-      throw new Error(blockedHint);
-    }
-    if (searchRes.status !== 200) return null;
+    const blockReason = detectJavDbBlockReason(searchRes.status, searchRes.body, useElectronSession);
+    if (blockReason) throw new Error(blockReason);
+    if (searchRes.status !== 200) return [];
 
-    const $search = cheerio.load(searchRes.body);
-    let detailHref: string | null = null;
-    $search('.movie-list .item a.box').each((_, el) => {
-      if (detailHref) return;
-      const uid = $search(el).find('.video-title strong').first().text().trim().toUpperCase();
-      if (uid === normalized || uid.replace(/-/g, '') === normalized.replace(/-/g, '')) {
-        detailHref = $search(el).attr('href') || null;
+    return parseJavDbSearchHtml(searchRes.body, baseUrl);
+  }
+
+  async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
+    const baseUrl = (ctx.javdbBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    const trimmed = code.trim();
+    const fetcher = ctx.javdbFetchText ?? fetchText;
+    const useElectronSession = Boolean(ctx.javdbFetchText);
+    const cookieHeader = buildCookieHeader(ctx.javdbCookie);
+
+    const baseHeaders: Record<string, string> = { Referer: `${baseUrl}/` };
+    if (!useElectronSession || ctx.javdbCookie?.trim()) {
+      baseHeaders.Cookie = cookieHeader;
+    }
+
+    let detailUrl: string | null = null;
+    let refererUrl = `${baseUrl}/`;
+    let fallbackCode = trimmed.toUpperCase();
+
+    // Support passing a direct JavDB detail URL or /v/xxxxx path
+    const directMatch = trimmed.match(/^(?:https?:\/\/[^/]+)?(\/v\/[A-Za-z0-9]+)/i);
+    if (directMatch) {
+      detailUrl = `${baseUrl}${directMatch[1]}`;
+    } else {
+      const queries = buildJavDbSearchQueries(trimmed);
+      for (const q of queries) {
+        const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(q)}&f=all`;
+        const searchRes = await fetcher(searchUrl, {
+          proxyEnabled: ctx.proxyEnabled,
+          proxyUrl: ctx.proxyUrl,
+          headers: baseHeaders,
+        });
+
+        const blockReason = detectJavDbBlockReason(searchRes.status, searchRes.body, useElectronSession);
+        if (blockReason) throw new Error(blockReason);
+        if (searchRes.status !== 200) continue;
+
+        const candidates = parseJavDbSearchHtml(searchRes.body, baseUrl);
+        const matched = findBestJavDbCandidate(candidates, trimmed);
+        if (matched) {
+          detailUrl = new URL(matched.href, baseUrl).toString();
+          refererUrl = searchUrl;
+          if (matched.uid) fallbackCode = matched.uid;
+          break;
+        }
       }
-    });
-
-    if (!detailHref) return null;
-    const detailUrl = new URL(detailHref, baseUrl).toString();
-
-    const detailHeaders: Record<string, string> = { Referer: searchUrl };
-    if (!useElectronSession || userCookie) {
-      detailHeaders.Cookie = cookieHeader;
     }
 
+    if (!detailUrl) return null;
+
+    const detailHeaders: Record<string, string> = { ...baseHeaders, Referer: refererUrl };
     const detailRes = await fetcher(detailUrl, {
       proxyEnabled: ctx.proxyEnabled,
       proxyUrl: ctx.proxyUrl,
       headers: detailHeaders,
     });
 
-    if (looksLikeAntiBotPage(detailRes.status, detailRes.body)) {
-      throw new Error(blockedHint);
-    }
+    const detailBlockReason = detectJavDbBlockReason(detailRes.status, detailRes.body, useElectronSession);
+    if (detailBlockReason) throw new Error(detailBlockReason);
     if (detailRes.status !== 200) return null;
 
-    const $ = cheerio.load(detailRes.body);
-    const titleRaw = $('.current-title').first().text().trim() || $('h2.title').first().text().trim();
-    if (!titleRaw) return null;
-
-    const fanartUrl = $('.video-cover').first().attr('src') || $('.column-video-cover img').first().attr('src') || null;
-
-    let releaseDate: string | null = null;
-    let durationSec: number | null = null;
-    let director: string | null = null;
-    let studio: string | null = null;
-    let label: string | null = null;
-    let series: string | null = null;
-    const tags: string[] = [];
-    const actors: string[] = [];
-
-    $('.movie-panel-info .panel-block').each((_, el) => {
-      const labelText = $(el).find('strong').first().text().trim();
-      const valueEl = $(el).find('.value');
-      const valueText = valueEl.text().trim();
-
-      if (labelText.includes('日期')) {
-        const m = valueText.match(/(\d{4}-\d{2}-\d{2})/);
-        if (m) releaseDate = m[1];
-      } else if (labelText.includes('時長') || labelText.includes('时长')) {
-        const m = valueText.match(/(\d+)/);
-        if (m) durationSec = Number.parseInt(m[1], 10) * 60;
-      } else if (labelText.includes('導演') || labelText.includes('导演')) {
-        director = valueEl.find('a').first().text().trim() || null;
-      } else if (labelText.includes('片商')) {
-        studio = valueEl.find('a').first().text().trim() || null;
-      } else if (labelText.includes('發行') || labelText.includes('发行')) {
-        label = valueEl.find('a').first().text().trim() || null;
-      } else if (labelText.includes('系列')) {
-        series = valueEl.find('a').first().text().trim() || null;
-      } else if (labelText.includes('類別') || labelText.includes('类别')) {
-        valueEl.find('a').each((__, a) => {
-          const t = $(a).text().trim();
-          if (t && !tags.includes(t)) tags.push(t);
-        });
-      } else if (labelText.includes('演員') || labelText.includes('演员')) {
-        valueEl.find('a').each((__, a) => {
-          const name = $(a).text().trim();
-          if (name && !actors.includes(name)) actors.push(name);
-        });
-      }
-    });
-
-    const extrafanartUrls: string[] = [];
-    $('.preview-images a.tile-item').each((_, el) => {
-      const href = $(el).attr('href');
-      if (href && href.startsWith('http') && !extrafanartUrls.includes(href)) {
-        extrafanartUrls.push(href);
-      }
-    });
-
-    const finalReleaseDate = releaseDate as string | null;
-    const year = finalReleaseDate ? Number.parseInt(finalReleaseDate.slice(0, 4), 10) : null;
-
-    return {
-      source: this.id,
-      code: normalized,
-      title: titleRaw,
-      originalTitle: titleRaw,
-      studio,
-      label,
-      series,
-      director,
-      releaseDate,
-      year: year && Number.isFinite(year) ? year : null,
-      durationSec,
-      posterUrl: fanartUrl,
-      fanartUrl,
-      extrafanartUrls: extrafanartUrls.slice(0, 12),
-      actors,
-      tags,
-      referer: `${baseUrl}/`,
-    };
+    return parseJavDbDetailHtml(detailRes.body, fallbackCode, baseUrl);
   }
+}
+
+function buildCookieHeader(rawUserCookie?: string): string {
+  const userCookie = rawUserCookie?.trim() || '';
+  if (!userCookie) return 'over18=1; locale=zh';
+  return [
+    userCookie,
+    /\bover18=/i.test(userCookie) ? '' : 'over18=1',
+    /\blocale=/i.test(userCookie) ? '' : 'locale=zh',
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
+function resolveUrl(href: string, base: string): string {
+  if (href.startsWith('http://') || href.startsWith('https://')) return href;
+  if (href.startsWith('//')) return `https:${href}`;
+  try {
+    return new URL(href, base).toString();
+  } catch {
+    return href;
+  }
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

@@ -766,6 +766,24 @@ export function registerApiRoutes(
     });
   });
 
+  app.post<{ Body: { code?: string; provider?: string } }>(
+    '/api/scraper/preview',
+    async (request, reply) => {
+      const code = request.body?.code?.trim();
+      if (!code) return reply.code(400).send({ error: '请输入要爬取的番号或 JavDB 链接' });
+      return scraper.previewScrape(code, request.body?.provider);
+    },
+  );
+
+  app.get<{ Querystring: { q?: string } }>(
+    '/api/scraper/javdb/search',
+    async (request, reply) => {
+      const q = request.query.q?.trim();
+      if (!q) return reply.code(400).send({ error: '请输入搜索关键词或番号' });
+      return scraper.searchJavDbCandidates(q);
+    },
+  );
+
   app.get<{ Querystring: { url?: string; source?: string } }>(
     '/api/scraper/preview-image',
     async (request, reply) => {
