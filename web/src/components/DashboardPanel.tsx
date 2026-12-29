@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { api, formatBytes, mediaUrl } from '../api/client';
 import type { AnalyticsResponse } from '../types';
-import { PosterImage } from './PosterImage';
 import { StudioLogo } from './StudioLogo';
 
 interface DashboardPanelProps {
@@ -260,7 +259,6 @@ export function DashboardPanel({
           <div className="dash-actors-row">
             {data.topActors.slice(0, 10).map((a) => {
               const av = mediaUrl(a.avatarPath);
-              const fb = mediaUrl(a.samplePoster);
               return (
                 <button
                   key={a.id}
@@ -271,10 +269,8 @@ export function DashboardPanel({
                   <div className="dash-actor-avatar">
                     {av ? (
                       <img src={av} alt={a.name} loading="lazy" />
-                    ) : fb ? (
-                      <PosterImage src={fb} alt={a.name} framing="portrait" />
                     ) : (
-                      <User size={32} color="var(--text-muted)" />
+                      <User size={32} strokeWidth={1.6} color="var(--text-muted)" />
                     )}
                   </div>
                   <div className="dash-actor-meta">

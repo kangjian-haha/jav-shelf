@@ -235,6 +235,7 @@ function migrateSchema(db: DatabaseSync): void {
     (db.prepare('PRAGMA table_info(actors)').all() as { name: string }[]).map((c) => c.name),
   );
   const actorMigrations: [string, string][] = [
+    ['gender', "TEXT NOT NULL DEFAULT 'unknown'"],
     ['birthday', 'TEXT'],
     ['height_cm', 'INTEGER'],
     ['cup', 'TEXT'],
@@ -248,10 +249,31 @@ function migrateSchema(db: DatabaseSync): void {
     ['wiki_url', 'TEXT'],
     ['profile_updated_at', 'TEXT'],
   ];
+  const addedGenderColumn = !actorCols.has('gender');
   for (const [col, type] of actorMigrations) {
     if (!actorCols.has(col)) {
       db.exec(`ALTER TABLE actors ADD COLUMN ${col} ${type};`);
     }
+  }
+  if (addedGenderColumn) {
+    db.exec(`
+      UPDATE actors
+      SET gender = 'female'
+      WHERE gender = 'unknown'
+        AND (
+          cup IS NOT NULL
+          OR measurements IS NOT NULL
+          OR javbus_url IS NOT NULL
+          OR avatar_path IS NOT NULL
+          OR EXISTS (
+            SELECT 1
+            FROM movie_actors ma
+            JOIN movies m ON m.id = ma.movie_id
+            WHERE ma.actor_id = actors.id
+              AND m.scrape_source IN ('javbus', 'userscript-javbus')
+          )
+        );
+    `);
   }
 
   // Backfill is_ltx and newly recognized uncensored/restored markers for existing movies

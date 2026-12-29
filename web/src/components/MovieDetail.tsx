@@ -636,19 +636,19 @@ export function MovieDetail({
                   (sourcePageUrl ? (
                     <button
                       type="button"
-                      className="badge badge-part detail-source-link"
+                      className="detail-source-link"
                       onClick={() => openExternalUrl(sourcePageUrl)}
                       title={`打开来源网页：${sourcePageUrl}`}
                     >
-                      <SourceBadge source={movie.scrapeSource} prefix="来源：" height={14} />
+                      <SourceBadge source={movie.scrapeSource} prefix="来源" height={13} className="" />
                       <ExternalLink size={11} className="detail-source-link-icon" />
                     </button>
                   ) : (
                     <SourceBadge
                       source={movie.scrapeSource}
-                      prefix="来源："
-                      height={14}
-                      className="badge badge-part"
+                      prefix="来源"
+                      height={13}
+                      className="detail-source-pill"
                     />
                   ))}
               </div>

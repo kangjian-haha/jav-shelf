@@ -1,3 +1,5 @@
+export type ActorGender = 'female' | 'male' | 'unknown';
+
 export interface ScrapedMetadata {
   source: string;
   sourceUrl?: string | null;
@@ -18,6 +20,7 @@ export interface ScrapedMetadata {
   fanartUrl?: string | null;
   extrafanartUrls: string[];
   actors: string[];
+  actorGenders?: Record<string, ActorGender>;
   actorAvatars?: Record<string, string>;
   tags: string[];
   referer?: string;

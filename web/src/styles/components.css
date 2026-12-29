@@ -1211,8 +1211,9 @@
 }
 
 .actor-thumb {
+  position: relative;
   aspect-ratio: 1 / 1;
-  background: linear-gradient(145deg, #212530, #13151b);
+  background: var(--bg-elevated);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -1223,6 +1224,143 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.actor-avatar-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--text-muted) 14%, var(--bg-elevated)), var(--bg-elevated));
+  color: color-mix(in srgb, var(--text-muted) 82%, transparent);
+}
+
+.actor-avatar-placeholder.female {
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--accent) 16%, var(--bg-elevated)), var(--bg-elevated));
+  color: color-mix(in srgb, var(--accent) 68%, var(--text-muted));
+}
+
+.actor-avatar-placeholder.male {
+  background: radial-gradient(circle at 50% 35%, rgba(59, 130, 246, 0.16), var(--bg-elevated));
+  color: color-mix(in srgb, #60a5fa 72%, var(--text-muted));
+}
+
+.actor-gender-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.actor-gender-badge.female {
+  background: rgba(244, 114, 182, 0.22);
+  color: #f472b6;
+  border-color: rgba(244, 114, 182, 0.45);
+}
+
+.actor-gender-badge.male {
+  background: rgba(59, 130, 246, 0.22);
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+.actor-gender-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.actor-gender-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.actor-gender-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.actor-gender-tab:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.actor-gender-tab.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
+.actor-gender-tab-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  color: var(--text-muted);
+}
+
+.actor-gender-tab.active .actor-gender-tab-count {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+
+.actor-detail-gender-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.actor-detail-gender-btn.female {
+  background: rgba(244, 114, 182, 0.14);
+  border-color: rgba(244, 114, 182, 0.38);
+  color: #f472b6;
+}
+
+.actor-detail-gender-btn.male {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.38);
+  color: #60a5fa;
+}
+
+.actor-detail-gender-btn:hover {
+  filter: brightness(1.08);
 }
 
 .actor-filter-banner {
@@ -3781,29 +3919,52 @@
   opacity: 0.92;
 }
 
-.detail-source-link {
+.source-pill-prefix {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  line-height: 1;
+}
+
+.detail-source-link,
+.detail-source-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.detail-source-link {
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
 }
 
 .detail-source-link:hover {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, rgba(15, 18, 28, 0.9));
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border-default));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 18%, transparent);
   transform: translateY(-1px);
 }
 
 .detail-source-link-icon {
-  opacity: 0.7;
+  opacity: 0.65;
   flex-shrink: 0;
-  transition: opacity 0.15s ease, color 0.15s ease;
+  color: var(--text-muted);
+  transition: opacity 0.16s ease, color 0.16s ease, transform 0.16s ease;
 }
 
 .detail-source-link:hover .detail-source-link-icon {
   opacity: 1;
   color: var(--accent);
+  transform: translate(1px, -1px);
 }
 
 /* Studio Detail Page (Unified Cinematic Hero + Integrated JAV Shelf Actor Portrait Cards) */

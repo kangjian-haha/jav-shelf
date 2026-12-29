@@ -2,6 +2,7 @@ import type {
   ActorAvatarCandidate,
   ActorAvatarSyncStatus,
   ActorDetailResponse,
+  ActorGender,
   ActorRecord,
   AnalyticsResponse,
   AppSettings,
@@ -339,8 +340,13 @@ export const api = {
 
   getScanProgress: () => request<ScanProgress>('/api/scan/progress'),
 
-  listActors: (search?: string) =>
-    request<ActorRecord[]>(`/api/actors${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  listActors: (search?: string, gender?: 'all' | ActorGender) => {
+    const qs = new URLSearchParams();
+    if (search?.trim()) qs.set('search', search.trim());
+    if (gender && gender !== 'all') qs.set('gender', gender);
+    const q = qs.toString();
+    return request<ActorRecord[]>(`/api/actors${q ? `?${q}` : ''}`);
+  },
 
   getActorDetail: (id: string) =>
     request<ActorDetailResponse>(`/api/actors/${id}`),
@@ -374,6 +380,7 @@ export const api = {
     id: string,
     patch: {
       name?: string;
+      gender?: ActorGender;
       aliases?: string[];
       birthday?: string | null;
       heightCm?: number | null;

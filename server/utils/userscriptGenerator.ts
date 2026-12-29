@@ -574,7 +574,7 @@ ${matchLines.join('\n')}
 
   function isPlaceholderText(text) {
     const t = String(text || '').trim();
-    return !t || /^(-|n\\/a|暂无|無|无|未知)$/i.test(t);
+    return !t || /^(-|n\\/a|暂无|暫無|無|无|未知)$/i.test(t);
   }
 
   function extractJavDbDetailMetadata(fallbackCode) {
@@ -592,6 +592,7 @@ ${matchLines.join('\n')}
     let series = null;
     const genres = [];
     const actors = [];
+    const actorGenders = {};
 
     const blocks = panel.querySelectorAll('.panel-block');
     blocks.forEach((block) => {
@@ -601,14 +602,19 @@ ${matchLines.join('\n')}
       const key = strong.textContent.replace(/[:：\\s]+/g, '');
       const rawVal = valEl.textContent.replace(/\\s+/g, ' ').trim();
 
-      if (/番號|番号|ID/i.test(key)) {
+      const pickLinkOrText = () => {
+        const txt = valEl.querySelector('a')?.textContent?.replace(/\\s+/g, ' ').trim() || rawVal;
+        return isPlaceholderText(txt) ? null : txt;
+      };
+
+      if (/番號|番号|^ID$/i.test(key)) {
         const copyBtn = block.querySelector('[data-clipboard-text]');
-        const candidate = copyBtn?.getAttribute('data-clipboard-text') || rawVal;
+        const candidate = copyBtn?.getAttribute('data-clipboard-text') || valEl.querySelector('span')?.textContent?.trim() || rawVal;
         code = extractCodeFromText(candidate) || normalizeCode(candidate) || code;
-      } else if (/日期/i.test(key)) {
+      } else if (/日期|ReleasedDate/i.test(key)) {
         const dm = rawVal.match(/\\d{4}-\\d{2}-\\d{2}/);
         if (dm) releaseDate = dm[0];
-      } else if (/時長|时长/i.test(key)) {
+      } else if (/時長|时长|Duration/i.test(key)) {
         durationSec = parseMinutesToSec(rawVal);
       } else if (/評分|评分|Rating/i.test(key)) {
         const sm = rawVal.match(/(\\d(?:\\.\\d{1,2})?)\\s*(?:分|,|，|\\/|\\s|$)/);
@@ -618,53 +624,86 @@ ${matchLines.join('\n')}
             communityRating = Math.round(r * 100) / 100;
           }
         }
-        const cm = rawVal.match(/(?:由|by)\\s*(\\d[\\d,]*)\\s*(?:人|users?|votes?|評|评)/i);
+        const cm =
+          rawVal.match(/(?:由|by)\\s*(\\d[\\d,]*)\\s*(?:人|users?|votes?|評|评)/i) ||
+          rawVal.match(/(\\d[\\d,]*)\\s*(?:人評價|人评价|users?)/i);
         if (cm) {
           const cnt = parseInt(cm[1].replace(/,/g, ''), 10);
           if (Number.isFinite(cnt) && cnt > 0) communityRatingCount = cnt;
         }
-      } else if (/導演|导演/i.test(key)) {
-        const txt = valEl.querySelector('a')?.textContent?.trim() || rawVal;
-        if (!isPlaceholderText(txt)) director = txt;
-      } else if (/片商|製作|制作/i.test(key)) {
-        const txt = valEl.querySelector('a')?.textContent?.trim() || rawVal;
-        if (!isPlaceholderText(txt)) studio = txt;
-      } else if (/發行|发行/i.test(key)) {
-        const txt = valEl.querySelector('a')?.textContent?.trim() || rawVal;
-        if (!isPlaceholderText(txt)) label = txt;
-      } else if (/系列/i.test(key)) {
-        const txt = valEl.querySelector('a')?.textContent?.trim() || rawVal;
-        if (!isPlaceholderText(txt)) series = txt;
-      } else if (/類別|类别|標籤|标签/i.test(key)) {
+      } else if (/導演|导演|Director/i.test(key)) {
+        director = pickLinkOrText();
+      } else if (/片商|製作|制作|賣家|卖家|Maker|Studio/i.test(key)) {
+        studio = pickLinkOrText();
+      } else if (/發行|发行|Publisher|Label/i.test(key)) {
+        label = pickLinkOrText();
+      } else if (/系列|Series/i.test(key)) {
+        series = pickLinkOrText();
+      } else if (/類別|类别|標籤|标签|Tags/i.test(key)) {
         valEl.querySelectorAll('a').forEach((a) => {
           const g = a.textContent.replace(/\\s+/g, ' ').trim();
-          if (g && !genres.includes(g)) genres.push(g);
+          if (g && !isPlaceholderText(g) && !genres.includes(g)) genres.push(g);
         });
-      } else if (/演員|演员/i.test(key)) {
-        const allActors = [];
-        const femaleOrNeutral = [];
+      } else if (/演員|演员|Actor/i.test(key)) {
+        const femaleActors = [];
+        const unknownActors = [];
+        const maleActors = [];
+        const seen = new Set();
+
         valEl.querySelectorAll('a').forEach((a) => {
           const name = a.textContent.replace(/[♀♂\\s]+/g, ' ').trim();
           if (!name || isPlaceholderText(name)) return;
-          allActors.push(name);
           const next = a.nextElementSibling;
+          const nextText = next?.textContent || '';
+          const isFemale =
+            a.classList.contains('actor-female') ||
+            (next && (next.classList.contains('female') || /♀/.test(nextText)));
           const isMale =
-            next &&
-            (next.classList.contains('male') || /♂/.test(next.textContent || ''));
-          if (!isMale) femaleOrNeutral.push(name);
+            !isFemale &&
+            (a.classList.contains('actor-male') ||
+              (next && (next.classList.contains('male') || /♂/.test(nextText))));
+          const gender = isFemale ? 'female' : isMale ? 'male' : 'unknown';
+
+          if (!actorGenders[name] || (actorGenders[name] === 'unknown' && gender !== 'unknown')) {
+            actorGenders[name] = gender;
+          }
+          if (seen.has(name)) return;
+          seen.add(name);
+          if (gender === 'female') femaleActors.push(name);
+          else if (gender === 'male') maleActors.push(name);
+          else unknownActors.push(name);
         });
-        const picked = femaleOrNeutral.length > 0 ? femaleOrNeutral : allActors;
-        for (const name of picked) {
+
+        for (const name of [...femaleActors, ...unknownActors, ...maleActors]) {
           if (!actors.includes(name)) actors.push(name);
         }
       }
     });
 
-    const titleNode =
+    const currentTitleNode =
       document.querySelector('.title.is-4 .current-title') ||
-      document.querySelector('.title.is-4') ||
-      document.querySelector('h2.title');
-    const title = cleanTitle(titleNode?.textContent || document.title, code);
+      document.querySelector('h2.title .current-title') ||
+      document.querySelector('.current-title');
+    const originTitleNode =
+      document.querySelector('.title.is-4 .origin-title') ||
+      document.querySelector('h2.title .origin-title') ||
+      document.querySelector('.origin-title');
+
+    let rawTitle = currentTitleNode?.textContent?.trim() || originTitleNode?.textContent?.trim() || '';
+    if (!rawTitle) {
+      const h2 = document.querySelector('.title.is-4') || document.querySelector('h2.title');
+      if (h2) {
+        const clone = h2.cloneNode(true);
+        clone.querySelectorAll('.meta-link, .origin-title').forEach((n) => n.remove());
+        rawTitle = clone.textContent || '';
+      } else {
+        rawTitle = document.title;
+      }
+    }
+    const title = cleanTitle(rawTitle, code);
+    const originalTitle = originTitleNode?.textContent?.trim()
+      ? cleanTitle(originTitleNode.textContent, code)
+      : title;
 
     const coverImg =
       document.querySelector('.column-video-cover img.video-cover') ||
@@ -673,13 +712,14 @@ ${matchLines.join('\n')}
     const coverLink = coverImg?.closest('a[href]');
     const coverHref = coverLink?.getAttribute('href');
     const coverUrl =
-      (coverHref && /\\.(jpe?g|png|webp)(\\?|$)/i.test(coverHref) ? resolveUrl(coverHref) : null) ||
+      (coverHref && /\\.(jpe?g|png|webp|gif)(\\?|$)/i.test(coverHref) ? resolveUrl(coverHref) : null) ||
       resolveUrl(coverImg?.getAttribute('src') || coverImg?.getAttribute('data-src'));
 
     const stillsUrls = [];
     document.querySelectorAll('.preview-images a.tile-item').forEach((a) => {
+      if (a.classList.contains('preview-video')) return;
       const href = a.getAttribute('href') || '';
-      if (!href || href.startsWith('#') || /\\.(mp4|m3u8|webm)(\\?|$)/i.test(href)) return;
+      if (!href || href.startsWith('#') || href.startsWith('javascript:') || /\\.(mp4|m3u8|webm)(\\?|$)/i.test(href)) return;
       const img = a.querySelector('img');
       const fullUrl =
         (/\\.(jpe?g|png|webp|gif)(\\?|$)/i.test(href) ? resolveUrl(href) : null) ||
@@ -693,6 +733,7 @@ ${matchLines.join('\n')}
       source: 'userscript-javdb',
       code: code || fallbackCode,
       title,
+      originalTitle,
       releaseDate,
       durationSec,
       communityRating,
@@ -702,6 +743,7 @@ ${matchLines.join('\n')}
       label,
       series,
       actors,
+      actorGenders,
       genres,
       coverUrl,
       stillsUrls: stillsUrls.slice(0, MAX_STILLS),
@@ -786,10 +828,16 @@ ${matchLines.join('\n')}
       }
     });
 
+    const actorGenders = {};
+    for (const name of actors) {
+      actorGenders[name] = 'female';
+    }
+
     return {
       source: 'userscript-javbus',
       code: code || fallbackCode,
       title,
+      originalTitle: h3?.textContent?.trim() || title,
       releaseDate,
       durationSec,
       communityRating,
@@ -799,6 +847,7 @@ ${matchLines.join('\n')}
       label,
       series,
       actors,
+      actorGenders,
       genres,
       coverUrl,
       stillsUrls: stillsUrls.slice(0, MAX_STILLS),
@@ -866,6 +915,7 @@ ${matchLines.join('\n')}
           metadata: {
             code: meta.code,
             title: meta.title,
+            originalTitle: meta.originalTitle ?? null,
             releaseDate: meta.releaseDate,
             durationSec: meta.durationSec,
             communityRating: meta.communityRating ?? null,
@@ -875,6 +925,7 @@ ${matchLines.join('\n')}
             label: meta.label,
             series: meta.series,
             actors: meta.actors,
+            actorGenders: meta.actorGenders,
             genres: meta.genres,
             coverUrl: meta.coverUrl,
             stillsUrls: meta.stillsUrls,

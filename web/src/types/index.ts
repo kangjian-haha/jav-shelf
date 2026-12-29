@@ -60,9 +60,12 @@ export interface TagRecord {
   movieCount?: number;
 }
 
+export type ActorGender = 'female' | 'male' | 'unknown';
+
 export interface ActorRecord {
   id: string;
   name: string;
+  gender: ActorGender;
   aliases: string[];
   avatarPath: string | null;
   movieCount: number;
@@ -163,7 +166,7 @@ export interface MovieSummary {
   notes: string;
   addedAt: string;
   updatedAt: string;
-  actors: { id: string; name: string; avatarPath: string | null }[];
+  actors: { id: string; name: string; gender?: ActorGender; avatarPath: string | null }[];
   tags: TagRecord[];
   files: MovieFileRecord[];
 }
@@ -431,6 +434,7 @@ export interface ScrapedMetadataPreview {
   fanartUrl?: string | null;
   extrafanartUrls: string[];
   actors: string[];
+  actorGenders?: Record<string, ActorGender>;
   actorAvatars?: Record<string, string>;
   tags: string[];
   referer?: string;

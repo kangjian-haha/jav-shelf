@@ -133,10 +133,11 @@ interface SourceBadgeProps {
 
 export function SourceBadge({ source, prefix, height = 14, className = 'badge badge-part' }: SourceBadgeProps) {
   const info = parseScraperSourceInfo(source);
+  const cls = className ? `${className} source-pill-inline` : 'source-pill-inline';
   return (
-    <span className={`${className} source-pill-inline`}>
-      {prefix && <span>{prefix}</span>}
-      {info.kind === 'userscript' && info.site && <span>油猴 ·</span>}
+    <span className={cls}>
+      {prefix && <span className="source-pill-prefix">{prefix}</span>}
+      {info.kind === 'userscript' && info.site && <span className="source-pill-prefix">油猴 ·</span>}
       <SourceLogoIcon source={source} size={height} />
       {!info.hasWordmark && <span>{info.label}</span>}
     </span>

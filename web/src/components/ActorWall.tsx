@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, RefreshCw, Search, User } from 'lucide-react';
 import { api, mediaUrl } from '../api/client';
 import type { ActorAvatarSyncStatus, ActorRecord } from '../types';
-import { PosterImage } from './PosterImage';
+
+type ActorGenderFilter = 'female' | 'male' | 'all';
 
 interface ActorWallProps {
   onSelectActor: (actor: { id: string; name: string; avatarPath: string | null }) => void;
@@ -12,6 +13,7 @@ interface ActorWallProps {
 export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
   const [actors, setActors] = useState<ActorRecord[]>([]);
   const [search, setSearch] = useState('');
+  const [genderFilter, setGenderFilter] = useState<ActorGenderFilter>('female');
   const [loading, setLoading] = useState(true);
   const [syncStatus, setSyncStatus] = useState<ActorAvatarSyncStatus | null>(null);
   const [avatarBust, setAvatarBust] = useState(0);
@@ -86,8 +88,27 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
     }
   };
 
-  const withAvatarCount = actors.filter((a) => Boolean(a.avatarPath)).length;
+  const genderCounts = useMemo(() => {
+    let female = 0;
+    let male = 0;
+    for (const a of actors) {
+      if (a.gender === 'female') female++;
+      else if (a.gender === 'male') male++;
+    }
+    return { all: actors.length, female, male };
+  }, [actors]);
+
+  const visibleActors = useMemo(() => {
+    if (genderFilter === 'all') return actors;
+    return actors.filter((a) => a.gender === genderFilter);
+  }, [actors, genderFilter]);
+
+  const withAvatarCount = visibleActors.filter((a) => Boolean(a.avatarPath)).length;
+  const totalWithAvatarCount = actors.filter((a) => Boolean(a.avatarPath)).length;
   const isSyncing = Boolean(syncStatus?.running);
+
+  const filterLabel =
+    genderFilter === 'female' ? '女演员' : genderFilter === 'male' ? '男演员' : '全部演员';
 
   return (
     <div>
@@ -97,14 +118,14 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 12,
-          marginBottom: 20,
+          marginBottom: 16,
           flexWrap: 'wrap',
         }}
       >
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>演员墙</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-            共收录 {actors.length} 位演员（已有高清头像 {withAvatarCount} 位），点击任意演员查看名下影片
+            当前显示 {visibleActors.length} 位{filterLabel}（已有头像 {withAvatarCount} 位，共收录 {actors.length} 位演员），点击任意演员查看名下影片
           </div>
         </div>
 
@@ -113,7 +134,7 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
             className="btn btn-primary btn-sm"
             disabled={isSyncing || actors.length === 0}
             onClick={() => void handleSyncAvatars(false)}
-            title="从 GitHub gfriends/gfriends 开源头像库自动匹配缺失的演员头像"
+            title="从 GitHub gfriends/gfriends 开源头像库自动匹配缺失的女优头像"
           >
             {isSyncing ? <RefreshCw size={14} className="spin" /> : <Download size={14} />}
             {isSyncing
@@ -123,11 +144,11 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
               : '获取演员头像'}
           </button>
 
-          {withAvatarCount > 0 && !isSyncing && (
+          {totalWithAvatarCount > 0 && !isSyncing && (
             <button
               className="btn btn-secondary btn-sm"
               onClick={() => void handleSyncAvatars(true)}
-              title="重新拉取 Gfriends 最新索引并刷新所有演员头像"
+              title="重新拉取 Gfriends 最新索引并刷新所有女优头像"
             >
               <RefreshCw size={14} />
               刷新全部头像
@@ -143,6 +164,31 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
               placeholder="搜索演员姓名或曾用名..."
             />
           </div>
+        </div>
+      </div>
+
+      {/* Gender Filter Segmented Control */}
+      <div className="actor-gender-bar">
+        <div className="actor-gender-tabs" role="tablist" aria-label="按性别筛选演员">
+          {(
+            [
+              { id: 'female', label: '女演员', count: genderCounts.female },
+              { id: 'male', label: '男演员', count: genderCounts.male },
+              { id: 'all', label: '全部演员', count: genderCounts.all },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={genderFilter === tab.id}
+              className={`actor-gender-tab ${genderFilter === tab.id ? 'active' : ''}`}
+              onClick={() => setGenderFilter(tab.id)}
+            >
+              <span>{tab.label}</span>
+              <span className="actor-gender-tab-count mono">{tab.count}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -163,18 +209,33 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
 
       {loading ? (
         <div style={{ color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>加载演员列表中...</div>
-      ) : actors.length === 0 ? (
+      ) : visibleActors.length === 0 ? (
         <div className="empty-state">
           <User size={34} color="var(--text-muted)" />
-          <h2>还没有演员记录</h2>
-          <p>扫描影片并完成在线刮削（或导入本地 .nfo）后，演员会自动汇总到这里。</p>
+          <h2>{actors.length === 0 ? '还没有演员记录' : `当前没有匹配的${filterLabel}`}</h2>
+          <p>
+            {actors.length === 0
+              ? '扫描影片并完成在线刮削（或导入本地 .nfo）后，演员会自动汇总到这里。'
+              : `已收录的 ${actors.length} 位演员中暂无归类为「${filterLabel}」的记录，可切换到「全部演员」查看或在演员详情页调整性别分类。`}
+          </p>
+          {actors.length > 0 && genderFilter !== 'all' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ marginTop: 10 }}
+              onClick={() => setGenderFilter('all')}
+            >
+              查看全部演员 ({actors.length})
+            </button>
+          )}
         </div>
       ) : (
         <div className="actor-grid">
-          {actors.map((actor) => {
+          {visibleActors.map((actor) => {
             const avatarUrl = mediaUrl(actor.avatarPath);
-            const fallbackUrl = mediaUrl(actor.samplePoster);
             const displayAvatar = avatarUrl ? (avatarBust > 0 ? `${avatarUrl}?v=${avatarBust}` : avatarUrl) : null;
+            const genderClass =
+              actor.gender === 'female' ? 'female' : actor.gender === 'male' ? 'male' : 'unknown';
 
             return (
               <div
@@ -192,10 +253,19 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
                       loading="lazy"
                       style={{ objectFit: 'cover', objectPosition: 'center 20%' }}
                     />
-                  ) : fallbackUrl ? (
-                    <PosterImage src={fallbackUrl} alt={actor.name} framing="portrait" loading="lazy" />
                   ) : (
-                    <User size={38} />
+                    <div className={`actor-avatar-placeholder ${genderClass}`} aria-hidden="true">
+                      <User size={44} strokeWidth={1.6} />
+                    </div>
+                  )}
+
+                  {genderFilter === 'all' && actor.gender !== 'unknown' && (
+                    <span
+                      className={`actor-gender-badge ${genderClass}`}
+                      title={actor.gender === 'female' ? '女演员' : '男演员'}
+                    >
+                      {actor.gender === 'female' ? '♀' : '♂'}
+                    </span>
                   )}
                 </div>
                 <div style={{ padding: '10px 12px' }}>

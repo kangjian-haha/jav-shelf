@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { AppSettings } from '../db/database.js';
-import type { LibraryRepository, MovieQueryOptions } from '../db/repository.js';
+import {
+  normalizeActorGender,
+  type ActorGender,
+  type LibraryRepository,
+  type MovieQueryOptions,
+} from '../db/repository.js';
 import type { LibraryScanner } from '../scanner/libraryScanner.js';
 import type { ScrapeQueue } from '../scraper/scrapeQueue.js';
 import type { ScrapedMetadata } from '../scraper/types.js';
@@ -716,9 +721,14 @@ export function registerApiRoutes(
 
   // ---------- Actors & Tags ----------
 
-  app.get<{ Querystring: { search?: string } }>('/api/actors', async (request) =>
-    repo.listActors(request.query.search),
-  );
+  app.get<{ Querystring: { search?: string; gender?: string } }>('/api/actors', async (request) => {
+    const rawGender = request.query.gender?.trim().toLowerCase();
+    const gender: 'all' | ActorGender | undefined =
+      rawGender === 'female' || rawGender === 'male' || rawGender === 'unknown' || rawGender === 'all'
+        ? rawGender
+        : undefined;
+    return repo.listActors(request.query.search, gender);
+  });
 
   app.get<{ Params: { id: string } }>('/api/actors/:id', async (request, reply) => {
     const actor = repo.getActor(request.params.id);
@@ -793,6 +803,7 @@ export function registerApiRoutes(
     Params: { id: string };
     Body: {
       name?: string;
+      gender?: ActorGender;
       aliases?: string[];
       birthday?: string | null;
       heightCm?: number | null;
@@ -1140,6 +1151,7 @@ export function registerApiRoutes(
       metadata?: {
         code?: string;
         title?: string;
+        originalTitle?: string | null;
         releaseDate?: string | null;
         durationSec?: number | null;
         communityRating?: number | null;
@@ -1150,6 +1162,7 @@ export function registerApiRoutes(
         director?: string | null;
         plot?: string | null;
         actors?: string[];
+        actorGenders?: Record<string, string>;
         genres?: string[];
         coverUrl?: string | null;
         posterUrl?: string | null;
@@ -1207,6 +1220,9 @@ export function registerApiRoutes(
       const title = cleanText(meta.title);
       if (title) patch.title = title;
 
+      const originalTitle = cleanText(meta.originalTitle);
+      if (originalTitle) patch.originalTitle = originalTitle;
+
       const releaseDate = cleanText(meta.releaseDate);
       if (releaseDate) {
         patch.releaseDate = releaseDate;
@@ -1258,6 +1274,16 @@ export function registerApiRoutes(
       const actors = cleanStringList(meta.actors, 30);
       if (actors && actors.length > 0) {
         patch.actors = actors;
+        if (meta.actorGenders && typeof meta.actorGenders === 'object') {
+          const cleanGenders: Record<string, ActorGender> = {};
+          for (const [k, v] of Object.entries(meta.actorGenders)) {
+            const name = k.trim();
+            if (name) cleanGenders[name] = normalizeActorGender(v);
+          }
+          if (Object.keys(cleanGenders).length > 0) {
+            patch.actorGenders = cleanGenders;
+          }
+        }
       }
 
       const genres = cleanStringList(meta.genres, 60);
@@ -1378,7 +1404,7 @@ export function registerApiRoutes(
 
       const script = generateUserscript({
         serverOrigin,
-        version: '1.2.2',
+        version: '1.2.3',
         extraDomains,
       });
 

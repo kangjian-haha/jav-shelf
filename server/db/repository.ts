@@ -105,9 +105,17 @@ export interface TagRecord {
   movieCount?: number;
 }
 
+export type ActorGender = 'female' | 'male' | 'unknown';
+
+export function normalizeActorGender(raw: unknown): ActorGender {
+  if (raw === 'female' || raw === 'male') return raw;
+  return 'unknown';
+}
+
 export interface ActorRecord {
   id: string;
   name: string;
+  gender: ActorGender;
   aliases: string[];
   avatarPath: string | null;
   movieCount: number;
@@ -128,6 +136,7 @@ export interface ActorRecord {
 
 export interface ActorProfilePatch {
   name?: string;
+  gender?: ActorGender;
   aliases?: string[];
   birthday?: string | null;
   heightCm?: number | null;
@@ -205,7 +214,7 @@ export interface MovieSummary {
   notes: string;
   addedAt: string;
   updatedAt: string;
-  actors: { id: string; name: string; avatarPath: string | null }[];
+  actors: { id: string; name: string; gender: ActorGender; avatarPath: string | null }[];
   tags: TagRecord[];
   files: MovieFileRecord[];
 }
@@ -782,6 +791,7 @@ export class LibraryRepository {
       scrapeError?: string | null;
       notes?: string;
       actors?: string[];
+      actorGenders?: Record<string, ActorGender>;
       scrapedTags?: string[];
     },
   ): MovieSummary | null {
@@ -829,7 +839,7 @@ export class LibraryRepository {
     this.db.prepare(`UPDATE movies SET ${sets.join(', ')} WHERE id = ?`).run(...params);
 
     if (patch.actors !== undefined) {
-      this.setMovieActors(movieId, patch.actors);
+      this.setMovieActors(movieId, patch.actors, patch.actorGenders);
     }
 
     if (patch.scrapedTags !== undefined) {
@@ -931,11 +941,16 @@ export class LibraryRepository {
     return out;
   }
 
-  setMovieActors(movieId: string, actorNames: string[]): void {
+  setMovieActors(
+    movieId: string,
+    actorNames: string[],
+    actorGenders?: Record<string, ActorGender>,
+  ): void {
     this.db.prepare('DELETE FROM movie_actors WHERE movie_id = ?').run(movieId);
     const insertActor = this.db.prepare(
-      'INSERT INTO actors (id, name, created_at) VALUES (?, ?, ?)',
+      'INSERT INTO actors (id, name, gender, created_at) VALUES (?, ?, ?, ?)',
     );
+    const updateGender = this.db.prepare('UPDATE actors SET gender = ? WHERE id = ?');
     const linkActor = this.db.prepare(
       'INSERT OR IGNORE INTO movie_actors (movie_id, actor_id) VALUES (?, ?)',
     );
@@ -944,10 +959,13 @@ export class LibraryRepository {
     for (const raw of actorNames) {
       const name = raw.trim();
       if (!name) continue;
+      const incomingGender = normalizeActorGender(actorGenders?.[name] ?? actorGenders?.[raw]);
       let actorId = this.findActorIdByNameOrAlias(name);
       if (!actorId) {
         actorId = crypto.randomUUID();
-        insertActor.run(actorId, name, now);
+        insertActor.run(actorId, name, incomingGender, now);
+      } else if (incomingGender !== 'unknown') {
+        updateGender.run(incomingGender, actorId);
       }
       linkActor.run(movieId, actorId);
     }
@@ -1072,18 +1090,23 @@ export class LibraryRepository {
     }));
   }
 
-  listActors(search?: string): ActorRecord[] {
+  listActors(search?: string, gender?: 'all' | ActorGender): ActorRecord[] {
     const params: string[] = [];
-    let where = '';
+    const conditions: string[] = [];
     if (search?.trim()) {
-      where = 'WHERE a.name LIKE ? OR a.aliases_json LIKE ?';
+      conditions.push('(a.name LIKE ? OR a.aliases_json LIKE ?)');
       const like = `%${search.trim()}%`;
       params.push(like, like);
     }
+    if (gender && gender !== 'all') {
+      conditions.push('a.gender = ?');
+      params.push(gender);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const rows = this.db
       .prepare(
-        `SELECT a.id, a.name, a.aliases_json, a.avatar_path,
+        `SELECT a.id, a.name, a.gender, a.aliases_json, a.avatar_path,
                 a.birthday, a.height_cm, a.cup, a.measurements, a.birthplace,
                 a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.wiki_url, a.profile_updated_at,
                 COUNT(DISTINCT ma.movie_id) AS movie_count,
@@ -1106,6 +1129,7 @@ export class LibraryRepository {
     return {
       id: String(r.id),
       name: String(r.name),
+      gender: normalizeActorGender(r.gender),
       aliases: safeJsonArray(r.aliases_json),
       avatarPath: r.avatar_path ? String(r.avatar_path) : null,
       movieCount: Number(r.movie_count ?? 0),
@@ -1128,7 +1152,7 @@ export class LibraryRepository {
   getActor(actorId: string): ActorRecord | null {
     const row = this.db
       .prepare(
-        `SELECT a.id, a.name, a.aliases_json, a.avatar_path,
+        `SELECT a.id, a.name, a.gender, a.aliases_json, a.avatar_path,
                 a.birthday, a.height_cm, a.cup, a.measurements, a.birthplace,
                 a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.wiki_url, a.profile_updated_at,
                 COUNT(DISTINCT ma.movie_id) AS movie_count,
@@ -1163,6 +1187,10 @@ export class LibraryRepository {
 
     if (patch.name !== undefined && nextName !== existing.name) {
       add('name', nextName);
+    }
+
+    if (patch.gender !== undefined) {
+      add('gender', normalizeActorGender(patch.gender));
     }
 
     if (patch.aliases !== undefined || (patch.name !== undefined && nextName !== existing.name)) {
@@ -1229,6 +1257,11 @@ export class LibraryRepository {
       return target[key];
     };
 
+    const resolvedGender: ActorGender =
+      target.gender !== 'unknown'
+        ? target.gender
+        : sources.find((s) => s.gender !== 'unknown')?.gender ?? 'unknown';
+
     let movedMoviesCount = 0;
     this.db.exec('BEGIN');
     try {
@@ -1247,7 +1280,8 @@ export class LibraryRepository {
       this.db
         .prepare(
           `UPDATE actors
-           SET aliases_json = ?,
+           SET gender = ?,
+               aliases_json = ?,
                avatar_path = ?,
                birthday = ?,
                height_cm = ?,
@@ -1263,6 +1297,7 @@ export class LibraryRepository {
            WHERE id = ?`,
         )
         .run(
+          resolvedGender,
           JSON.stringify(mergedAliases),
           firstNonEmpty('avatarPath') ?? null,
           firstNonEmpty('birthday') ?? null,
@@ -1296,16 +1331,19 @@ export class LibraryRepository {
     };
   }
 
-  getActorByName(name: string): { id: string; name: string; aliases: string[]; avatarPath: string | null } | null {
+  getActorByName(
+    name: string,
+  ): { id: string; name: string; gender: ActorGender; aliases: string[]; avatarPath: string | null } | null {
     const id = this.findActorIdByNameOrAlias(name);
     if (!id) return null;
     const row = this.db
-      .prepare('SELECT id, name, aliases_json, avatar_path FROM actors WHERE id = ?')
+      .prepare('SELECT id, name, gender, aliases_json, avatar_path FROM actors WHERE id = ?')
       .get(id) as SqlRow | undefined;
     if (!row) return null;
     return {
       id: String(row.id),
       name: String(row.name),
+      gender: normalizeActorGender(row.gender),
       aliases: safeJsonArray(row.aliases_json),
       avatarPath: row.avatar_path ? String(row.avatar_path) : null,
     };
@@ -2550,11 +2588,11 @@ export class LibraryRepository {
     const id = String(row.id);
     const actors = this.db
       .prepare(
-        `SELECT a.id, a.name, a.avatar_path
+        `SELECT a.id, a.name, a.gender, a.avatar_path
          FROM actors a
          JOIN movie_actors ma ON ma.actor_id = a.id
          WHERE ma.movie_id = ?
-         ORDER BY a.name ASC`,
+         ORDER BY CASE a.gender WHEN 'female' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, a.name ASC`,
       )
       .all(id) as SqlRow[];
 
@@ -2623,6 +2661,7 @@ export class LibraryRepository {
       actors: actors.map((a) => ({
         id: String(a.id),
         name: String(a.name),
+        gender: normalizeActorGender(a.gender),
         avatarPath: a.avatar_path ? String(a.avatar_path) : null,
       })),
       tags: tags.map((t) => ({

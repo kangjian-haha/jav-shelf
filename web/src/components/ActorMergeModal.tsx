@@ -166,7 +166,7 @@ export function ActorMergeModal({
           ) : (
             filtered.map((a) => {
               const checked = selectedIds.includes(a.id);
-              const av = mediaUrl(a.avatarPath || a.samplePoster);
+              const av = mediaUrl(a.avatarPath);
               return (
                 <button
                   key={a.id}

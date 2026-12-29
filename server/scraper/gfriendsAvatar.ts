@@ -436,7 +436,9 @@ export class GfriendsAvatarService {
 
     const allActors = this.repo.listActors();
     const idSet = Array.isArray(opts.actorIds) && opts.actorIds.length > 0 ? new Set(opts.actorIds) : null;
-    const targets = idSet ? allActors.filter((a) => idSet.has(a.id)) : allActors;
+    const targets = idSet
+      ? allActors.filter((a) => idSet.has(a.id))
+      : allActors.filter((a) => a.gender !== 'male');
 
     this.status = {
       running: true,
@@ -527,7 +529,10 @@ export class GfriendsAvatarService {
 
     const missing = actorNames
       .map((name) => this.repo.getActorByName(name))
-      .filter((a): a is NonNullable<typeof a> => a !== null && !this.hasValidLocalAvatar(a.avatarPath));
+      .filter(
+        (a): a is NonNullable<typeof a> =>
+          a !== null && a.gender !== 'male' && !this.hasValidLocalAvatar(a.avatarPath),
+      );
 
     if (missing.length === 0) return;
 

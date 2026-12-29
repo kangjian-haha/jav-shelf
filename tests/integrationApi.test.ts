@@ -76,7 +76,7 @@ describe('browser userscript integration APIs', () => {
       expect(scriptRes.statusCode).toBe(200);
       expect(scriptRes.headers['content-disposition']).toContain('jav-shelf-helper.user.js');
       expect(scriptRes.body).toContain('// ==UserScript==');
-      expect(scriptRes.body).toContain('@version      1.2.2');
+      expect(scriptRes.body).toContain('@version      1.2.3');
       expect(scriptRes.body).toContain('http://127.0.0.1:9821');
       expect(scriptRes.body).toContain('// @match        *://javdb584.com/*');
       expect(scriptRes.body).toContain('// @match        *://*.javdb584.com/*');
@@ -131,7 +131,7 @@ describe('browser userscript integration APIs', () => {
       expect(searchJson.total).toBe(1);
       expect(searchJson.items[0].id).toBe(movieAId);
 
-      // 2. Import by normalized targetCode (FC2-032 -> FC2-PPV-032) with DataURL cover & stills
+      // 2. Import by normalized targetCode (FC2-032 -> FC2-PPV-032) with DataURL cover, stills & actorGenders
       const importRes = await srv.app.inject({
         method: 'POST',
         url: '/api/integration/import-metadata',
@@ -143,13 +143,18 @@ describe('browser userscript integration APIs', () => {
           metadata: {
             code: 'FC2-032',
             title: '网页剪藏测试标题',
+            originalTitle: 'オリジナルテストタイトル',
             releaseDate: '2025-03-18',
             durationSec: 3600,
             communityRating: 4.46,
             communityRatingCount: 512,
             studio: 'FC2卖家',
             director: '测试导演',
-            actors: ['石川澪'],
+            actors: ['石川澪', 'しみけん'],
+            actorGenders: {
+              '石川澪': 'female',
+              'しみけん': 'male',
+            },
             genres: ['单体作品', '高画质'],
             coverDataUrl: SAMPLE_PNG_DATA_URL,
             stillsDataUrls: [SAMPLE_PNG_DATA_URL, SAMPLE_PNG_DATA_URL],
@@ -164,6 +169,7 @@ describe('browser userscript integration APIs', () => {
         movie: {
           id: string;
           title: string;
+          originalTitle: string | null;
           releaseDate: string;
           year: number;
           durationSec: number;
@@ -178,7 +184,7 @@ describe('browser userscript integration APIs', () => {
           fanartPath: string | null;
           posterPath: string | null;
           extrafanart: string[];
-          actors: { name: string }[];
+          actors: { id: string; name: string; gender: string }[];
           tags: { name: string; kind: string }[];
         };
       };
@@ -188,6 +194,7 @@ describe('browser userscript integration APIs', () => {
       expect(importJson.savedStillsCount).toBe(2);
       expect(importJson.movie.id).toBe(movieAId);
       expect(importJson.movie.title).toBe('网页剪藏测试标题');
+      expect(importJson.movie.originalTitle).toBe('オリジナルテストタイトル');
       expect(importJson.movie.releaseDate).toBe('2025-03-18');
       expect(importJson.movie.year).toBe(2025);
       expect(importJson.movie.durationSec).toBe(3600);
@@ -202,7 +209,23 @@ describe('browser userscript integration APIs', () => {
       expect(importJson.movie.fanartPath).toMatch(/^fanart\/.+\.png$/);
       expect(importJson.movie.posterPath).toBe(importJson.movie.fanartPath);
       expect(importJson.movie.extrafanart).toHaveLength(2);
-      expect(importJson.movie.actors.map((a) => a.name)).toEqual(['石川澪']);
+      expect(importJson.movie.actors.map((a) => ({ name: a.name, gender: a.gender }))).toEqual([
+        { name: '石川澪', gender: 'female' },
+        { name: 'しみけん', gender: 'male' },
+      ]);
+
+      // Verify /api/actors gender filtering (female / male / all) and PATCH gender update
+      const femaleActorsRes = await srv.app.inject({ method: 'GET', url: '/api/actors?gender=female' });
+      expect(femaleActorsRes.statusCode).toBe(200);
+      expect((femaleActorsRes.json() as { name: string }[]).map((a) => a.name)).toEqual(['石川澪']);
+
+      const maleActorsRes = await srv.app.inject({ method: 'GET', url: '/api/actors?gender=male' });
+      expect(maleActorsRes.statusCode).toBe(200);
+      expect((maleActorsRes.json() as { name: string }[]).map((a) => a.name)).toEqual(['しみけん']);
+
+      const allActorsRes = await srv.app.inject({ method: 'GET', url: '/api/actors?gender=all' });
+      expect(allActorsRes.statusCode).toBe(200);
+      expect(allActorsRes.json() as unknown[]).toHaveLength(2);
 
       // Custom tag preserved alongside scraped tags
       expect(importJson.movie.tags.some((t) => t.name === '必看收藏' && t.kind === 'custom')).toBe(true);

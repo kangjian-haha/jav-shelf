@@ -19,7 +19,6 @@ import { api, formatBytes, mediaUrl } from '../api/client';
 import type { MovieSummary, StudioDetailResponse } from '../types';
 import { CustomSelect } from './CustomSelect';
 import { MovieCard } from './MovieCard';
-import { PosterImage } from './PosterImage';
 import { resolveBundledStudioLogo } from './studioAssets';
 
 interface StudioDetailProps {
@@ -317,7 +316,6 @@ export function StudioDetail({
                 {actors.map((actor) => {
                   const active = selectedActorId === actor.id;
                   const avatarUrl = mediaUrl(actor.avatarPath);
-                  const fallbackPoster = mediaUrl(actor.samplePoster);
 
                   return (
                     <button
@@ -335,10 +333,8 @@ export function StudioDetail({
                             loading="lazy"
                             style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 20%' }}
                           />
-                        ) : fallbackPoster ? (
-                          <PosterImage src={fallbackPoster} alt={actor.name} framing="portrait" />
                         ) : (
-                          <User size={28} color="var(--text-muted)" />
+                          <User size={28} strokeWidth={1.6} color="var(--text-muted)" />
                         )}
                       </div>
                       <div className="studio-actor-meta">

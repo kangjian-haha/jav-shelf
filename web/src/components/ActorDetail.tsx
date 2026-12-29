@@ -19,12 +19,11 @@ import {
   X,
 } from 'lucide-react';
 import { api, formatBytes, mediaUrl } from '../api/client';
-import type { ActorDetailResponse, ActorRecord, MovieSummary } from '../types';
+import type { ActorDetailResponse, ActorGender, ActorRecord, MovieSummary } from '../types';
 import { ActorAvatarPickerModal } from './ActorAvatarPickerModal';
 import { ActorMergeModal } from './ActorMergeModal';
 import { CustomSelect } from './CustomSelect';
 import { MovieCard } from './MovieCard';
-import { PosterImage } from './PosterImage';
 import { JavDbWordmarkSvg, SiteLogo } from './SiteLogo';
 import javbusLogoUrl from '../assets/javbus-logo.png';
 
@@ -267,13 +266,29 @@ export function ActorDetail({
     }
   };
 
+  const handleCycleGender = async () => {
+    if (!actor) return;
+    const order: ActorGender[] = ['female', 'male', 'unknown'];
+    const nextGender = order[(order.indexOf(actor.gender) + 1) % order.length];
+    try {
+      const res = await api.updateActor(actor.id, { gender: nextGender });
+      if (res.ok) {
+        setDetail((prev) => (prev ? { ...prev, actor: res.actor } : prev));
+        onActorsChanged?.();
+        const label = nextGender === 'female' ? '女演员' : nextGender === 'male' ? '男演员' : '未分类';
+        onNotify(`已将「${actor.name}」性别标记为：${label}`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新演员性别失败');
+    }
+  };
+
   const heroBgUrl = useMemo(() => {
     const firstFanart = movies.find((m) => m.fanartPath)?.fanartPath;
     return mediaUrl(firstFanart || actor?.samplePoster || actor?.avatarPath);
   }, [movies, actor]);
 
   const avatarUrl = mediaUrl(actor?.avatarPath);
-  const fallbackPoster = mediaUrl(actor?.samplePoster);
   const age = calculateAge(actor?.birthday);
 
   if (loading && !detail) {
@@ -368,10 +383,10 @@ export function ActorDetail({
                 alt={actor.name}
                 style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 20%' }}
               />
-            ) : fallbackPoster ? (
-              <PosterImage src={fallbackPoster} alt={actor.name} framing="portrait" />
             ) : (
-              <User size={46} color="var(--text-muted)" />
+              <div className={`actor-avatar-placeholder ${actor.gender}`} aria-hidden="true">
+                <User size={46} strokeWidth={1.6} />
+              </div>
             )}
             <div className="actor-portrait-edit-badge">
               <Camera size={13} />
@@ -438,6 +453,14 @@ export function ActorDetail({
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                className={`actor-detail-gender-btn ${actor.gender}`}
+                onClick={() => void handleCycleGender()}
+                title="点击切换演员性别分类（女演员 / 男演员 / 未分类）"
+              >
+                {actor.gender === 'female' ? '♀ 女演员' : actor.gender === 'male' ? '♂ 男演员' : '未分类性别'}
+              </button>
               {actor.cup && <span className="badge badge-4k">{actor.cup} Cup</span>}
             </div>
 

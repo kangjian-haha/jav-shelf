@@ -127,6 +127,11 @@ export class JavBusProvider implements ScraperProvider {
     const finalReleaseDate = releaseDate as string | null;
     const year = finalReleaseDate ? Number.parseInt(finalReleaseDate.slice(0, 4), 10) : null;
 
+    const actorGenders: Record<string, 'female'> = {};
+    for (const name of actors) {
+      actorGenders[name] = 'female';
+    }
+
     return {
       source: this.id,
       sourceUrl: url,
@@ -144,6 +149,7 @@ export class JavBusProvider implements ScraperProvider {
       fanartUrl,
       extrafanartUrls: extrafanartUrls.slice(0, 12),
       actors,
+      actorGenders,
       actorAvatars,
       tags,
       referer: `${baseUrl}/`,
