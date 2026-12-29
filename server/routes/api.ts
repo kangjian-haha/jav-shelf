@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -122,6 +123,127 @@ export function registerApiRoutes(
     return { ok: true };
   });
 
+  app.post<{ Params: { id: string }; Body: { newRootPath?: string } }>(
+    '/api/drives/:id/relocate/preview',
+    async (request, reply) => {
+      const drive = repo.getDrive(request.params.id);
+      if (!drive) return reply.code(404).send({ error: '硬盘目录不存在' });
+
+      const newRootPath = request.body?.newRootPath?.trim();
+      if (!newRootPath) {
+        return reply.code(400).send({ error: '请选择或输入新的文件夹路径' });
+      }
+      if (!fs.existsSync(newRootPath) || !fs.statSync(newRootPath).isDirectory()) {
+        return reply.code(400).send({ error: `目标文件夹不存在或无法访问: ${newRootPath}` });
+      }
+
+      const conflict = repo.findDriveByRootPath(newRootPath, drive.id);
+      if (conflict) {
+        return reply.code(409).send({
+          error: `目标路径已被另一个目录「${conflict.name}」使用，请先移除或选择其他路径`,
+        });
+      }
+
+      const files = repo.getDriveRelativeFilePaths(drive.id);
+      const movieIds = new Set<string>();
+      let matchedFiles = 0;
+      const sampleMissing: string[] = [];
+
+      for (const f of files) {
+        movieIds.add(f.movieId);
+        const abs = path.join(newRootPath, f.relativePath);
+        if (fs.existsSync(abs)) {
+          matchedFiles++;
+        } else if (sampleMissing.length < 5) {
+          sampleMissing.push(f.relativePath);
+        }
+      }
+
+      const volumeInfo = await inspectPathVolume(newRootPath);
+      const suggestedName = volumeInfo.volumeLabel
+        ? `${volumeInfo.volumeLabel} (${path.basename(newRootPath) || newRootPath})`
+        : path.basename(newRootPath) || newRootPath;
+
+      return {
+        driveId: drive.id,
+        oldRootPath: drive.rootPath,
+        newRootPath,
+        totalMovies: movieIds.size,
+        totalFiles: files.length,
+        matchedFiles,
+        missingFiles: files.length - matchedFiles,
+        sampleMissing,
+        volumeInfo,
+        suggestedName,
+      };
+    },
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { newRootPath?: string; newName?: string; scanAfter?: boolean };
+  }>('/api/drives/:id/relocate', async (request, reply) => {
+    const drive = repo.getDrive(request.params.id);
+    if (!drive) return reply.code(404).send({ error: '硬盘目录不存在' });
+
+    const newRootPath = request.body?.newRootPath?.trim();
+    if (!newRootPath) {
+      return reply.code(400).send({ error: '请选择或输入新的文件夹路径' });
+    }
+    if (!fs.existsSync(newRootPath) || !fs.statSync(newRootPath).isDirectory()) {
+      return reply.code(400).send({ error: `目标文件夹不存在或无法访问: ${newRootPath}` });
+    }
+
+    const conflict = repo.findDriveByRootPath(newRootPath, drive.id);
+    if (conflict) {
+      return reply.code(409).send({
+        error: `目标路径已被另一个目录「${conflict.name}」使用`,
+      });
+    }
+
+    scanner.stopWatcher(drive.id);
+
+    const volumeInfo = await inspectPathVolume(newRootPath);
+    const nextName = request.body?.newName?.trim() || drive.name;
+
+    const updated = repo.updateDrive(drive.id, {
+      name: nextName,
+      rootPath: newRootPath,
+      volumeLabel: volumeInfo.volumeLabel,
+      volumeSerial: volumeInfo.volumeSerial,
+      relativeSubpath: volumeInfo.relativeSubpath,
+      isOnline: true,
+    });
+
+    if (!updated) {
+      return reply.code(404).send({ error: '硬盘目录不存在' });
+    }
+
+    if (updated.autoWatch) {
+      scanner.ensureWatcher(updated.id, updated.rootPath);
+    }
+
+    const files = repo.getDriveRelativeFilePaths(updated.id);
+    let matchedFiles = 0;
+    for (const f of files) {
+      if (fs.existsSync(path.join(newRootPath, f.relativePath))) {
+        matchedFiles++;
+      }
+    }
+
+    if (request.body?.scanAfter) {
+      void scanner.scanDrive(updated.id);
+    }
+
+    return {
+      ok: true,
+      drive: updated,
+      totalFiles: files.length,
+      matchedFiles,
+      missingFiles: files.length - matchedFiles,
+    };
+  });
+
   app.post('/api/drives/refresh', async () => {
     const drives = await scanner.refreshAllDriveStatuses();
     return { drives };
@@ -242,6 +364,37 @@ export function registerApiRoutes(
 
   app.get('/api/taxonomy', async () => repo.getTaxonomyOverview());
 
+  app.get<{ Querystring: { name?: string } }>('/api/studios/detail', async (request, reply) => {
+    const name = request.query.name?.trim();
+    if (!name) return reply.code(400).send({ error: '请指定片商名称' });
+    const detail = repo.getStudioDetail(name);
+    if (!detail) return reply.code(404).send({ error: '未找到该片商或片商下暂无影片' });
+    return detail;
+  });
+
+  app.get('/api/taxonomy/studios/normalize-preview', async () =>
+    repo.previewStudioNormalization(),
+  );
+
+  app.post<{ Body: { targetNames?: string[] } }>(
+    '/api/taxonomy/studios/normalize',
+    async (request) => {
+      const targetNames = Array.isArray(request.body?.targetNames)
+        ? request.body.targetNames.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : undefined;
+      return repo.applyStudioNormalization(targetNames);
+    },
+  );
+
+  app.delete<{ Params: { aliasKey: string } }>(
+    '/api/taxonomy/studios/aliases/:aliasKey',
+    async (request, reply) => {
+      const ok = repo.deleteStudioAlias(request.params.aliasKey);
+      if (!ok) return reply.code(404).send({ error: '别名规则不存在' });
+      return { ok: true };
+    },
+  );
+
   app.post<{
     Body: {
       kind?: 'tag' | 'studio' | 'series';
@@ -265,6 +418,44 @@ export function registerApiRoutes(
       return reply.code(400).send({ error: err instanceof Error ? err.message : '合并分类失败' });
     }
   });
+
+  app.put<{
+    Body: { seriesName?: string; coverPath?: string | null; dataUrl?: string | null };
+  }>(
+    '/api/taxonomy/series/cover',
+    { bodyLimit: 12 * 1024 * 1024 },
+    async (request, reply) => {
+      const seriesName = request.body?.seriesName?.trim();
+      if (!seriesName) {
+        return reply.code(400).send({ error: '请指定系列名称' });
+      }
+
+      const dataUrl = request.body?.dataUrl?.trim();
+      if (dataUrl) {
+        const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
+        if (!match) {
+          return reply.code(400).send({ error: '不支持的图片格式，请上传 JPG / PNG / WebP' });
+        }
+        const rawExt = match[1].toLowerCase();
+        const ext = rawExt === 'jpeg' ? '.jpg' : `.${rawExt}`;
+        const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+        if (buf.length < 64 || buf.length > 10 * 1024 * 1024) {
+          return reply.code(400).send({ error: '图片体积无效（上限 10MB）' });
+        }
+        fs.mkdirSync(paths.fanartDir, { recursive: true });
+        const hash = crypto.createHash('md5').update(seriesName).digest('hex').slice(0, 10);
+        const fileName = `series-${hash}-${Date.now()}${ext}`;
+        fs.writeFileSync(path.join(paths.fanartDir, fileName), buf);
+        const relPath = `fanart/${fileName}`;
+        repo.setSeriesCover(seriesName, relPath);
+        return { ok: true, coverPath: relPath };
+      }
+
+      const coverPath = request.body?.coverPath?.trim() || null;
+      repo.setSeriesCover(seriesName, coverPath);
+      return { ok: true, coverPath };
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/api/movies/:id', async (request, reply) => {
     const movie = repo.getMovie(request.params.id);
@@ -951,6 +1142,8 @@ export function registerApiRoutes(
         title?: string;
         releaseDate?: string | null;
         durationSec?: number | null;
+        communityRating?: number | null;
+        communityRatingCount?: number | null;
         studio?: string | null;
         label?: string | null;
         series?: string | null;
@@ -1006,6 +1199,7 @@ export function registerApiRoutes(
       const patch: Parameters<LibraryRepository['updateMovieMetadata']>[1] = {
         scrapeStatus: 'done',
         scrapeSource: cleanText(body.source) || 'userscript',
+        scrapeUrl: referer ?? null,
         scrapeError: null,
         manualLocked: lockManual,
       };
@@ -1029,7 +1223,24 @@ export function registerApiRoutes(
         patch.durationSec = Math.round(meta.durationSec);
       }
 
-      const studio = cleanText(meta.studio);
+      if (
+        typeof meta.communityRating === 'number' &&
+        Number.isFinite(meta.communityRating) &&
+        meta.communityRating > 0 &&
+        meta.communityRating <= 5
+      ) {
+        patch.communityRating = Math.round(meta.communityRating * 100) / 100;
+        if (
+          typeof meta.communityRatingCount === 'number' &&
+          Number.isFinite(meta.communityRatingCount) &&
+          meta.communityRatingCount > 0
+        ) {
+          patch.communityRatingCount = Math.round(meta.communityRatingCount);
+        }
+      }
+
+      const rawStudio = cleanText(meta.studio);
+      const studio = rawStudio ? repo.normalizeStudioName(rawStudio) : null;
       if (studio) patch.studio = studio;
 
       const label = cleanText(meta.label);
@@ -1167,7 +1378,7 @@ export function registerApiRoutes(
 
       const script = generateUserscript({
         serverOrigin,
-        version: '1.2.1',
+        version: '1.2.2',
         extraDomains,
       });
 

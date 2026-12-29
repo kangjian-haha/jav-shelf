@@ -231,6 +231,12 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
                   height={14}
                   className="badge badge-sub"
                 />
+                {testResult.communityRating != null && testResult.communityRating > 0 && (
+                  <span className="badge badge-4k mono">
+                    ★ {testResult.communityRating.toFixed(2)}
+                    {testResult.communityRatingCount ? ` (${testResult.communityRatingCount}人)` : ''}
+                  </span>
+                )}
                 {testResult.releaseDate && <span className="badge badge-part">{testResult.releaseDate}</span>}
                 {testResult.durationSec && <span className="badge badge-part">{formatDuration(testResult.durationSec)}</span>}
               </div>

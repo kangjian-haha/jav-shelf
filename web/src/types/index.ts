@@ -14,6 +14,24 @@ export interface DriveRecord {
   totalSizeBytes?: number;
 }
 
+export interface DriveRelocatePreview {
+  driveId: string;
+  oldRootPath: string;
+  newRootPath: string;
+  totalMovies: number;
+  totalFiles: number;
+  matchedFiles: number;
+  missingFiles: number;
+  sampleMissing: string[];
+  volumeInfo: {
+    driveLetter?: string;
+    volumeLabel: string | null;
+    volumeSerial: string | null;
+    relativeSubpath: string | null;
+  };
+  suggestedName: string;
+}
+
 export interface MovieFileRecord {
   id: string;
   movieId: string;
@@ -118,6 +136,8 @@ export interface MovieSummary {
   year: number | null;
   durationSec: number | null;
   rating: number;
+  communityRating?: number | null;
+  communityRatingCount?: number | null;
   isWatched: boolean;
   isFavorite: boolean;
   playCount: number;
@@ -134,6 +154,7 @@ export interface MovieSummary {
   extrafanart: string[];
   scrapeStatus: string;
   scrapeSource: string | null;
+  scrapeUrl?: string | null;
   scrapeError: string | null;
   driveId: string;
   driveName: string;
@@ -181,10 +202,73 @@ export interface FolderBrowseResponse {
   movies: MovieSummary[];
 }
 
+export interface SeriesOverviewItem {
+  name: string;
+  count: number;
+  totalSizeBytes: number;
+  covers: string[];
+  hasCustomCover: boolean;
+}
+
 export interface TaxonomyOverviewResponse {
   studios: { name: string; count: number; totalSizeBytes: number }[];
-  series: { name: string; count: number; totalSizeBytes: number }[];
+  series: SeriesOverviewItem[];
   tags: TagRecord[];
+}
+
+export interface StudioAliasRecord {
+  aliasKey: string;
+  aliasRaw: string;
+  canonicalName: string;
+  createdAt: string;
+}
+
+export interface StudioNormalizationGroup {
+  targetName: string;
+  isDuplicateMerge: boolean;
+  affectedMovies: number;
+  totalMovies: number;
+  sources: {
+    name: string;
+    count: number;
+    totalSizeBytes: number;
+    reason: 'custom_alias' | 'builtin' | 'already_canonical';
+  }[];
+}
+
+export interface StudioNormalizationPreview {
+  groups: StudioNormalizationGroup[];
+  duplicateGroupsCount: number;
+  totalGroupsCount: number;
+  totalAffectedMovies: number;
+  customAliases: StudioAliasRecord[];
+}
+
+export interface StudioActorSummary {
+  id: string;
+  name: string;
+  avatarPath: string | null;
+  samplePoster: string | null;
+  movieCount: number;
+}
+
+export interface StudioDetailResponse {
+  studio: {
+    name: string;
+    sampleFanart: string | null;
+  };
+  stats: {
+    totalMovies: number;
+    onlineMovies: number;
+    watchedMovies: number;
+    favoriteMovies: number;
+    totalSizeBytes: number;
+    totalActors: number;
+    avgCommunityRating: number | null;
+    earliestReleaseDate: string | null;
+    latestReleaseDate: string | null;
+  };
+  actors: StudioActorSummary[];
 }
 
 export interface AnalyticsResponse {
@@ -263,6 +347,8 @@ export interface AppSettings {
   themeBg?: string;
   themeAccent?: string;
   userscriptExtraDomains?: string;
+  sidebarMenuOrder?: string[];
+  sidebarDriveOrder?: string[];
 }
 
 export interface LibraryStats {
@@ -327,6 +413,7 @@ export interface StorageInfo {
 
 export interface ScrapedMetadataPreview {
   source: string;
+  sourceUrl?: string | null;
   code: string;
   title: string;
   originalTitle?: string | null;
@@ -338,6 +425,8 @@ export interface ScrapedMetadataPreview {
   releaseDate?: string | null;
   year?: number | null;
   durationSec?: number | null;
+  communityRating?: number | null;
+  communityRatingCount?: number | null;
   posterUrl?: string | null;
   fanartUrl?: string | null;
   extrafanartUrls: string[];

@@ -1,5 +1,4 @@
 import { Building2 } from 'lucide-react';
-import { useState } from 'react';
 import { resolveBundledStudioLogo } from './studioAssets';
 
 interface StudioLogoProps {
@@ -9,7 +8,6 @@ interface StudioLogoProps {
 }
 
 export function StudioLogo({ name, size = 36, className = '' }: StudioLogoProps) {
-  const [failed, setFailed] = useState(false);
   const bundled = resolveBundledStudioLogo(name);
 
   if (bundled) {
@@ -23,11 +21,12 @@ export function StudioLogo({ name, size = 36, className = '' }: StudioLogoProps)
     );
   }
 
-  if (!name?.trim() || failed) {
+  const trimmed = name?.trim();
+  if (!trimmed) {
     return (
       <span
         className={`studio-logo-box studio-logo-placeholder ${className}`}
-        style={{ width: size, height: size }}
+        style={{ width: Math.round(size * 1.45), height: size }}
       >
         <Building2 size={Math.max(12, Math.round(size * 0.48))} color="var(--text-muted)" />
       </span>
@@ -35,13 +34,12 @@ export function StudioLogo({ name, size = 36, className = '' }: StudioLogoProps)
   }
 
   return (
-    <span className={`studio-logo-box ${className}`} style={{ width: size, height: size }}>
-      <img
-        src={`/api/assets/studio-logo?name=${encodeURIComponent(name.trim())}`}
-        alt={name}
-        loading="lazy"
-        onError={() => setFailed(true)}
-      />
+    <span
+      className={`studio-logo-box studio-plate-light studio-logo-text-plate ${className}`}
+      style={{ width: Math.round(size * 1.45), height: size }}
+      title={trimmed}
+    >
+      <span className="studio-logo-text-label">{trimmed}</span>
     </span>
   );
 }

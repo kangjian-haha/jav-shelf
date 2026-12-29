@@ -6,6 +6,7 @@ import type {
   AnalyticsResponse,
   AppSettings,
   DriveRecord,
+  DriveRelocatePreview,
   DuplicateGroupsResponse,
   FolderBrowseResponse,
   HomeFeedResponse,
@@ -16,15 +17,21 @@ import type {
   ScrapedMetadataPreview,
   ScrapeQueueStatus,
   StorageInfo,
+  StudioDetailResponse,
+  StudioNormalizationPreview,
   SubtitleTrack,
   TagRecord,
   TaxonomyOverviewResponse,
 } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -101,6 +108,27 @@ export const api = {
 
   getTaxonomy: () => request<TaxonomyOverviewResponse>('/api/taxonomy'),
 
+  getStudioDetail: (name: string) =>
+    request<StudioDetailResponse>(`/api/studios/detail?name=${encodeURIComponent(name)}`),
+
+  getStudioNormalizePreview: () =>
+    request<StudioNormalizationPreview>('/api/taxonomy/studios/normalize-preview'),
+
+  applyStudioNormalization: (targetNames?: string[]) =>
+    request<{ ok: boolean; normalizedGroups: number; updatedMovies: number }>(
+      '/api/taxonomy/studios/normalize',
+      {
+        method: 'POST',
+        body: JSON.stringify(targetNames ? { targetNames } : {}),
+      },
+    ),
+
+  deleteStudioAlias: (aliasKey: string) =>
+    request<{ ok: boolean }>(
+      `/api/taxonomy/studios/aliases/${encodeURIComponent(aliasKey)}`,
+      { method: 'DELETE' },
+    ),
+
   mergeTaxonomy: (body: {
     kind: 'tag' | 'studio' | 'series';
     sources: string[];
@@ -109,6 +137,12 @@ export const api = {
   }) =>
     request<{ ok: boolean; updatedCount: number }>('/api/taxonomy/merge', {
       method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  setSeriesCover: (body: { seriesName: string; coverPath?: string | null; dataUrl?: string | null }) =>
+    request<{ ok: boolean; coverPath: string | null }>('/api/taxonomy/series/cover', {
+      method: 'PUT',
       body: JSON.stringify(body),
     }),
 
@@ -270,6 +304,24 @@ export const api = {
   deleteDrive: (id: string) =>
     request<{ ok: boolean }>(`/api/drives/${id}`, { method: 'DELETE' }),
 
+  previewRelocateDrive: (id: string, newRootPath: string) =>
+    request<DriveRelocatePreview>(`/api/drives/${id}/relocate/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ newRootPath }),
+    }),
+
+  relocateDrive: (id: string, body: { newRootPath: string; newName?: string; scanAfter?: boolean }) =>
+    request<{
+      ok: boolean;
+      drive: DriveRecord;
+      totalFiles: number;
+      matchedFiles: number;
+      missingFiles: number;
+    }>(`/api/drives/${id}/relocate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   refreshDrives: () =>
     request<{ drives: DriveRecord[] }>('/api/drives/refresh', { method: 'POST', body: '{}' }),
 
@@ -376,6 +428,11 @@ export const api = {
     }),
 
   listTags: () => request<TagRecord[]>('/api/tags'),
+
+  deleteTag: (id: string) =>
+    request<{ ok: boolean }>(`/api/tags/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   getScraperStatus: () => request<ScrapeQueueStatus>('/api/scraper/status'),
 

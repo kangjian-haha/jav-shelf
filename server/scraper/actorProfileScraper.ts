@@ -18,6 +18,93 @@ interface PartialProfile {
   wikiUrl?: string | null;
 }
 
+function normalizeAliasText(raw: string): string {
+  const cleaned = raw
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\u3000/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Remove spaces strictly between Japanese/CJK characters (e.g. "設楽 ゆうひ" -> "設楽ゆうひ")
+  // while keeping spaces in Latin names (e.g. "Maria Ozawa").
+  return cleaned.replace(
+    /([\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff])\s+([\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff])/g,
+    '$1$2',
+  );
+}
+
+function compactNameKey(raw: string): string {
+  return raw.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+}
+
+export function extractWikiAliasesFromHtml(cellHtml: string): string[] {
+  const $ = cheerio.load(`<div id="root">${cellHtml}</div>`);
+  const $root = $('#root');
+  $root.find('sup, .reference, style, script, .noprint').remove();
+  $root.find('br').replaceWith('\n');
+  $root.find('li, p, div, dd, dt, tr').each((_, el) => {
+    $(el).append('\n');
+  });
+
+  const text = $root.text();
+  const parts = text
+    .split(/[\r\n、，,・/;；|｜]+/)
+    .map((s) => normalizeAliasText(s))
+    .filter(
+      (s) =>
+        s.length >= 2 &&
+        s.length <= 24 &&
+        !/^(旧芸名|舊藝名|別名|别名|本名|爱称|愛称|芸名|藝名|現芸名|现艺名|その他|其他)$/.test(s),
+    );
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const p of parts) {
+    const key = compactNameKey(p);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
+export function healGluedAliases(existingAliases: string[], freshAliases: string[], primaryName: string): string[] {
+  const primaryKey = compactNameKey(primaryName);
+  const freshCompact = freshAliases.map((a) => compactNameKey(a)).filter(Boolean);
+
+  // Drop existing aliases that are either identical to primaryName or clearly glued concatenations of >= 2 fresh aliases
+  const keptExisting = existingAliases.filter((existing) => {
+    const key = compactNameKey(existing);
+    if (!key || key === primaryKey) return false;
+    if (freshCompact.length >= 2) {
+      let matchedParts = 0;
+      let remainder = key;
+      // Sort longest first to avoid partial overlap
+      for (const fk of [...freshCompact].sort((a, b) => b.length - a.length)) {
+        if (fk.length >= 2 && remainder.includes(fk)) {
+          remainder = remainder.replace(fk, '');
+          matchedParts++;
+        }
+      }
+      if (matchedParts >= 2 && remainder.length <= 1) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const merged: string[] = [];
+  const seen = new Set<string>([primaryKey]);
+  for (const item of [...keptExisting, ...freshAliases]) {
+    const clean = normalizeAliasText(item);
+    const key = compactNameKey(clean);
+    if (!clean || !key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(clean);
+  }
+  return merged;
+}
+
 function cleanWikiText(raw: string): string {
   return raw
     .replace(/\[[^\]]*\]/g, '')
@@ -103,6 +190,18 @@ async function fetchWikipediaProfile(
             result.wikiUrl = `${apiBase}/wiki/${encodeURIComponent(j.parse.title)}`;
           }
           const $ = cheerio.load(html);
+          const hasInfobox = $('.infobox tr').length > 0;
+          if (hasInfobox && j.parse?.title) {
+            const cleanTitle = normalizeAliasText(j.parse.title);
+            if (
+              cleanTitle.length >= 2 &&
+              cleanTitle.length <= 16 &&
+              compactNameKey(cleanTitle) !== compactNameKey(name) &&
+              !/(一覧|列表|リスト|Category|分類|分类)/i.test(cleanTitle)
+            ) {
+              result.aliases = Array.from(new Set([...(result.aliases ?? []), cleanTitle]));
+            }
+          }
           $('.infobox tr').each((_, tr) => {
             const th = cleanWikiText($(tr).find('th').first().text());
             const td = cleanWikiText($(tr).find('td').first().text());
@@ -127,11 +226,8 @@ async function fetchWikipediaProfile(
             } else if (!result.hobbies && /(趣味|特技|爱好|興趣)/.test(th)) {
               result.hobbies = td.slice(0, 80);
             } else if (/(別名|别名|旧芸名|舊藝名|曾用名|旧名)/.test(th)) {
-              const parts = td
-                .replace(/[（(][^）)]*[）)]/g, '')
-                .split(/[、，,・/\n;；]/)
-                .map((s) => s.trim())
-                .filter((s) => s.length >= 2 && s.length <= 24 && !/^(旧芸名|別名|别名|本名|爱称|愛称)$/.test(s));
+              const tdHtml = $(tr).find('td').first().html() || '';
+              const parts = extractWikiAliasesFromHtml(tdHtml);
               if (parts.length > 0) {
                 result.aliases = Array.from(new Set([...(result.aliases ?? []), ...parts]));
               }
@@ -254,7 +350,7 @@ export async function fetchAndSaveActorProfile(
     ...(jaWiki?.aliases ?? []),
   ].filter((a) => !repo.findActorIdByNameOrAlias(a, actorId));
 
-  const mergedAliases = Array.from(new Set([...actor.aliases, ...wikiAliases]));
+  const mergedAliases = healGluedAliases(actor.aliases, wikiAliases, actor.name);
 
   const patch: ActorProfilePatch = {
     aliases: mergedAliases,

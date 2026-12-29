@@ -8,6 +8,7 @@ import {
   Copy,
   Edit3,
   Expand,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   Unplug,
@@ -27,7 +28,7 @@ import { InlineVideoPlayer } from './InlineVideoPlayer';
 import { MovieEditModal } from './MovieEditModal';
 import { PosterImage } from './PosterImage';
 import { RescrapeModal } from './RescrapeModal';
-import { SourceBadge } from './SiteLogo';
+import { SiteLogo, SourceBadge } from './SiteLogo';
 
 export interface OriginRect {
   left: number;
@@ -43,6 +44,7 @@ interface MovieDetailProps {
   onClose: () => void;
   onUpdated: (movie: MovieSummary) => void;
   onFilterActor: (actor: { id: string; name: string; avatarPath: string | null }) => void;
+  onFilterStudio?: (studioName: string) => void;
   onFilterTag: (tagId: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -54,6 +56,7 @@ export function MovieDetail({
   onClose,
   onUpdated,
   onFilterActor,
+  onFilterStudio,
   onFilterTag,
   onNotify,
 }: MovieDetailProps) {
@@ -65,6 +68,10 @@ export function MovieDetail({
   const [notes, setNotes] = useState(movie.notes || '');
   const [codeCopied, setCodeCopied] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [siteBaseUrls, setSiteBaseUrls] = useState<{ javbus: string; javdb: string }>({
+    javbus: 'https://www.javbus.com',
+    javdb: 'https://javdb.com',
+  });
   const touchStartXRef = useRef<number | null>(null);
   const lightboxRef = useRef<HTMLDivElement | null>(null);
   const wheelCooldownRef = useRef(0);
@@ -95,6 +102,42 @@ export function MovieDetail({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightboxIndex, showRescrapeModal, showEditModal, onClose]);
+
+  useEffect(() => {
+    if (movie.scrapeUrl) return;
+    const src = (movie.scrapeSource || '').toLowerCase();
+    if (!src.includes('javbus') && !src.includes('javdb')) return;
+    api
+      .getSettings()
+      .then((s) => {
+        setSiteBaseUrls({
+          javbus: (s.javbusBaseUrl?.trim() || 'https://www.javbus.com').replace(/\/+$/, ''),
+          javdb: (s.javdbBaseUrl?.trim() || 'https://javdb.com').replace(/\/+$/, ''),
+        });
+      })
+      .catch(() => {});
+  }, [movie.scrapeUrl, movie.scrapeSource]);
+
+  const sourcePageUrl = useMemo(() => {
+    const saved = movie.scrapeUrl?.trim();
+    if (saved && /^https?:\/\//i.test(saved)) return saved;
+    const src = (movie.scrapeSource || '').toLowerCase();
+    if (src.includes('javbus')) {
+      return `${siteBaseUrls.javbus}/${encodeURIComponent(movie.code)}`;
+    }
+    if (src.includes('javdb')) {
+      return `${siteBaseUrls.javdb}/search?q=${encodeURIComponent(movie.code)}&f=all`;
+    }
+    return null;
+  }, [movie.scrapeUrl, movie.scrapeSource, movie.code, siteBaseUrls]);
+
+  const openExternalUrl = (url: string) => {
+    if (window.javShelfDesktop?.openExternal) {
+      void window.javShelfDesktop.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   const isDesktop = isLocalDesktopClient();
   const activeFile = movie.files.find((f) => f.id === selectedFileId) ?? movie.files[0];
@@ -254,8 +297,12 @@ export function MovieDetail({
   };
 
   const handleRemoveTag = async (tagId: string) => {
-    const res = await api.removeMovieTag(movie.id, tagId);
-    onUpdated(res.movie);
+    try {
+      const res = await api.removeMovieTag(movie.id, tagId);
+      onUpdated(res.movie);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '移除标签失败');
+    }
   };
 
   const handleSaveNotes = async () => {
@@ -432,6 +479,22 @@ export function MovieDetail({
 
               {/* Rating + Favorite + Watched + Rescrape */}
               <div className="detail-quick-card">
+                {movie.communityRating != null && movie.communityRating > 0 && (
+                  <div className="detail-javdb-score-row">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+                      <SiteLogo site="javdb" height={13} />
+                      <span>评分</span>
+                    </span>
+                    <span className="detail-javdb-score-val mono">
+                      <Star size={13} fill="var(--accent-amber)" color="var(--accent-amber)" />
+                      <strong>{movie.communityRating.toFixed(2)}</strong>
+                      {movie.communityRatingCount != null && movie.communityRatingCount > 0 && (
+                        <span className="detail-javdb-score-cnt">({movie.communityRatingCount} 人)</span>
+                      )}
+                    </span>
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>我的评分</span>
                   <div style={{ display: 'inline-flex', gap: 3 }}>
@@ -569,14 +632,25 @@ export function MovieDetail({
                 {movie.hasSubtitle && <span className="badge badge-sub">中文字幕</span>}
                 {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
                 {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
-                {movie.scrapeSource && (
-                  <SourceBadge
-                    source={movie.scrapeSource}
-                    prefix="来源："
-                    height={14}
-                    className="badge badge-part"
-                  />
-                )}
+                {movie.scrapeSource &&
+                  (sourcePageUrl ? (
+                    <button
+                      type="button"
+                      className="badge badge-part detail-source-link"
+                      onClick={() => openExternalUrl(sourcePageUrl)}
+                      title={`打开来源网页：${sourcePageUrl}`}
+                    >
+                      <SourceBadge source={movie.scrapeSource} prefix="来源：" height={14} />
+                      <ExternalLink size={11} className="detail-source-link-icon" />
+                    </button>
+                  ) : (
+                    <SourceBadge
+                      source={movie.scrapeSource}
+                      prefix="来源："
+                      height={14}
+                      className="badge badge-part"
+                    />
+                  ))}
               </div>
               <h1 style={{ margin: 0, fontSize: 20, lineHeight: 1.4, fontWeight: 700, paddingRight: 28 }}>
                 {movie.title}
@@ -634,7 +708,21 @@ export function MovieDetail({
               </div>
               <div>
                 <div className="info-label">制作商</div>
-                <div className="info-value">{movie.studio || '--'}</div>
+                {movie.studio && onFilterStudio ? (
+                  <button
+                    type="button"
+                    className="info-value info-value-link"
+                    title={`查看片商「${movie.studio}」详情`}
+                    onClick={() => {
+                      onFilterStudio(movie.studio!);
+                      onClose();
+                    }}
+                  >
+                    {movie.studio}
+                  </button>
+                ) : (
+                  <div className="info-value">{movie.studio || '--'}</div>
+                )}
               </div>
               <div>
                 <div className="info-label">厂牌</div>

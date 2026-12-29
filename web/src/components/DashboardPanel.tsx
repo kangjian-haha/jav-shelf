@@ -150,80 +150,41 @@ export function DashboardPanel({
         </div>
       )}
 
-      {/* Bento 2-Column Charts */}
+      {/* Bento 2-Column Charts: Left (Years + Drives) | Right (Top 10 Studios) */}
       <div className="dashboard-bento">
-        {/* Year Distribution Bar Chart */}
-        <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Calendar size={15} color="var(--accent)" />
-            按发行年份分布（点击筛选）
-          </div>
-          {data.byYear.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 0' }}>暂无年份统计</div>
-          ) : (
-            <div className="dash-bars">
-              {data.byYear.map((y) => (
-                <button
-                  key={y.year}
-                  type="button"
-                  className="dash-bar-row"
-                  onClick={() => onFilterYear(String(y.year))}
-                >
-                  <span className="mono dash-bar-label">{y.year}</span>
-                  <div className="dash-bar-track">
-                    <div
-                      className="dash-bar-fill"
-                      style={{ width: `${Math.max(6, Math.round((y.count / maxYearCount) * 100))}%` }}
-                    />
-                  </div>
-                  <span className="mono dash-bar-val">{y.count}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Top Studios + Drive Capacity */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="dashboard-bento-col">
+          {/* Year Distribution Bar Chart */}
+          <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1 }}>
             <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Building2 size={15} color="var(--accent)" />
-              主要片商 Top 10（点击筛选）
+              <Calendar size={15} color="var(--accent)" />
+              按发行年份分布（点击筛选）
             </div>
-            {data.topStudios.length === 0 ? (
-              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>暂无片商数据</div>
+            {data.byYear.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 0' }}>暂无年份统计</div>
             ) : (
               <div className="dash-bars">
-                {data.topStudios.map((st) => (
+                {data.byYear.map((y) => (
                   <button
-                    key={st.name}
+                    key={y.year}
                     type="button"
                     className="dash-bar-row"
-                    onClick={() => onFilterStudio(st.name)}
+                    onClick={() => onFilterYear(String(y.year))}
                   >
-                    <span
-                      className="dash-bar-label wide"
-                      title={st.name}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
-                    >
-                      <StudioLogo name={st.name} size={20} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {st.name}
-                      </span>
-                    </span>
+                    <span className="mono dash-bar-label">{y.year}</span>
                     <div className="dash-bar-track">
                       <div
                         className="dash-bar-fill"
-                        style={{ width: `${Math.max(8, Math.round((st.count / maxStudioCount) * 100))}%` }}
+                        style={{ width: `${Math.max(6, Math.round((y.count / maxYearCount) * 100))}%` }}
                       />
                     </div>
-                    <span className="mono dash-bar-val">{st.count}</span>
+                    <span className="mono dash-bar-val">{y.count}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
 
+          {/* Drive Capacity */}
           <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
               <HardDrive size={15} color="var(--accent)" />
@@ -248,17 +209,56 @@ export function DashboardPanel({
             </div>
           </div>
         </div>
+
+        {/* Top Studios */}
+        <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Building2 size={15} color="var(--accent)" />
+            主要片商 Top 10（点击进入）
+          </div>
+          {data.topStudios.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>暂无片商数据</div>
+          ) : (
+            <div className="dash-bars">
+              {data.topStudios.map((st) => (
+                <button
+                  key={st.name}
+                  type="button"
+                  className="dash-bar-row"
+                  onClick={() => onFilterStudio(st.name)}
+                >
+                  <span
+                    className="dash-bar-label studio"
+                    title={st.name}
+                  >
+                    <StudioLogo name={st.name} size={32} className="dash-studio-logo" />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {st.name}
+                    </span>
+                  </span>
+                  <div className="dash-bar-track">
+                    <div
+                      className="dash-bar-fill"
+                      style={{ width: `${Math.max(8, Math.round((st.count / maxStudioCount) * 100))}%` }}
+                    />
+                  </div>
+                  <span className="mono dash-bar-val">{st.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Top Actors Showcase */}
+      {/* Top 10 Actors Showcase */}
       {data.topActors.length > 0 && (
         <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
             <Users size={15} color="var(--accent)" />
-            收录最多演员 Top {data.topActors.length}
+            收录最多演员 Top {Math.min(10, data.topActors.length)}
           </div>
           <div className="dash-actors-row">
-            {data.topActors.map((a) => {
+            {data.topActors.slice(0, 10).map((a) => {
               const av = mediaUrl(a.avatarPath);
               const fb = mediaUrl(a.samplePoster);
               return (
@@ -270,16 +270,18 @@ export function DashboardPanel({
                 >
                   <div className="dash-actor-avatar">
                     {av ? (
-                      <img src={av} alt={a.name} />
+                      <img src={av} alt={a.name} loading="lazy" />
                     ) : fb ? (
                       <PosterImage src={fb} alt={a.name} framing="portrait" />
                     ) : (
-                      <User size={24} color="var(--text-muted)" />
+                      <User size={32} color="var(--text-muted)" />
                     )}
                   </div>
-                  <div className="dash-actor-name" title={a.name}>{a.name}</div>
-                  <div className="dash-actor-sub mono">
-                    {a.movieCount} 部 · 已看 {a.watchedCount}
+                  <div className="dash-actor-meta">
+                    <div className="dash-actor-name" title={a.name}>{a.name}</div>
+                    <div className="dash-actor-sub mono">
+                      {a.movieCount} 部 · 已看 {a.watchedCount}
+                    </div>
                   </div>
                 </button>
               );

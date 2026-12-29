@@ -26,6 +26,8 @@ export interface AppSettings {
   themeBg: string;
   themeAccent: string;
   userscriptExtraDomains: string;
+  sidebarMenuOrder: string[];
+  sidebarDriveOrder: string[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -52,6 +54,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   themeBg: 'obsidian',
   themeAccent: 'rose',
   userscriptExtraDomains: '',
+  sidebarMenuOrder: ['home', 'library', 'actors', 'studios', 'taxonomy', 'dashboard', 'scraper', 'drives', 'settings'],
+  sidebarDriveOrder: [],
 };
 
 export function openDatabase(dbPath: string): DatabaseSync {
@@ -176,6 +180,19 @@ function migrateSchema(db: DatabaseSync): void {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS studio_aliases (
+      alias_key TEXT PRIMARY KEY,
+      alias_raw TEXT NOT NULL,
+      canonical_name TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS series_covers (
+      series_name TEXT PRIMARY KEY,
+      cover_path TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_movies_code ON movies(code);
     CREATE INDEX IF NOT EXISTS idx_movies_drive ON movies(drive_id);
     CREATE INDEX IF NOT EXISTS idx_movies_release ON movies(release_date DESC);
@@ -193,6 +210,15 @@ function migrateSchema(db: DatabaseSync): void {
   }
   if (!movieCols.some((c) => c.name === 'manual_locked')) {
     db.exec('ALTER TABLE movies ADD COLUMN manual_locked INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!movieCols.some((c) => c.name === 'community_rating')) {
+    db.exec('ALTER TABLE movies ADD COLUMN community_rating REAL;');
+  }
+  if (!movieCols.some((c) => c.name === 'community_rating_count')) {
+    db.exec('ALTER TABLE movies ADD COLUMN community_rating_count INTEGER;');
+  }
+  if (!movieCols.some((c) => c.name === 'scrape_url')) {
+    db.exec('ALTER TABLE movies ADD COLUMN scrape_url TEXT;');
   }
 
   const fileCols = new Set(
@@ -257,6 +283,36 @@ function migrateSchema(db: DatabaseSync): void {
       if (parsed.isUncensored && !row.is_uncensored && !markedUnc.has(row.movie_id)) {
         markUnc.run(row.movie_id);
         markedUnc.add(row.movie_id);
+      }
+    }
+  }
+
+  // Clean up scraped tags accidentally polluted with actor names (e.g. from JavBus `.genre` star links)
+  const actorNameRows = db
+    .prepare('SELECT name, aliases_json FROM actors')
+    .all() as { name: string; aliases_json: string }[];
+  if (actorNameRows.length > 0) {
+    const actorNameSet = new Set<string>();
+    for (const row of actorNameRows) {
+      if (row.name?.trim()) actorNameSet.add(row.name.trim().toLowerCase());
+      try {
+        const aliases = JSON.parse(row.aliases_json || '[]') as unknown;
+        if (Array.isArray(aliases)) {
+          for (const a of aliases) {
+            if (typeof a === 'string' && a.trim()) actorNameSet.add(a.trim().toLowerCase());
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    const scrapedTagRows = db
+      .prepare("SELECT id, name FROM tags WHERE kind = 'scraped'")
+      .all() as { id: string; name: string }[];
+    const delTag = db.prepare('DELETE FROM tags WHERE id = ?');
+    for (const tag of scrapedTagRows) {
+      if (actorNameSet.has(tag.name.trim().toLowerCase())) {
+        delTag.run(tag.id);
       }
     }
   }

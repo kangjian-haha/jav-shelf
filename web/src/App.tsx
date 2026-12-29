@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, Reorder } from 'motion/react';
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -11,6 +11,7 @@ import {
   Film,
   FolderTree,
   Grid2x2,
+  GripVertical,
   HardDrive,
   Heart,
   Home,
@@ -56,11 +57,55 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { CustomSelect } from './components/CustomSelect';
 import { FolderBrowser } from './components/FolderBrowser';
 import { TaxonomyPanel } from './components/TaxonomyPanel';
+import { StudiosPanel } from './components/StudiosPanel';
+import { StudioDetail } from './components/StudioDetail';
 import { DashboardPanel } from './components/DashboardPanel';
 import { HomePanel } from './components/HomePanel';
 
-type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'taxonomy' | 'drives' | 'scraper' | 'settings';
+type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'studios' | 'taxonomy' | 'drives' | 'scraper' | 'settings';
 type ViewMode = 'poster' | 'landscape' | 'list' | 'folder';
+
+const DEFAULT_SIDEBAR_MENU_ORDER: ActiveTab[] = [
+  'home',
+  'library',
+  'actors',
+  'studios',
+  'taxonomy',
+  'dashboard',
+  'scraper',
+  'drives',
+  'settings',
+];
+
+const SIDEBAR_MENU_STORAGE_KEY = 'jav_shelf_sidebar_menu_order';
+const SIDEBAR_DRIVE_STORAGE_KEY = 'jav_shelf_sidebar_drive_order';
+
+function normalizeSidebarMenuOrder(raw: unknown): ActiveTab[] {
+  const valid = new Set<string>(DEFAULT_SIDEBAR_MENU_ORDER);
+  const out: ActiveTab[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && valid.has(item) && !out.includes(item as ActiveTab)) {
+        out.push(item as ActiveTab);
+      }
+    }
+  }
+  for (const fallback of DEFAULT_SIDEBAR_MENU_ORDER) {
+    if (!out.includes(fallback)) out.push(fallback);
+  }
+  return out;
+}
+
+function readStoredStringArray(key: string): string[] | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
 
 function getDefaultViewMode(): ViewMode {
   if (typeof window === 'undefined') return 'landscape';
@@ -73,10 +118,23 @@ export function App() {
   const [tab, setTab] = useState<ActiveTab>('home');
   const [drivesSubTab, setDrivesSubTab] = useState<'drives' | 'duplicates'>('drives');
   const [viewingActorId, setViewingActorId] = useState<string | null>(null);
+  const [viewingStudioName, setViewingStudioName] = useState<string | null>(null);
   const [movieRefreshTick, setMovieRefreshTick] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>(getDefaultViewMode);
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(getStoredThemeConfig);
   const [showLanModal, setShowLanModal] = useState(false);
+  const [sidebarMenuOrder, setSidebarMenuOrder] = useState<ActiveTab[]>(() =>
+    normalizeSidebarMenuOrder(readStoredStringArray(SIDEBAR_MENU_STORAGE_KEY)),
+  );
+  const [sidebarDriveOrder, setSidebarDriveOrder] = useState<string[]>(
+    () => readStoredStringArray(SIDEBAR_DRIVE_STORAGE_KEY) ?? [],
+  );
+  const [draggingNavKey, setDraggingNavKey] = useState<string | null>(null);
+  const suppressNavClickRef = useRef(false);
+  const menuOrderRef = useRef<ActiveTab[]>(sidebarMenuOrder);
+  menuOrderRef.current = sidebarMenuOrder;
+  const driveOrderRef = useRef<string[]>(sidebarDriveOrder);
+  driveOrderRef.current = sidebarDriveOrder;
 
   // Library state
   const [movies, setMovies] = useState<MovieSummary[]>([]);
@@ -102,7 +160,9 @@ export function App() {
   const [is4kOnly, setIs4kOnly] = useState(false);
   const [watched, setWatched] = useState<'all' | 'watched' | 'unwatched'>('all');
   const [scrapeStatus, setScrapeStatus] = useState('');
-  const [sortBy, setSortBy] = useState<'release_desc' | 'added_desc' | 'rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc'>('release_desc');
+  const [sortBy, setSortBy] = useState<
+    'release_desc' | 'added_desc' | 'community_rating_desc' | 'rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc'
+  >('release_desc');
 
   // Batch tagging
   const [selectMode, setSelectMode] = useState(false);
@@ -207,9 +267,89 @@ export function App() {
             return merged;
           });
         }
+        if (Array.isArray(s.sidebarMenuOrder) && s.sidebarMenuOrder.length > 0) {
+          const normalized = normalizeSidebarMenuOrder(s.sidebarMenuOrder);
+          setSidebarMenuOrder(normalized);
+          try {
+            localStorage.setItem(SIDEBAR_MENU_STORAGE_KEY, JSON.stringify(normalized));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(s.sidebarDriveOrder)) {
+          setSidebarDriveOrder(s.sidebarDriveOrder);
+          try {
+            localStorage.setItem(SIDEBAR_DRIVE_STORAGE_KEY, JSON.stringify(s.sidebarDriveOrder));
+          } catch {
+            // ignore
+          }
+        }
       })
       .catch(() => {});
   }, []);
+
+  const orderedDrives = useMemo(() => {
+    if (drives.length <= 1 || sidebarDriveOrder.length === 0) return drives;
+    const rank = new Map<string, number>();
+    sidebarDriveOrder.forEach((id, idx) => rank.set(id, idx));
+    return [...drives].sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id)! : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b.id) ? rank.get(b.id)! : Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  }, [drives, sidebarDriveOrder]);
+
+  const orderedDriveIds = useMemo(() => orderedDrives.map((d) => d.id), [orderedDrives]);
+
+  const handleReorderMenu = useCallback((nextOrder: ActiveTab[]) => {
+    setSidebarMenuOrder(nextOrder);
+    menuOrderRef.current = nextOrder;
+  }, []);
+
+  const commitMenuOrder = useCallback(() => {
+    const latest = menuOrderRef.current;
+    try {
+      localStorage.setItem(SIDEBAR_MENU_STORAGE_KEY, JSON.stringify(latest));
+    } catch {
+      // ignore
+    }
+    void api.updateSettings({ sidebarMenuOrder: latest }).catch(() => {});
+  }, []);
+
+  const handleReorderDrives = useCallback((nextIds: string[]) => {
+    setSidebarDriveOrder(nextIds);
+    driveOrderRef.current = nextIds;
+  }, []);
+
+  const commitDriveOrder = useCallback(() => {
+    const latest = driveOrderRef.current;
+    try {
+      localStorage.setItem(SIDEBAR_DRIVE_STORAGE_KEY, JSON.stringify(latest));
+    } catch {
+      // ignore
+    }
+    void api.updateSettings({ sidebarDriveOrder: latest }).catch(() => {});
+  }, []);
+
+  const handleResetSidebarOrder = useCallback(() => {
+    setSidebarMenuOrder(DEFAULT_SIDEBAR_MENU_ORDER);
+    menuOrderRef.current = DEFAULT_SIDEBAR_MENU_ORDER;
+    setSidebarDriveOrder([]);
+    driveOrderRef.current = [];
+    try {
+      localStorage.removeItem(SIDEBAR_MENU_STORAGE_KEY);
+      localStorage.removeItem(SIDEBAR_DRIVE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    void api
+      .updateSettings({
+        sidebarMenuOrder: DEFAULT_SIDEBAR_MENU_ORDER,
+        sidebarDriveOrder: [],
+      })
+      .catch(() => {});
+    notify('已恢复默认侧边栏菜单与硬盘顺序');
+  }, [notify]);
 
   useEffect(() => {
     if (!toast) return;
@@ -367,6 +507,7 @@ export function App() {
     setDriveId('');
     setSelectedActor(null);
     setViewingActorId(null);
+    setViewingStudioName(null);
     setActiveMovie(null);
     setTab('home');
     setPage(1);
@@ -378,9 +519,11 @@ export function App() {
   const pageKey =
     tab === 'actors' && viewingActorId
       ? `actor-detail:${viewingActorId}`
-      : tab === 'library'
-        ? `library:${driveId || 'all'}`
-        : tab;
+      : tab === 'studios' && viewingStudioName
+        ? `studio-detail:${viewingStudioName}`
+        : tab === 'library'
+          ? `library:${driveId || 'all'}`
+          : tab;
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -415,118 +558,223 @@ export function App() {
             </button>
           </div>
 
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <button
-            className={`nav-item ${tab === 'home' ? 'active' : ''}`}
-            onClick={() => {
-              setViewingActorId(null);
-              setTab('home');
-            }}
-          >
-            {tab === 'home' && renderNavBar()}
-            <Home size={17} />
-            <span>首页</span>
-          </button>
+        <Reorder.Group
+          as="nav"
+          axis="y"
+          values={sidebarMenuOrder}
+          onReorder={handleReorderMenu}
+          style={{ display: 'flex', flexDirection: 'column', gap: 3 }}
+        >
+          {sidebarMenuOrder.map((menuId) => {
+            const pendingCount = (stats?.pendingScrape ?? 0) + (stats?.failedScrape ?? 0);
+            const itemMeta: Record<
+              ActiveTab,
+              {
+                label: string;
+                icon: React.ReactNode;
+                badge?: React.ReactNode;
+                active: boolean;
+                onSelect: () => void;
+              }
+            > = {
+              home: {
+                label: '首页',
+                icon: <Home size={17} />,
+                active: tab === 'home',
+                onSelect: () => {
+                  setViewingActorId(null);
+                  setViewingStudioName(null);
+                  setTab('home');
+                },
+              },
+              library: {
+                label: '全部影片',
+                icon: <Film size={17} />,
+                badge: stats?.totalMovies ?? 0,
+                active: tab === 'library' && !driveId && !selectedActor,
+                onSelect: () => {
+                  setDriveId('');
+                  setSelectedActor(null);
+                  setTab('library');
+                  setPage(1);
+                },
+              },
+              actors: {
+                label: '演员墙',
+                icon: <Users size={17} />,
+                badge: stats?.totalActors ?? 0,
+                active: tab === 'actors',
+                onSelect: () => {
+                  setViewingActorId(null);
+                  setTab('actors');
+                },
+              },
+              studios: {
+                label: '片商墙',
+                icon: <Building2 size={17} />,
+                badge: studios.length > 0 ? studios.length : undefined,
+                active: tab === 'studios',
+                onSelect: () => {
+                  setViewingStudioName(null);
+                  setTab('studios');
+                },
+              },
+              taxonomy: {
+                label: '分类管理',
+                icon: <Layers size={17} />,
+                active: tab === 'taxonomy',
+                onSelect: () => setTab('taxonomy'),
+              },
+              drives: {
+                label: '硬盘管理',
+                icon: <HardDrive size={17} />,
+                badge: `${stats?.onlineDrivesCount ?? 0}/${stats?.drivesCount ?? 0}`,
+                active: tab === 'drives',
+                onSelect: () => {
+                  setDrivesSubTab('drives');
+                  setTab('drives');
+                },
+              },
+              dashboard: {
+                label: '数据概览',
+                icon: <BarChart3 size={17} />,
+                active: tab === 'dashboard',
+                onSelect: () => setTab('dashboard'),
+              },
+              scraper: {
+                label: '刮削队列',
+                icon: <Sparkles size={17} />,
+                badge: pendingCount > 0 ? pendingCount : undefined,
+                active: tab === 'scraper',
+                onSelect: () => setTab('scraper'),
+              },
+              settings: {
+                label: '设置',
+                icon: <Settings size={17} />,
+                active: tab === 'settings',
+                onSelect: () => setTab('settings'),
+              },
+            };
 
-          <button
-            className={`nav-item ${tab === 'library' && !driveId && !selectedActor ? 'active' : ''}`}
-            onClick={() => {
-              setDriveId('');
-              setSelectedActor(null);
-              setTab('library');
-              setPage(1);
-            }}
-          >
-            {tab === 'library' && !driveId && !selectedActor && renderNavBar()}
-            <Film size={17} />
-            <span>全部影片</span>
-            <span className="nav-badge">{stats?.totalMovies ?? 0}</span>
-          </button>
+            const item = itemMeta[menuId];
+            const dragKey = `menu:${menuId}`;
 
-          <button
-            className={`nav-item ${tab === 'actors' ? 'active' : ''}`}
-            onClick={() => {
-              setViewingActorId(null);
-              setTab('actors');
-            }}
-          >
-            {tab === 'actors' && renderNavBar()}
-            <Users size={17} />
-            <span>演员墙</span>
-            <span className="nav-badge">{stats?.totalActors ?? 0}</span>
-          </button>
-
-          <button className={`nav-item ${tab === 'taxonomy' ? 'active' : ''}`} onClick={() => setTab('taxonomy')}>
-            {tab === 'taxonomy' && renderNavBar()}
-            <Layers size={17} />
-            <span>分类管理</span>
-          </button>
-
-          <button
-            className={`nav-item ${tab === 'drives' ? 'active' : ''}`}
-            onClick={() => {
-              setDrivesSubTab('drives');
-              setTab('drives');
-            }}
-          >
-            {tab === 'drives' && renderNavBar()}
-            <HardDrive size={17} />
-            <span>硬盘管理</span>
-            <span className="nav-badge">
-              {stats?.onlineDrivesCount ?? 0}/{stats?.drivesCount ?? 0}
-            </span>
-          </button>
-
-          <button className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}>
-            {tab === 'dashboard' && renderNavBar()}
-            <BarChart3 size={17} />
-            <span>数据概览</span>
-          </button>
-
-          <button className={`nav-item ${tab === 'scraper' ? 'active' : ''}`} onClick={() => setTab('scraper')}>
-            {tab === 'scraper' && renderNavBar()}
-            <Sparkles size={17} />
-            <span>刮削队列</span>
-            {((stats?.pendingScrape ?? 0) + (stats?.failedScrape ?? 0)) > 0 && (
-              <span className="nav-badge">{(stats?.pendingScrape ?? 0) + (stats?.failedScrape ?? 0)}</span>
-            )}
-          </button>
-
-          <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-            {tab === 'settings' && renderNavBar()}
-            <Settings size={17} />
-            <span>设置</span>
-          </button>
-        </nav>
+            return (
+              <Reorder.Item
+                key={menuId}
+                as="div"
+                value={menuId}
+                role="button"
+                tabIndex={0}
+                className={`nav-item nav-draggable ${item.active ? 'active' : ''} ${
+                  draggingNavKey === dragKey ? 'is-dragging' : ''
+                }`}
+                whileDrag={{ scale: 1.02, zIndex: 25 }}
+                transition={{ layout: { type: 'spring', stiffness: 520, damping: 38 } }}
+                onDragStart={() => {
+                  suppressNavClickRef.current = true;
+                  setDraggingNavKey(dragKey);
+                }}
+                onDragEnd={() => {
+                  setDraggingNavKey(null);
+                  commitMenuOrder();
+                  setTimeout(() => {
+                    suppressNavClickRef.current = false;
+                  }, 120);
+                }}
+                onClick={() => {
+                  if (suppressNavClickRef.current) return;
+                  item.onSelect();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    item.onSelect();
+                  }
+                }}
+                title="点击切换页面，按住上下拖动可调整顺序"
+              >
+                {item.active && renderNavBar()}
+                {item.icon}
+                <span>{item.label}</span>
+                {item.badge !== undefined && <span className="nav-badge">{item.badge}</span>}
+                <GripVertical
+                  size={13}
+                  className={`nav-drag-handle ${item.badge === undefined ? 'push-right' : ''}`}
+                />
+              </Reorder.Item>
+            );
+          })}
+        </Reorder.Group>
 
         {/* Drives Quick Switcher */}
         <div className="nav-section-label" style={{ marginTop: 14 }}>
           移动硬盘 / 目录
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {drives.map((d) => (
-            <button
-              key={d.id}
-              className={`nav-item ${tab === 'library' && driveId === d.id ? 'active' : ''}`}
-              onClick={() => {
-                setDriveId(d.id);
-                setTab('library');
-                setPage(1);
-              }}
-              title={d.rootPath}
-            >
-              {tab === 'library' && driveId === d.id && renderNavBar()}
-              <span className={`status-dot ${d.isOnline ? 'online' : 'offline'}`} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
-                {d.name}
-              </span>
-              <span className="nav-badge">{d.movieCount ?? 0}</span>
-            </button>
-          ))}
-          {drives.length === 0 && (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '6px 10px' }}>尚未添加硬盘目录</div>
-          )}
-        </div>
+        {orderedDrives.length > 0 ? (
+          <Reorder.Group
+            as="div"
+            axis="y"
+            values={orderedDriveIds}
+            onReorder={handleReorderDrives}
+            style={{ display: 'flex', flexDirection: 'column', gap: 2 }}
+          >
+            {orderedDrives.map((d) => {
+              const active = tab === 'library' && driveId === d.id;
+              const dragKey = `drive:${d.id}`;
+              return (
+                <Reorder.Item
+                  key={d.id}
+                  as="div"
+                  value={d.id}
+                  role="button"
+                  tabIndex={0}
+                  className={`nav-item nav-draggable ${active ? 'active' : ''} ${
+                    draggingNavKey === dragKey ? 'is-dragging' : ''
+                  }`}
+                  whileDrag={{ scale: 1.02, zIndex: 25 }}
+                  transition={{ layout: { type: 'spring', stiffness: 520, damping: 38 } }}
+                  onDragStart={() => {
+                    suppressNavClickRef.current = true;
+                    setDraggingNavKey(dragKey);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingNavKey(null);
+                    commitDriveOrder();
+                    setTimeout(() => {
+                      suppressNavClickRef.current = false;
+                    }, 120);
+                  }}
+                  onClick={() => {
+                    if (suppressNavClickRef.current) return;
+                    setDriveId(d.id);
+                    setTab('library');
+                    setPage(1);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDriveId(d.id);
+                      setTab('library');
+                      setPage(1);
+                    }
+                  }}
+                  title={`${d.rootPath}（按住上下拖动可调整顺序）`}
+                >
+                  {active && renderNavBar()}
+                  <span className={`status-dot ${d.isOnline ? 'online' : 'offline'}`} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
+                    {d.name}
+                  </span>
+                  <span className="nav-badge">{d.movieCount ?? 0}</span>
+                  <GripVertical size={13} className="nav-drag-handle" />
+                </Reorder.Item>
+              );
+            })}
+          </Reorder.Group>
+        ) : (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '6px 10px' }}>尚未添加硬盘目录</div>
+        )}
 
         {/* Footer LAN QR & Day/Night Switch & Storage summary */}
         <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -611,7 +859,8 @@ export function App() {
                 options={[
                   { value: 'release_desc', label: '发行日期' },
                   { value: 'added_desc', label: '最新入库' },
-                  { value: 'rating_desc', label: '评分最高' },
+                  { value: 'community_rating_desc', label: 'JavDB 评分' },
+                  { value: 'rating_desc', label: '我的评分' },
                   { value: 'code_asc', label: '番号排序' },
                   { value: 'size_desc', label: '文件体积' },
                   { value: 'plays_desc', label: '常看优先' },
@@ -1050,9 +1299,8 @@ export function App() {
                 setTab('actors');
               }}
               onFilterStudio={(st) => {
-                clearFilters();
-                setStudio(st);
-                setTab('library');
+                setViewingStudioName(st);
+                setTab('studios');
               }}
               onFilterYear={(yr) => {
                 clearFilters();
@@ -1067,13 +1315,37 @@ export function App() {
             />
           )}
 
+          {tab === 'studios' &&
+            (viewingStudioName ? (
+              <StudioDetail
+                studioName={viewingStudioName}
+                initialViewMode={viewMode === 'folder' ? 'landscape' : viewMode}
+                onBack={() => setViewingStudioName(null)}
+                onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
+                onQuickPlay={(m) => void handleQuickPlay(m)}
+                onOpenActor={(id) => {
+                  setViewingActorId(id);
+                  setTab('actors');
+                }}
+                onNotify={notify}
+                movieRefreshTick={movieRefreshTick}
+              />
+            ) : (
+              <StudiosPanel
+                onSelectStudio={(name) => {
+                  setViewingStudioName(name);
+                  setTab('studios');
+                }}
+                onChanged={() => {
+                  void loadMeta();
+                  void loadMovies();
+                }}
+                onNotify={notify}
+              />
+            ))}
+
           {tab === 'taxonomy' && (
             <TaxonomyPanel
-              onFilterStudio={(st) => {
-                clearFilters();
-                setStudio(st);
-                setTab('library');
-              }}
               onFilterSeries={(se) => {
                 clearFilters();
                 setSeries(se);
@@ -1119,7 +1391,7 @@ export function App() {
 
           {tab === 'drives' && (
             <DrivesPanel
-              drives={drives}
+              drives={orderedDrives}
               initialSubTab={drivesSubTab}
               onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
               onQuickPlay={(m) => void handleQuickPlay(m)}
@@ -1152,6 +1424,7 @@ export function App() {
               themeConfig={themeConfig}
               onChangeTheme={handleChangeTheme}
               onToggleDayNight={handleToggleDayNight}
+              onResetSidebarOrder={handleResetSidebarOrder}
               onNotify={notify}
             />
           )}
@@ -1203,6 +1476,10 @@ export function App() {
             onFilterActor={(actor) => {
               setViewingActorId(actor.id);
               setTab('actors');
+            }}
+            onFilterStudio={(st) => {
+              setViewingStudioName(st);
+              setTab('studios');
             }}
             onFilterTag={(id) => {
               setTagId(id);

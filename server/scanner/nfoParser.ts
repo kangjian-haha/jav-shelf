@@ -41,10 +41,11 @@ export function parseNfoXml(xmlContent: string): LocalNfoMetadata {
     if (name && !actors.includes(name)) actors.push(name);
   });
 
+  const actorSet = new Set(actors.map((a) => a.toLowerCase()));
   const tags: string[] = [];
   $('genre, tag').each((_, el) => {
     const name = $(el).text().trim();
-    if (name && !tags.includes(name)) tags.push(name);
+    if (name && !actorSet.has(name.toLowerCase()) && !tags.includes(name)) tags.push(name);
   });
 
   const releaseDate = textOf(['premiered', 'releasedate', 'release']);

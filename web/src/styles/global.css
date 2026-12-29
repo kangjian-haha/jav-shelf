@@ -442,6 +442,43 @@ img {
   color: var(--accent);
 }
 
+.nav-item.nav-draggable {
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.nav-item.nav-draggable.is-dragging {
+  cursor: grabbing;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+  color: var(--text-primary);
+}
+
+.nav-drag-handle {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0;
+  margin-left: 2px;
+  transition: opacity 0.14s ease, color 0.14s ease;
+  pointer-events: none;
+}
+
+.nav-drag-handle.push-right {
+  margin-left: auto;
+}
+
+.nav-item:hover .nav-drag-handle,
+.nav-item.is-dragging .nav-drag-handle {
+  opacity: 0.65;
+}
+
+.nav-item.is-dragging .nav-drag-handle {
+  opacity: 1;
+  color: var(--accent);
+}
+
 /* Drive status dots */
 .status-dot {
   width: 8px;

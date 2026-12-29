@@ -1,35 +1,38 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Building2,
+  Camera,
   Check,
   GitMerge,
+  Image as ImageIcon,
   Layers,
+  RotateCcw,
   Search,
   Tag,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { api, formatBytes } from '../api/client';
-import type { TaxonomyOverviewResponse } from '../types';
-import { resolveBundledStudioLogo } from './studioAssets';
+import { api, formatBytes, mediaUrl } from '../api/client';
+import type { MovieSummary, SeriesOverviewItem, TaxonomyOverviewResponse } from '../types';
+import { PosterImage } from './PosterImage';
 
 interface TaxonomyPanelProps {
-  onFilterStudio: (studio: string) => void;
   onFilterSeries: (series: string) => void;
   onFilterTag: (tagId: string) => void;
   onChanged: () => void;
   onNotify: (msg: string) => void;
 }
 
-type TaxTab = 'studios' | 'series' | 'tags';
+type TaxTab = 'series' | 'tags';
 
 export function TaxonomyPanel({
-  onFilterStudio,
   onFilterSeries,
   onFilterTag,
   onChanged,
   onNotify,
 }: TaxonomyPanelProps) {
-  const [activeTab, setActiveTab] = useState<TaxTab>('studios');
+  const [activeTab, setActiveTab] = useState<TaxTab>('series');
   const [data, setData] = useState<TaxonomyOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -37,6 +40,14 @@ export function TaxonomyPanel({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [targetName, setTargetName] = useState('');
   const [merging, setMerging] = useState(false);
+  const [deletingTagId, setDeletingTagId] = useState<string | null>(null);
+
+  // Series custom cover picker modal state
+  const [coverModalSeries, setCoverModalSeries] = useState<SeriesOverviewItem | null>(null);
+  const [seriesMovies, setSeriesMovies] = useState<MovieSummary[]>([]);
+  const [loadingSeriesMovies, setLoadingSeriesMovies] = useState(false);
+  const [savingSeriesCover, setSavingSeriesCover] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,6 +64,15 @@ export function TaxonomyPanel({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!coverModalSeries) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCoverModalSeries(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [coverModalSeries]);
 
   const switchTab = (next: TaxTab) => {
     setActiveTab(next);
@@ -77,7 +97,7 @@ export function TaxonomyPanel({
     if (!cleanTarget || selectedKeys.length === 0 || merging) return;
     setMerging(true);
     try {
-      const kind = activeTab === 'studios' ? 'studio' : activeTab === 'series' ? 'series' : 'tag';
+      const kind = activeTab === 'series' ? 'series' : 'tag';
       await api.mergeTaxonomy({
         kind,
         sources: selectedKeys,
@@ -96,12 +116,88 @@ export function TaxonomyPanel({
     }
   };
 
+  const handleDeleteTag = async (tagId: string, tagName: string) => {
+    if (deletingTagId) return;
+    setDeletingTagId(tagId);
+    try {
+      await api.deleteTag(tagId);
+      onNotify(`已删除标签「${tagName}」`);
+      onChanged();
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '删除标签失败');
+    } finally {
+      setDeletingTagId(null);
+    }
+  };
+
+  const openSeriesCoverModal = async (seriesItem: SeriesOverviewItem) => {
+    setCoverModalSeries(seriesItem);
+    setSeriesMovies([]);
+    setLoadingSeriesMovies(true);
+    try {
+      const res = await api.getMovies({
+        series: seriesItem.name,
+        sortBy: 'community_rating_desc',
+        page: 1,
+        pageSize: 60,
+      });
+      setSeriesMovies(res.items);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '加载系列影片失败');
+    } finally {
+      setLoadingSeriesMovies(false);
+    }
+  };
+
+  const handlePickSeriesMovieCover = async (coverPath: string | null) => {
+    if (!coverModalSeries || savingSeriesCover) return;
+    setSavingSeriesCover(true);
+    try {
+      await api.setSeriesCover({
+        seriesName: coverModalSeries.name,
+        coverPath,
+      });
+      onNotify(coverPath ? `已更新系列「${coverModalSeries.name}」的代表封面` : '已恢复自动挑选系列封面');
+      setCoverModalSeries(null);
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新系列封面失败');
+    } finally {
+      setSavingSeriesCover(false);
+    }
+  };
+
+  const handleUploadSeriesCoverFile = (file: File | null) => {
+    if (!file || !coverModalSeries || savingSeriesCover) return;
+    if (file.size > 10 * 1024 * 1024) {
+      onNotify('图片不能超过 10MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      setSavingSeriesCover(true);
+      try {
+        await api.setSeriesCover({
+          seriesName: coverModalSeries.name,
+          dataUrl,
+        });
+        onNotify(`已上传系列「${coverModalSeries.name}」的自定义封面`);
+        setCoverModalSeries(null);
+        await load();
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : '上传系列封面失败');
+      } finally {
+        setSavingSeriesCover(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const q = search.trim().toLowerCase();
 
-  const filteredStudios = useMemo(
-    () => (data?.studios ?? []).filter((s) => !q || s.name.toLowerCase().includes(q)),
-    [data?.studios, q],
-  );
   const filteredSeries = useMemo(
     () => (data?.series ?? []).filter((s) => !q || s.name.toLowerCase().includes(q)),
     [data?.series, q],
@@ -117,7 +213,7 @@ export function TaxonomyPanel({
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>分类与标签管理</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-            按片商、系列、标签纵览影库分布，支持重命名或将重复项一键合并归一
+            按系列海报墙与标签纵览影库分布，支持重命名、自定义系列封面或一键合并重复项
           </div>
         </div>
 
@@ -128,7 +224,7 @@ export function TaxonomyPanel({
               className="input"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索片商、系列或标签..."
+              placeholder="搜索系列或标签..."
             />
           </div>
 
@@ -149,15 +245,6 @@ export function TaxonomyPanel({
 
       {/* Sub Tabs */}
       <div className="taxonomy-tabs">
-        <button
-          type="button"
-          className={`taxonomy-tab ${activeTab === 'studios' ? 'active' : ''}`}
-          onClick={() => switchTab('studios')}
-        >
-          <Building2 size={15} />
-          <span>片商 Studio</span>
-          <span className="nav-badge">{data?.studios.length ?? 0}</span>
-        </button>
         <button
           type="button"
           className={`taxonomy-tab ${activeTab === 'series' ? 'active' : ''}`}
@@ -215,131 +302,284 @@ export function TaxonomyPanel({
 
       {loading ? (
         <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在汇总分类数据...</div>
-      ) : activeTab === 'studios' ? (
-        filteredStudios.length === 0 ? (
+      ) : activeTab === 'series' ? (
+        filteredSeries.length === 0 ? (
           <div className="empty-state" style={{ marginTop: 12 }}>
-            <Building2 size={32} color="var(--text-muted)" />
-            <h3>暂无匹配的片商</h3>
+            <Layers size={34} color="var(--text-muted)" />
+            <h3>{q ? '暂无匹配的系列' : '影库中暂无系列信息'}</h3>
+            <p>{q ? '试试更换搜索关键词。' : '刮削带系列信息的影片后，这里会自动生成系列海报墙。'}</p>
           </div>
         ) : (
-          <div className="studio-masonry-wall">
-            {filteredStudios.map((s) => {
+          <div className="series-poster-grid">
+            {filteredSeries.map((s) => {
               const selected = selectedKeys.includes(s.name);
-              const bundled = resolveBundledStudioLogo(s.name);
+              const leadCover = mediaUrl(s.covers[0]);
+              const backCover1 = mediaUrl(s.covers[1]);
+              const backCover2 = mediaUrl(s.covers[2]);
+              const stackDepth = s.count >= 3 ? 2 : s.count === 2 ? 1 : 0;
 
               return (
-                <button
+                <div
                   key={s.name}
-                  type="button"
-                  className={`studio-flip-card ${mergeMode ? 'merge-mode' : ''} ${selected ? 'selected' : ''}`}
-                  onClick={() => (mergeMode ? toggleKey(s.name, s.name) : onFilterStudio(s.name))}
+                  role="button"
+                  tabIndex={0}
+                  className={`series-poster-card ${selected ? 'selected' : ''} ${
+                    stackDepth > 0 ? 'has-stack' : ''
+                  }`}
+                  onClick={() => (mergeMode ? toggleKey(s.name, s.name) : onFilterSeries(s.name))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (mergeMode) toggleKey(s.name, s.name);
+                      else onFilterSeries(s.name);
+                    }
+                  }}
                 >
-                  <div className="studio-flip-inner">
-                    {/* Front Face: Pure Organic Brand Logo */}
-                    <div
-                      className={`studio-flip-face studio-flip-front ${
-                        bundled ? `plate-${bundled.plate}` : 'plate-custom'
-                      }`}
-                    >
-                      {mergeMode && (
-                        <span className={`studio-flip-check actor-merge-check ${selected ? 'checked' : ''}`}>
-                          {selected && <Check size={11} strokeWidth={3} />}
-                        </span>
-                      )}
+                  {/* Layered Collection Stack Area */}
+                  <div className="series-poster-stack">
+                    {stackDepth >= 2 && (
+                      <div
+                        className="series-stack-layer layer-2"
+                        style={backCover2 ? { backgroundImage: `url(${backCover2})` } : undefined}
+                      />
+                    )}
+                    {stackDepth >= 1 && (
+                      <div
+                        className="series-stack-layer layer-1"
+                        style={backCover1 ? { backgroundImage: `url(${backCover1})` } : undefined}
+                      />
+                    )}
 
-                      {bundled ? (
-                        <img
-                          src={bundled.url}
-                          alt={s.name}
-                          loading="lazy"
-                          className="studio-wall-logo-img"
-                        />
+                    <div className="series-poster-media">
+                      {leadCover ? (
+                        <PosterImage src={leadCover} alt={s.name} framing="landscape" loading="lazy" />
                       ) : (
-                        <div className="studio-wall-typographic">
-                          <span className="studio-wall-typo-name">{s.name}</span>
-                          <span className="studio-wall-typo-sub mono">{s.count} 部</span>
+                        <div className="series-poster-fallback">
+                          <Layers size={28} color="var(--accent)" />
+                          <span>{s.name}</span>
                         </div>
                       )}
-                    </div>
 
-                    {/* Back Face: Pure Black Minimalist Info Card */}
-                    <div className="studio-flip-face studio-flip-back">
-                      <div className="studio-back-name" title={s.name}>
-                        {s.name}
-                      </div>
-                      <div className="studio-back-stats mono">
-                        <span className="studio-back-count">
-                          <strong>{s.count}</strong> 部影片
+                      {/* Top-left: Merge Checkbox or Cover Picker Button */}
+                      {mergeMode ? (
+                        <span className={`series-poster-check actor-merge-check ${selected ? 'checked' : ''}`}>
+                          {selected && <Check size={11} strokeWidth={3} />}
                         </span>
-                        <span className="studio-back-dot">·</span>
-                        <span className="studio-back-size">{formatBytes(s.totalSizeBytes)}</span>
-                      </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="series-cover-edit-btn"
+                          title="更换该系列的代表封面"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openSeriesCoverModal(s);
+                          }}
+                        >
+                          <Camera size={13} />
+                          <span>换封面</span>
+                        </button>
+                      )}
+
+                      {/* Top-right: Movie Count Pill */}
+                      <span className="series-poster-count-badge mono">
+                        <Layers size={11} />
+                        {s.count} 部
+                      </span>
                     </div>
                   </div>
-                </button>
+
+                  {/* Card Footer */}
+                  <div className="series-poster-body">
+                    <div className="series-poster-title" title={s.name}>
+                      {s.name}
+                    </div>
+                    <div className="series-poster-meta mono">
+                      <span>{s.count} 部影片</span>
+                      <span>·</span>
+                      <span>{formatBytes(s.totalSizeBytes)}</span>
+                      {s.hasCustomCover && <span className="series-custom-pin">已自定义封面</span>}
+                    </div>
+                  </div>
+                </div>
               );
             })}
           </div>
         )
       ) : (
         <div className="taxonomy-grid">
-          {activeTab === 'series' &&
-            filteredSeries.map((s) => {
-              const selected = selectedKeys.includes(s.name);
-              return (
-                <button
-                  key={s.name}
-                  type="button"
-                  className={`taxonomy-card ${selected ? 'selected' : ''}`}
-                  onClick={() => (mergeMode ? toggleKey(s.name, s.name) : onFilterSeries(s.name))}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    {mergeMode && (
-                      <span className={`actor-merge-check ${selected ? 'checked' : ''}`}>
-                        {selected && <Check size={11} strokeWidth={3} />}
-                      </span>
-                    )}
-                    <span className="taxonomy-card-name" title={s.name}>
-                      {s.name}
+          {filteredTags.map((t) => {
+            const selected = selectedKeys.includes(t.id);
+            return (
+              <div
+                key={t.id}
+                role="button"
+                tabIndex={0}
+                className={`taxonomy-card ${selected ? 'selected' : ''}`}
+                onClick={() => (mergeMode ? toggleKey(t.id, t.name) : onFilterTag(t.id))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (mergeMode) toggleKey(t.id, t.name);
+                    else onFilterTag(t.id);
+                  }
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  {mergeMode && (
+                    <span className={`actor-merge-check ${selected ? 'checked' : ''}`}>
+                      {selected && <Check size={11} strokeWidth={3} />}
                     </span>
-                  </div>
-                  <div className="taxonomy-card-meta mono">
-                    <span>{s.count} 部</span>
-                    <span>{formatBytes(s.totalSizeBytes)}</span>
-                  </div>
-                </button>
-              );
-            })}
-
-          {activeTab === 'tags' &&
-            filteredTags.map((t) => {
-              const selected = selectedKeys.includes(t.id);
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`taxonomy-card ${selected ? 'selected' : ''}`}
-                  onClick={() => (mergeMode ? toggleKey(t.id, t.name) : onFilterTag(t.id))}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    {mergeMode && (
-                      <span className={`actor-merge-check ${selected ? 'checked' : ''}`}>
-                        {selected && <Check size={11} strokeWidth={3} />}
-                      </span>
-                    )}
-                    <span className="taxonomy-card-name" title={t.name}>
-                      {t.name}
-                    </span>
-                    {t.kind === 'custom' && <span className="cselect-option-tag">自定义</span>}
-                  </div>
-                  <div className="taxonomy-card-meta mono">
-                    <span>{t.movieCount ?? 0} 部</span>
-                  </div>
-                </button>
-              );
-            })}
+                  )}
+                  <span className="taxonomy-card-name" title={t.name}>
+                    {t.name}
+                  </span>
+                  {t.kind === 'custom' && <span className="cselect-option-tag">自定义</span>}
+                </div>
+                <div className="taxonomy-card-meta taxonomy-card-meta-row mono">
+                  <span>{t.movieCount ?? 0} 部</span>
+                  {!mergeMode && (
+                    <button
+                      type="button"
+                      className="taxonomy-tag-del"
+                      title={`删除标签「${t.name}」`}
+                      disabled={deletingTagId === t.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteTag(t.id, t.name);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
+
+      {/* Series Cover Picker Modal */}
+      {coverModalSeries &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCoverModalSeries(null);
+            }}
+          >
+            <div className="studio-norm-modal series-cover-modal" role="dialog" aria-modal="true">
+              <div className="studio-norm-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <ImageIcon size={18} color="var(--accent)" />
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: 17 }}>选择系列代表封面</h2>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      {coverModalSeries.name} · 从本系列影片封面对挑选，或上传自定义海报
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label="关闭"
+                  onClick={() => setCoverModalSeries(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="studio-norm-body">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] ?? null;
+                      e.target.value = '';
+                      handleUploadSeriesCoverFile(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingSeriesCover}
+                    onClick={() => uploadInputRef.current?.click()}
+                  >
+                    <Upload size={14} />
+                    上传本地图片作为系列海报
+                  </button>
+
+                  {coverModalSeries.hasCustomCover && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={savingSeriesCover}
+                      onClick={() => void handlePickSeriesMovieCover(null)}
+                    >
+                      <RotateCcw size={13} />
+                      恢复自动挑选
+                    </button>
+                  )}
+                </div>
+
+                {loadingSeriesMovies ? (
+                  <div style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                    正在加载系列内影片封面...
+                  </div>
+                ) : (
+                  <div className="series-cover-picker-grid">
+                    {seriesMovies
+                      .filter((m) => Boolean(m.fanartPath || m.posterPath))
+                      .map((m) => {
+                        const rel = m.fanartPath || m.posterPath!;
+                        const src = mediaUrl(rel)!;
+                        const isCurrent = coverModalSeries.covers[0] === rel;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={`series-cover-option ${isCurrent ? 'active' : ''}`}
+                            disabled={savingSeriesCover}
+                            onClick={() => void handlePickSeriesMovieCover(rel)}
+                          >
+                            <div className="series-cover-option-img">
+                              <PosterImage src={src} alt={m.code} framing="landscape" loading="lazy" />
+                              {isCurrent && (
+                                <span className="series-cover-current-tag">
+                                  <Check size={11} strokeWidth={3} /> 当前封面
+                                </span>
+                              )}
+                            </div>
+                            <div className="series-cover-option-meta">
+                              <span className="mono" style={{ color: 'var(--accent-amber)', fontWeight: 600 }}>
+                                {m.code}
+                              </span>
+                              <span className="series-cover-option-title" title={m.title}>
+                                {m.title}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              <div className="studio-norm-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setCoverModalSeries(null)}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

@@ -76,7 +76,7 @@ describe('browser userscript integration APIs', () => {
       expect(scriptRes.statusCode).toBe(200);
       expect(scriptRes.headers['content-disposition']).toContain('jav-shelf-helper.user.js');
       expect(scriptRes.body).toContain('// ==UserScript==');
-      expect(scriptRes.body).toContain('@version      1.2.1');
+      expect(scriptRes.body).toContain('@version      1.2.2');
       expect(scriptRes.body).toContain('http://127.0.0.1:9821');
       expect(scriptRes.body).toContain('// @match        *://javdb584.com/*');
       expect(scriptRes.body).toContain('// @match        *://*.javdb584.com/*');
@@ -117,8 +117,9 @@ describe('browser userscript integration APIs', () => {
         totalSizeBytes: 2_500_000_000,
       });
 
-      // Add a custom user tag on movieA to verify it survives clipping
+      // Add a custom user tag and personal rating on movieA to verify they survive clipping
       srv.repo.addTagToMovie(movieAId, '必看收藏', 'custom');
+      srv.repo.updateMovieMetadata(movieAId, { rating: 5 });
 
       // 1. Test local search endpoint used by manual picker
       const searchRes = await srv.app.inject({
@@ -144,6 +145,8 @@ describe('browser userscript integration APIs', () => {
             title: '网页剪藏测试标题',
             releaseDate: '2025-03-18',
             durationSec: 3600,
+            communityRating: 4.46,
+            communityRatingCount: 512,
             studio: 'FC2卖家',
             director: '测试导演',
             actors: ['石川澪'],
@@ -164,9 +167,13 @@ describe('browser userscript integration APIs', () => {
           releaseDate: string;
           year: number;
           durationSec: number;
+          rating: number;
+          communityRating: number | null;
+          communityRatingCount: number | null;
           studio: string;
           scrapeStatus: string;
           scrapeSource: string;
+          scrapeUrl: string | null;
           manualLocked: boolean;
           fanartPath: string | null;
           posterPath: string | null;
@@ -184,9 +191,13 @@ describe('browser userscript integration APIs', () => {
       expect(importJson.movie.releaseDate).toBe('2025-03-18');
       expect(importJson.movie.year).toBe(2025);
       expect(importJson.movie.durationSec).toBe(3600);
+      expect(importJson.movie.rating).toBe(5); // Personal rating preserved
+      expect(importJson.movie.communityRating).toBe(4.46);
+      expect(importJson.movie.communityRatingCount).toBe(512);
       expect(importJson.movie.studio).toBe('FC2卖家');
       expect(importJson.movie.scrapeStatus).toBe('done');
       expect(importJson.movie.scrapeSource).toBe('userscript-javdb');
+      expect(importJson.movie.scrapeUrl).toBe('https://javdb.com/v/test123');
       expect(importJson.movie.manualLocked).toBe(true);
       expect(importJson.movie.fanartPath).toMatch(/^fanart\/.+\.png$/);
       expect(importJson.movie.posterPath).toBe(importJson.movie.fanartPath);
@@ -203,7 +214,7 @@ describe('browser userscript integration APIs', () => {
         expect(fs.existsSync(path.join(srv.paths.mediaDir, stillRel))).toBe(true);
       }
 
-      // 3. Import directly by explicit movieId (manual binding when page code differs)
+      // 3. Import directly by explicit movieId with lower community rating, then verify sorting by community_rating_desc
       const bindRes = await srv.app.inject({
         method: 'POST',
         url: '/api/integration/import-metadata',
@@ -213,6 +224,8 @@ describe('browser userscript integration APIs', () => {
           syncAvatars: false,
           metadata: {
             title: '手动指定绑定标题',
+            communityRating: 3.85,
+            communityRatingCount: 40,
             studio: 'Prestige',
             genres: ['4K'],
           },
@@ -222,8 +235,16 @@ describe('browser userscript integration APIs', () => {
       const bindJson = bindRes.json() as { ok: boolean; movie: { title: string; studio: string; scrapeSource: string } };
       expect(bindJson.ok).toBe(true);
       expect(bindJson.movie.title).toBe('手动指定绑定标题');
-      expect(bindJson.movie.studio).toBe('Prestige');
+      expect(bindJson.movie.studio).toBe('PRESTIGE');
       expect(bindJson.movie.scrapeSource).toBe('userscript-javbus');
+
+      const sortedRes = await srv.app.inject({
+        method: 'GET',
+        url: '/api/movies?sortBy=community_rating_desc',
+      });
+      expect(sortedRes.statusCode).toBe(200);
+      const sortedJson = sortedRes.json() as { items: { id: string; communityRating: number | null }[] };
+      expect(sortedJson.items.map((m) => m.id)).toEqual([movieAId, movieBId]);
 
       // 4. Returns 404 when movie cannot be found
       const missRes = await srv.app.inject({

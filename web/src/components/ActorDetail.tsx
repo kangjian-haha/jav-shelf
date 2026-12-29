@@ -90,7 +90,9 @@ export function ActorDetail({
   } | null>(null);
 
   const [viewMode, setViewMode] = useState<'poster' | 'landscape' | 'list'>(initialViewMode);
-  const [sortBy, setSortBy] = useState<'release_desc' | 'added_desc' | 'rating_desc' | 'size_desc'>('release_desc');
+  const [sortBy, setSortBy] = useState<
+    'release_desc' | 'added_desc' | 'community_rating_desc' | 'rating_desc' | 'size_desc'
+  >('release_desc');
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [subtitleOnly, setSubtitleOnly] = useState(false);
   const [ltxOnly, setLtxOnly] = useState(false);
@@ -676,7 +678,8 @@ export function ActorDetail({
             options={[
               { value: 'release_desc', label: '按发行日期' },
               { value: 'added_desc', label: '按最新入库' },
-              { value: 'rating_desc', label: '按评分最高' },
+              { value: 'community_rating_desc', label: '按 JavDB 评分' },
+              { value: 'rating_desc', label: '按我的评分' },
               { value: 'size_desc', label: '按文件体积' },
             ]}
             onChange={(val) => setSortBy(val)}

@@ -584,6 +584,8 @@ ${matchLines.join('\n')}
     let code = fallbackCode || '';
     let releaseDate = null;
     let durationSec = null;
+    let communityRating = null;
+    let communityRatingCount = null;
     let director = null;
     let studio = null;
     let label = null;
@@ -608,6 +610,19 @@ ${matchLines.join('\n')}
         if (dm) releaseDate = dm[0];
       } else if (/時長|时长/i.test(key)) {
         durationSec = parseMinutesToSec(rawVal);
+      } else if (/評分|评分|Rating/i.test(key)) {
+        const sm = rawVal.match(/(\\d(?:\\.\\d{1,2})?)\\s*(?:分|,|，|\\/|\\s|$)/);
+        if (sm) {
+          const r = parseFloat(sm[1]);
+          if (Number.isFinite(r) && r > 0 && r <= 5) {
+            communityRating = Math.round(r * 100) / 100;
+          }
+        }
+        const cm = rawVal.match(/(?:由|by)\\s*(\\d[\\d,]*)\\s*(?:人|users?|votes?|評|评)/i);
+        if (cm) {
+          const cnt = parseInt(cm[1].replace(/,/g, ''), 10);
+          if (Number.isFinite(cnt) && cnt > 0) communityRatingCount = cnt;
+        }
       } else if (/導演|导演/i.test(key)) {
         const txt = valEl.querySelector('a')?.textContent?.trim() || rawVal;
         if (!isPlaceholderText(txt)) director = txt;
@@ -680,6 +695,8 @@ ${matchLines.join('\n')}
       title,
       releaseDate,
       durationSec,
+      communityRating,
+      communityRatingCount,
       director,
       studio,
       label,
@@ -698,6 +715,8 @@ ${matchLines.join('\n')}
     let code = fallbackCode || '';
     let releaseDate = null;
     let durationSec = null;
+    let communityRating = null;
+    let communityRatingCount = null;
     let director = null;
     let studio = null;
     let label = null;
@@ -773,6 +792,8 @@ ${matchLines.join('\n')}
       title,
       releaseDate,
       durationSec,
+      communityRating,
+      communityRatingCount,
       director,
       studio,
       label,
@@ -847,6 +868,8 @@ ${matchLines.join('\n')}
             title: meta.title,
             releaseDate: meta.releaseDate,
             durationSec: meta.durationSec,
+            communityRating: meta.communityRating ?? null,
+            communityRatingCount: meta.communityRatingCount ?? null,
             director: meta.director,
             studio: meta.studio,
             label: meta.label,

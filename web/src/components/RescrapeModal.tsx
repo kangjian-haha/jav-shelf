@@ -227,6 +227,12 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
                     height={14}
                     className="badge badge-sub"
                   />
+                  {preview.communityRating != null && preview.communityRating > 0 && (
+                    <span className="badge badge-4k mono">
+                      ★ {preview.communityRating.toFixed(2)}
+                      {preview.communityRatingCount ? ` (${preview.communityRatingCount}人)` : ''}
+                    </span>
+                  )}
                   <span className="mono" style={{ fontWeight: 700, color: 'var(--accent-amber)', fontSize: 14 }}>
                     {preview.code}
                   </span>

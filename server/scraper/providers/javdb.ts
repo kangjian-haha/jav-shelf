@@ -142,6 +142,32 @@ export function findBestJavDbCandidate(
   return null;
 }
 
+export function parseJavDbScoreText(raw: string): { rating: number; count: number | null } | null {
+  const text = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  const scoreMatch = text.match(/(\d(?:\.\d{1,2})?)\s*(?:分|,|，|\/|$|\s)/);
+  if (!scoreMatch) return null;
+  const rating = Number.parseFloat(scoreMatch[1]);
+  if (!Number.isFinite(rating) || rating <= 0 || rating > 5) return null;
+
+  const countMatch =
+    text.match(/(?:由|by)\s*(\d[\d,]*)\s*(?:人|users?|votes?|評|评)/i) ||
+    text.match(/(\d[\d,]*)\s*(?:人評價|人评价|users?)/i);
+  let count: number | null = null;
+  if (countMatch) {
+    const parsed = Number.parseInt(countMatch[1].replace(/,/g, ''), 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      count = parsed;
+    }
+  }
+
+  return {
+    rating: Math.round(rating * 100) / 100,
+    count,
+  };
+}
+
 export function parseJavDbDetailHtml(
   html: string,
   fallbackCode: string,
@@ -170,6 +196,8 @@ export function parseJavDbDetailHtml(
   let canonicalCode = fallbackCode.trim().toUpperCase();
   let releaseDate: string | null = null;
   let durationSec: number | null = null;
+  let communityRating: number | null = null;
+  let communityRatingCount: number | null = null;
   let director: string | null = null;
   let studio: string | null = null;
   let label: string | null = null;
@@ -191,6 +219,12 @@ export function parseJavDbDetailHtml(
     } else if (/時長|时长|Duration/i.test(labelText)) {
       const m = valueText.match(/(\d+)/);
       if (m) durationSec = Number.parseInt(m[1], 10) * 60;
+    } else if (/評分|评分|Rating/i.test(labelText)) {
+      const parsedScore = parseJavDbScoreText(valueText);
+      if (parsedScore) {
+        communityRating = parsedScore.rating;
+        communityRatingCount = parsedScore.count;
+      }
     } else if (/導演|导演|Director/i.test(labelText)) {
       director = valueEl.find('a').first().text().trim() || null;
     } else if (/片商|Maker/i.test(labelText)) {
@@ -259,6 +293,8 @@ export function parseJavDbDetailHtml(
     releaseDate: finalReleaseDate,
     year: year && Number.isFinite(year) ? year : null,
     durationSec,
+    communityRating,
+    communityRatingCount,
     posterUrl: fanartUrl,
     fanartUrl,
     extrafanartUrls: extrafanartUrls.slice(0, 12),
@@ -351,7 +387,8 @@ export class JavDbProvider implements ScraperProvider {
     if (detailBlockReason) throw new Error(detailBlockReason);
     if (detailRes.status !== 200) return null;
 
-    return parseJavDbDetailHtml(detailRes.body, fallbackCode, baseUrl);
+    const parsed = parseJavDbDetailHtml(detailRes.body, fallbackCode, baseUrl);
+    return parsed ? { ...parsed, sourceUrl: detailUrl } : null;
   }
 }
 

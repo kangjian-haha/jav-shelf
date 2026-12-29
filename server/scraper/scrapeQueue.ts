@@ -144,7 +144,14 @@ export class ScrapeQueue {
       try {
         const result = await provider.scrape(targetCode, ctx);
         if (result) {
-          return { ok: true, metadata: result, triedProviders };
+          return {
+            ok: true,
+            metadata: {
+              ...result,
+              studio: this.repo.normalizeStudioName(result.studio) ?? result.studio,
+            },
+            triedProviders,
+          };
         }
       } catch (err) {
         errors.push(`${provider.name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -199,13 +206,19 @@ export class ScrapeQueue {
       title: metadata.title || normalizedCode,
       originalTitle: metadata.originalTitle ?? null,
       plot: metadata.plot ?? null,
-      studio: metadata.studio ?? null,
+      studio: this.repo.normalizeStudioName(metadata.studio),
       label: metadata.label ?? null,
       series: metadata.series ?? null,
       director: metadata.director ?? null,
       releaseDate: metadata.releaseDate ?? null,
       year: metadata.year ?? null,
       durationSec: metadata.durationSec ?? undefined,
+      ...(metadata.communityRating != null && metadata.communityRating > 0
+        ? {
+            communityRating: metadata.communityRating,
+            communityRatingCount: metadata.communityRatingCount ?? null,
+          }
+        : {}),
       posterPath: artwork.posterPath ?? undefined,
       fanartPath: artwork.fanartPath ?? undefined,
       extrafanart: artwork.extrafanart,
@@ -213,6 +226,7 @@ export class ScrapeQueue {
       scrapedTags: Array.isArray(metadata.tags) ? metadata.tags : [],
       scrapeStatus: 'done',
       scrapeSource: metadata.source || 'manual',
+      scrapeUrl: metadata.sourceUrl ?? null,
       scrapeError: null,
     });
 
@@ -411,13 +425,19 @@ export class ScrapeQueue {
         title: metadata.title || code,
         originalTitle: metadata.originalTitle ?? null,
         plot: metadata.plot ?? null,
-        studio: metadata.studio ?? null,
+        studio: this.repo.normalizeStudioName(metadata.studio),
         label: metadata.label ?? null,
         series: metadata.series ?? null,
         director: metadata.director ?? null,
         releaseDate: metadata.releaseDate ?? null,
         year: metadata.year ?? null,
         durationSec: metadata.durationSec ?? undefined,
+        ...(metadata.communityRating != null && metadata.communityRating > 0
+          ? {
+              communityRating: metadata.communityRating,
+              communityRatingCount: metadata.communityRatingCount ?? null,
+            }
+          : {}),
         posterPath: artwork.posterPath ?? undefined,
         fanartPath: artwork.fanartPath ?? undefined,
         extrafanart: artwork.extrafanart,
@@ -425,6 +445,7 @@ export class ScrapeQueue {
         scrapedTags: metadata.tags,
         scrapeStatus: 'done',
         scrapeSource: metadata.source,
+        scrapeUrl: metadata.sourceUrl ?? null,
         scrapeError: null,
       });
 

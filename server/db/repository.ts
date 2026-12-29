@@ -1,6 +1,65 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_SETTINGS, type AppSettings } from './database.js';
+import {
+  normalizeStudioLookupKey,
+  resolveBuiltInCanonicalStudio,
+} from '../scraper/studioLogos.js';
+
+export interface StudioAliasRecord {
+  aliasKey: string;
+  aliasRaw: string;
+  canonicalName: string;
+  createdAt: string;
+}
+
+export interface StudioNormalizationGroup {
+  targetName: string;
+  isDuplicateMerge: boolean;
+  affectedMovies: number;
+  totalMovies: number;
+  sources: {
+    name: string;
+    count: number;
+    totalSizeBytes: number;
+    reason: 'custom_alias' | 'builtin' | 'already_canonical';
+  }[];
+}
+
+export interface StudioNormalizationPreview {
+  groups: StudioNormalizationGroup[];
+  duplicateGroupsCount: number;
+  totalGroupsCount: number;
+  totalAffectedMovies: number;
+  customAliases: StudioAliasRecord[];
+}
+
+export interface StudioActorSummary {
+  id: string;
+  name: string;
+  avatarPath: string | null;
+  samplePoster: string | null;
+  movieCount: number;
+}
+
+export interface StudioDetailResponse {
+  studio: {
+    name: string;
+    sampleFanart: string | null;
+  };
+  stats: {
+    totalMovies: number;
+    onlineMovies: number;
+    watchedMovies: number;
+    favoriteMovies: number;
+    totalSizeBytes: number;
+    totalActors: number;
+    avgCommunityRating: number | null;
+    earliestReleaseDate: string | null;
+    latestReleaseDate: string | null;
+  };
+  actors: StudioActorSummary[];
+}
 
 export interface DriveRecord {
   id: string;
@@ -119,6 +178,8 @@ export interface MovieSummary {
   year: number | null;
   durationSec: number | null;
   rating: number;
+  communityRating: number | null;
+  communityRatingCount: number | null;
   isWatched: boolean;
   isFavorite: boolean;
   playCount: number;
@@ -135,6 +196,7 @@ export interface MovieSummary {
   extrafanart: string[];
   scrapeStatus: string;
   scrapeSource: string | null;
+  scrapeUrl: string | null;
   scrapeError: string | null;
   driveId: string;
   driveName: string;
@@ -167,7 +229,7 @@ export interface MovieQueryOptions {
   maxDurationSec?: number;
   minDurationSec?: number;
   excludeMovieId?: string;
-  sortBy?: 'added_desc' | 'release_desc' | 'rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc';
+  sortBy?: 'added_desc' | 'release_desc' | 'rating_desc' | 'community_rating_desc' | 'code_asc' | 'size_desc' | 'plays_desc';
   page?: number;
   pageSize?: number;
 }
@@ -355,6 +417,30 @@ export class LibraryRepository {
   deleteDrive(id: string): boolean {
     const res = this.db.prepare('DELETE FROM drives WHERE id = ?').run(id);
     return Number(res.changes) > 0;
+  }
+
+  getDriveRelativeFilePaths(driveId: string): { relativePath: string; movieId: string }[] {
+    const rows = this.db
+      .prepare('SELECT relative_path, movie_id FROM movie_files WHERE drive_id = ?')
+      .all(driveId) as { relative_path: string; movie_id: string }[];
+    return rows.map((r) => ({
+      relativePath: String(r.relative_path),
+      movieId: String(r.movie_id),
+    }));
+  }
+
+  findDriveByRootPath(rootPath: string, excludeDriveId?: string): DriveRecord | null {
+    const normalizePath = (p: string) => {
+      const trimmed = p.trim().replace(/[\\/]+$/, '');
+      return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed;
+    };
+    const target = normalizePath(rootPath);
+    if (!target) return null;
+    for (const d of this.listDrives()) {
+      if (excludeDriveId && d.id === excludeDriveId) continue;
+      if (normalizePath(d.rootPath) === target) return d;
+    }
+    return null;
   }
 
   // ---------- Movies & Files ----------
@@ -678,6 +764,8 @@ export class LibraryRepository {
       year?: number | null;
       durationSec?: number | null;
       rating?: number;
+      communityRating?: number | null;
+      communityRatingCount?: number | null;
       isWatched?: boolean;
       isFavorite?: boolean;
       hasSubtitle?: boolean;
@@ -690,6 +778,7 @@ export class LibraryRepository {
       extrafanart?: string[];
       scrapeStatus?: string;
       scrapeSource?: string | null;
+      scrapeUrl?: string | null;
       scrapeError?: string | null;
       notes?: string;
       actors?: string[];
@@ -716,6 +805,8 @@ export class LibraryRepository {
     if (patch.year !== undefined) add('year', patch.year);
     if (patch.durationSec !== undefined) add('duration_sec', patch.durationSec);
     if (patch.rating !== undefined) add('rating', patch.rating);
+    if (patch.communityRating !== undefined) add('community_rating', patch.communityRating);
+    if (patch.communityRatingCount !== undefined) add('community_rating_count', patch.communityRatingCount);
     if (patch.isWatched !== undefined) add('is_watched', patch.isWatched ? 1 : 0);
     if (patch.isFavorite !== undefined) add('is_favorite', patch.isFavorite ? 1 : 0);
     if (patch.hasSubtitle !== undefined) add('has_subtitle', patch.hasSubtitle ? 1 : 0);
@@ -728,6 +819,7 @@ export class LibraryRepository {
     if (patch.extrafanart !== undefined) add('extrafanart_json', JSON.stringify(patch.extrafanart));
     if (patch.scrapeStatus !== undefined) add('scrape_status', patch.scrapeStatus);
     if (patch.scrapeSource !== undefined) add('scrape_source', patch.scrapeSource);
+    if (patch.scrapeUrl !== undefined) add('scrape_url', patch.scrapeUrl);
     if (patch.scrapeError !== undefined) add('scrape_error', patch.scrapeError);
     if (patch.notes !== undefined) add('notes', patch.notes);
 
@@ -871,9 +963,33 @@ export class LibraryRepository {
       )
       .run(movieId);
 
+    // Exclude actor names / aliases of this movie from scraped tags
+    const actorRows = this.db
+      .prepare(
+        `SELECT a.name, a.aliases_json
+         FROM actors a
+         JOIN movie_actors ma ON ma.actor_id = a.id
+         WHERE ma.movie_id = ?`,
+      )
+      .all(movieId) as { name: string; aliases_json: string }[];
+    const actorNames = new Set<string>();
+    for (const r of actorRows) {
+      if (r.name) actorNames.add(r.name.trim().toLowerCase());
+      try {
+        const aliases = JSON.parse(r.aliases_json || '[]') as unknown;
+        if (Array.isArray(aliases)) {
+          for (const a of aliases) {
+            if (typeof a === 'string' && a.trim()) actorNames.add(a.trim().toLowerCase());
+          }
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+
     for (const raw of tagNames) {
       const name = raw.trim();
-      if (!name) continue;
+      if (!name || actorNames.has(name.toLowerCase())) continue;
       const tag = this.ensureTag(name, 'scraped');
       this.db
         .prepare('INSERT OR IGNORE INTO movie_tags (movie_id, tag_id) VALUES (?, ?)')
@@ -912,6 +1028,13 @@ export class LibraryRepository {
 
   removeTagFromMovie(movieId: string, tagId: string): void {
     this.db.prepare('DELETE FROM movie_tags WHERE movie_id = ? AND tag_id = ?').run(movieId, tagId);
+    // Clean up orphaned custom tag if it is no longer attached to any movie
+    const remaining = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM movie_tags WHERE tag_id = ?')
+      .get(tagId) as { cnt: number };
+    if (Number(remaining?.cnt ?? 0) === 0) {
+      this.db.prepare("DELETE FROM tags WHERE id = ? AND kind = 'custom'").run(tagId);
+    }
   }
 
   batchAddCustomTag(movieIds: string[], tagName: string, color?: string): TagRecord {
@@ -1311,6 +1434,7 @@ export class LibraryRepository {
       added_desc: 'm.added_at DESC',
       release_desc: "COALESCE(m.release_date, '') DESC, m.added_at DESC",
       rating_desc: 'm.rating DESC, m.added_at DESC',
+      community_rating_desc: 'COALESCE(m.community_rating, 0) DESC, COALESCE(m.community_rating_count, 0) DESC, m.added_at DESC',
       code_asc: 'm.code ASC',
       size_desc: 'm.total_size_bytes DESC',
       plays_desc: 'm.play_count DESC, m.last_played_at DESC',
@@ -1802,7 +1926,13 @@ export class LibraryRepository {
 
   getTaxonomyOverview(): {
     studios: { name: string; count: number; totalSizeBytes: number }[];
-    series: { name: string; count: number; totalSizeBytes: number }[];
+    series: {
+      name: string;
+      count: number;
+      totalSizeBytes: number;
+      covers: string[];
+      hasCustomCover: boolean;
+    }[];
     tags: TagRecord[];
   } {
     const studioRows = this.db
@@ -1825,18 +1955,365 @@ export class LibraryRepository {
       )
       .all() as SqlRow[];
 
+    const customCoverRows = this.db
+      .prepare('SELECT series_name, cover_path FROM series_covers')
+      .all() as { series_name: string; cover_path: string }[];
+    const customCoverMap = new Map<string, string>();
+    for (const r of customCoverRows) {
+      if (r.series_name && r.cover_path) {
+        customCoverMap.set(String(r.series_name), String(r.cover_path));
+      }
+    }
+
+    const seriesArtworkRows = this.db
+      .prepare(
+        `SELECT series, COALESCE(fanart_path, poster_path) AS cover
+         FROM movies
+         WHERE series IS NOT NULL AND series != ''
+           AND (fanart_path IS NOT NULL OR poster_path IS NOT NULL)
+         ORDER BY COALESCE(community_rating, 0) DESC, COALESCE(release_date, '') DESC, added_at DESC`,
+      )
+      .all() as { series: string; cover: string }[];
+
+    const coversBySeries = new Map<string, string[]>();
+    for (const r of seriesArtworkRows) {
+      const sName = String(r.series);
+      const cov = String(r.cover);
+      let list = coversBySeries.get(sName);
+      if (!list) {
+        list = [];
+        coversBySeries.set(sName, list);
+      }
+      if (list.length < 4 && !list.includes(cov)) {
+        list.push(cov);
+      }
+    }
+
     return {
       studios: studioRows.map((r) => ({
         name: String(r.name),
         count: Number(r.cnt),
         totalSizeBytes: Number(r.total_size ?? 0),
       })),
-      series: seriesRows.map((r) => ({
-        name: String(r.name),
-        count: Number(r.cnt),
-        totalSizeBytes: Number(r.total_size ?? 0),
-      })),
+      series: seriesRows.map((r) => {
+        const name = String(r.name);
+        const pinned = customCoverMap.get(name) ?? null;
+        const autoCovers = coversBySeries.get(name) ?? [];
+        const covers = pinned
+          ? [pinned, ...autoCovers.filter((c) => c !== pinned)].slice(0, 4)
+          : autoCovers;
+        return {
+          name,
+          count: Number(r.cnt),
+          totalSizeBytes: Number(r.total_size ?? 0),
+          covers,
+          hasCustomCover: Boolean(pinned),
+        };
+      }),
       tags: this.listTags(),
+    };
+  }
+
+  setSeriesCover(seriesName: string, coverPath: string | null): void {
+    const clean = seriesName.trim();
+    if (!clean) return;
+    if (!coverPath || !coverPath.trim()) {
+      this.db.prepare('DELETE FROM series_covers WHERE series_name = ?').run(clean);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO series_covers (series_name, cover_path, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(series_name) DO UPDATE SET
+           cover_path = excluded.cover_path,
+           updated_at = excluded.updated_at`,
+      )
+      .run(clean, coverPath.trim(), new Date().toISOString());
+  }
+
+  getStudioDetail(studioName: string): StudioDetailResponse | null {
+    const cleanName = studioName.trim();
+    if (!cleanName) return null;
+
+    const statRow = this.db
+      .prepare(
+        `SELECT
+           COUNT(*) AS total_movies,
+           SUM(CASE WHEN d.is_online = 1 THEN 1 ELSE 0 END) AS online_movies,
+           SUM(CASE WHEN m.is_watched = 1 THEN 1 ELSE 0 END) AS watched_movies,
+           SUM(CASE WHEN m.is_favorite = 1 THEN 1 ELSE 0 END) AS favorite_movies,
+           COALESCE(SUM(m.total_size_bytes), 0) AS total_size_bytes,
+           AVG(CASE WHEN m.community_rating IS NOT NULL AND m.community_rating > 0 THEN m.community_rating END) AS avg_community_rating,
+           MIN(NULLIF(m.release_date, '')) AS earliest_release_date,
+           MAX(NULLIF(m.release_date, '')) AS latest_release_date
+         FROM movies m
+         JOIN drives d ON d.id = m.drive_id
+         WHERE m.studio = ?`,
+      )
+      .get(cleanName) as SqlRow | undefined;
+
+    const totalMovies = Number(statRow?.total_movies ?? 0);
+    if (totalMovies === 0) return null;
+
+    const sampleRow = this.db
+      .prepare(
+        `SELECT COALESCE(fanart_path, poster_path) AS art
+         FROM movies
+         WHERE studio = ? AND (fanart_path IS NOT NULL OR poster_path IS NOT NULL)
+         ORDER BY COALESCE(release_date, '') DESC, added_at DESC
+         LIMIT 1`,
+      )
+      .get(cleanName) as { art: string | null } | undefined;
+
+    const actorRows = this.db
+      .prepare(
+        `SELECT
+           a.id,
+           a.name,
+           a.avatar_path,
+           COUNT(DISTINCT m.id) AS movie_count,
+           (
+             SELECT COALESCE(m2.poster_path, m2.fanart_path)
+             FROM movies m2
+             JOIN movie_actors ma2 ON ma2.movie_id = m2.id
+             WHERE ma2.actor_id = a.id AND m2.studio = ?
+               AND (m2.poster_path IS NOT NULL OR m2.fanart_path IS NOT NULL)
+             ORDER BY COALESCE(m2.release_date, '') DESC
+             LIMIT 1
+           ) AS sample_poster
+         FROM actors a
+         JOIN movie_actors ma ON ma.actor_id = a.id
+         JOIN movies m ON m.id = ma.movie_id
+         WHERE m.studio = ?
+         GROUP BY a.id
+         ORDER BY movie_count DESC, a.name ASC`,
+      )
+      .all(cleanName, cleanName) as SqlRow[];
+
+    const rawAvg = statRow?.avg_community_rating;
+    const avgCommunityRating =
+      rawAvg !== null && rawAvg !== undefined && Number.isFinite(Number(rawAvg))
+        ? Math.round(Number(rawAvg) * 100) / 100
+        : null;
+
+    return {
+      studio: {
+        name: cleanName,
+        sampleFanart: sampleRow?.art ?? null,
+      },
+      stats: {
+        totalMovies,
+        onlineMovies: Number(statRow?.online_movies ?? 0),
+        watchedMovies: Number(statRow?.watched_movies ?? 0),
+        favoriteMovies: Number(statRow?.favorite_movies ?? 0),
+        totalSizeBytes: Number(statRow?.total_size_bytes ?? 0),
+        totalActors: actorRows.length,
+        avgCommunityRating,
+        earliestReleaseDate: statRow?.earliest_release_date ? String(statRow.earliest_release_date) : null,
+        latestReleaseDate: statRow?.latest_release_date ? String(statRow.latest_release_date) : null,
+      },
+      actors: actorRows.map((r) => ({
+        id: String(r.id),
+        name: String(r.name),
+        avatarPath: r.avatar_path ? String(r.avatar_path) : null,
+        samplePoster: r.sample_poster ? String(r.sample_poster) : null,
+        movieCount: Number(r.movie_count ?? 0),
+      })),
+    };
+  }
+
+  private getStudioAliasMap(): Map<string, string> {
+    const rows = this.db
+      .prepare('SELECT alias_key, canonical_name FROM studio_aliases')
+      .all() as { alias_key: string; canonical_name: string }[];
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      map.set(r.alias_key, r.canonical_name);
+    }
+    return map;
+  }
+
+  private resolveStudioWithReason(
+    rawStudio: string,
+    customAliases: Map<string, string>,
+  ): { canonicalName: string; reason: 'custom_alias' | 'builtin' | 'none' } {
+    const trimmed = rawStudio.trim();
+    if (!trimmed) return { canonicalName: '', reason: 'none' };
+    const key = normalizeStudioLookupKey(trimmed);
+    if (key) {
+      const customTarget = customAliases.get(key);
+      if (customTarget) {
+        return { canonicalName: customTarget, reason: 'custom_alias' };
+      }
+    }
+    const builtIn = resolveBuiltInCanonicalStudio(trimmed);
+    if (builtIn) {
+      return { canonicalName: builtIn, reason: 'builtin' };
+    }
+    return { canonicalName: trimmed, reason: 'none' };
+  }
+
+  normalizeStudioName(rawStudio: string | null | undefined): string | null {
+    if (typeof rawStudio !== 'string') return null;
+    const trimmed = rawStudio.replace(/\s+/g, ' ').trim();
+    if (!trimmed) return null;
+    const key = normalizeStudioLookupKey(trimmed);
+    if (key) {
+      const row = this.db
+        .prepare('SELECT canonical_name FROM studio_aliases WHERE alias_key = ?')
+        .get(key) as { canonical_name: string } | undefined;
+      if (row?.canonical_name) return row.canonical_name;
+    }
+    return resolveBuiltInCanonicalStudio(trimmed) ?? trimmed;
+  }
+
+  listStudioAliases(): StudioAliasRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT alias_key, alias_raw, canonical_name, created_at
+         FROM studio_aliases
+         ORDER BY canonical_name ASC, alias_raw ASC`,
+      )
+      .all() as SqlRow[];
+    return rows.map((r) => ({
+      aliasKey: String(r.alias_key),
+      aliasRaw: String(r.alias_raw),
+      canonicalName: String(r.canonical_name),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  deleteStudioAlias(aliasKey: string): boolean {
+    const res = this.db.prepare('DELETE FROM studio_aliases WHERE alias_key = ?').run(aliasKey);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  previewStudioNormalization(): StudioNormalizationPreview {
+    const studioRows = this.db
+      .prepare(
+        `SELECT studio AS name, COUNT(*) AS cnt, COALESCE(SUM(total_size_bytes), 0) AS total_size
+         FROM movies
+         WHERE studio IS NOT NULL AND studio != ''
+         GROUP BY studio
+         ORDER BY cnt DESC, studio ASC`,
+      )
+      .all() as SqlRow[];
+
+    const customAliasMap = this.getStudioAliasMap();
+    const byTarget = new Map<
+      string,
+      {
+        targetName: string;
+        sources: StudioNormalizationGroup['sources'];
+      }
+    >();
+
+    for (const r of studioRows) {
+      const name = String(r.name);
+      const count = Number(r.cnt);
+      const totalSizeBytes = Number(r.total_size ?? 0);
+      const resolved = this.resolveStudioWithReason(name, customAliasMap);
+      const targetName = resolved.canonicalName || name;
+
+      let bucket = byTarget.get(targetName);
+      if (!bucket) {
+        bucket = { targetName, sources: [] };
+        byTarget.set(targetName, bucket);
+      }
+
+      bucket.sources.push({
+        name,
+        count,
+        totalSizeBytes,
+        reason:
+          name === targetName
+            ? 'already_canonical'
+            : resolved.reason === 'custom_alias'
+              ? 'custom_alias'
+              : 'builtin',
+      });
+    }
+
+    const groups: StudioNormalizationGroup[] = [];
+    for (const bucket of byTarget.values()) {
+      const affectedMovies = bucket.sources
+        .filter((s) => s.name !== bucket.targetName)
+        .reduce((sum, s) => sum + s.count, 0);
+      if (affectedMovies === 0) continue;
+
+      const totalMovies = bucket.sources.reduce((sum, s) => sum + s.count, 0);
+      const isDuplicateMerge = bucket.sources.length >= 2;
+
+      groups.push({
+        targetName: bucket.targetName,
+        isDuplicateMerge,
+        affectedMovies,
+        totalMovies,
+        sources: bucket.sources.sort((a, b) => {
+          if (a.name === bucket.targetName) return 1;
+          if (b.name === bucket.targetName) return -1;
+          return b.count - a.count;
+        }),
+      });
+    }
+
+    groups.sort((a, b) => {
+      if (a.isDuplicateMerge !== b.isDuplicateMerge) return a.isDuplicateMerge ? -1 : 1;
+      return b.affectedMovies - a.affectedMovies || a.targetName.localeCompare(b.targetName, 'en');
+    });
+
+    const duplicateGroupsCount = groups.filter((g) => g.isDuplicateMerge).length;
+    const totalAffectedMovies = groups.reduce((sum, g) => sum + g.affectedMovies, 0);
+
+    return {
+      groups,
+      duplicateGroupsCount,
+      totalGroupsCount: groups.length,
+      totalAffectedMovies,
+      customAliases: this.listStudioAliases(),
+    };
+  }
+
+  applyStudioNormalization(targetNames?: string[]): {
+    ok: boolean;
+    normalizedGroups: number;
+    updatedMovies: number;
+  } {
+    const preview = this.previewStudioNormalization();
+    const allowed =
+      Array.isArray(targetNames) && targetNames.length > 0 ? new Set(targetNames) : null;
+    const selected = allowed
+      ? preview.groups.filter((g) => allowed.has(g.targetName))
+      : preview.groups;
+
+    if (selected.length === 0) {
+      return { ok: true, normalizedGroups: 0, updatedMovies: 0 };
+    }
+
+    const now = new Date().toISOString();
+    let updatedMovies = 0;
+
+    this.db.exec('BEGIN');
+    try {
+      const stmt = this.db.prepare('UPDATE movies SET studio = ?, updated_at = ? WHERE studio = ?');
+      for (const group of selected) {
+        for (const src of group.sources) {
+          if (src.name === group.targetName) continue;
+          const res = stmt.run(group.targetName, now, src.name);
+          updatedMovies += Number(res.changes ?? 0);
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return {
+      ok: true,
+      normalizedGroups: selected.length,
+      updatedMovies,
     };
   }
 
@@ -1864,6 +2341,41 @@ export class LibraryRepository {
           if (src === targetName) continue;
           const res = stmt.run(targetName, now, src);
           updatedCount += Number(res.changes ?? 0);
+        }
+
+        if (input.kind === 'studio') {
+          const upsertAlias = this.db.prepare(
+            `INSERT INTO studio_aliases (alias_key, alias_raw, canonical_name, created_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(alias_key) DO UPDATE SET
+               alias_raw = excluded.alias_raw,
+               canonical_name = excluded.canonical_name,
+               created_at = excluded.created_at`,
+          );
+          const rechainAlias = this.db.prepare(
+            'UPDATE studio_aliases SET canonical_name = ? WHERE canonical_name = ?',
+          );
+          const targetKey = normalizeStudioLookupKey(targetName);
+
+          for (const src of sources) {
+            if (src === targetName) continue;
+            const srcKey = normalizeStudioLookupKey(src);
+            if (srcKey && srcKey !== targetKey) {
+              upsertAlias.run(srcKey, src, targetName, now);
+            }
+            rechainAlias.run(targetName, src);
+          }
+
+          // If targetName differs from a built-in rule (e.g. user chose "S1" over "S1 NO.1 STYLE"),
+          // pin targetName itself so built-in normalization respects user's preference.
+          if (targetKey) {
+            const builtInTarget = resolveBuiltInCanonicalStudio(targetName);
+            if (builtInTarget && builtInTarget !== targetName) {
+              upsertAlias.run(targetKey, targetName, targetName, now);
+            } else {
+              this.db.prepare('DELETE FROM studio_aliases WHERE alias_key = ?').run(targetKey);
+            }
+          }
         }
       } else {
         // kind === 'tag': sources are tag IDs
@@ -2075,6 +2587,14 @@ export class LibraryRepository {
       year: row.year !== null && row.year !== undefined ? Number(row.year) : null,
       durationSec: row.duration_sec !== null && row.duration_sec !== undefined ? Number(row.duration_sec) : null,
       rating: Number(row.rating ?? 0),
+      communityRating:
+        row.community_rating !== null && row.community_rating !== undefined
+          ? Number(row.community_rating)
+          : null,
+      communityRatingCount:
+        row.community_rating_count !== null && row.community_rating_count !== undefined
+          ? Number(row.community_rating_count)
+          : null,
       isWatched: Boolean(row.is_watched),
       isFavorite: Boolean(row.is_favorite),
       playCount: Number(row.play_count ?? 0),
@@ -2091,6 +2611,7 @@ export class LibraryRepository {
       extrafanart: safeJsonArray(row.extrafanart_json),
       scrapeStatus: String(row.scrape_status ?? 'pending'),
       scrapeSource: row.scrape_source ? String(row.scrape_source) : null,
+      scrapeUrl: row.scrape_url ? String(row.scrape_url) : null,
       scrapeError: row.scrape_error ? String(row.scrape_error) : null,
       driveId: String(row.drive_id),
       driveName: String(row.drive_name ?? ''),

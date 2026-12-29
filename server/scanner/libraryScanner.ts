@@ -359,7 +359,7 @@ export class LibraryScanner {
       title: nfo?.title || nfo?.code || fallbackCode,
       originalTitle: nfo?.originalTitle ?? null,
       plot: nfo?.plot ?? null,
-      studio: nfo?.studio ?? null,
+      studio: this.repo.normalizeStudioName(nfo?.studio),
       label: nfo?.label ?? null,
       series: nfo?.series ?? null,
       director: nfo?.director ?? null,

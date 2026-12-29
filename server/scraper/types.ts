@@ -1,5 +1,6 @@
 export interface ScrapedMetadata {
   source: string;
+  sourceUrl?: string | null;
   code: string;
   title: string;
   originalTitle?: string | null;
@@ -11,6 +12,8 @@ export interface ScrapedMetadata {
   releaseDate?: string | null;
   year?: number | null;
   durationSec?: number | null;
+  communityRating?: number | null;
+  communityRatingCount?: number | null;
   posterUrl?: string | null;
   fanartUrl?: string | null;
   extrafanartUrls: string[];

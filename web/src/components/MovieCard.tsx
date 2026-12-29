@@ -13,6 +13,29 @@ interface MovieCardProps {
   onQuickPlay: () => void;
 }
 
+function formatCoverDuration(sec: number | null | undefined): string | null {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return null;
+  const total = Math.round(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function formatReleaseDate(releaseDate: string | null | undefined, year: number | null | undefined): string | null {
+  const raw = releaseDate?.trim();
+  if (raw) {
+    const m = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (m) {
+      return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    }
+    return raw;
+  }
+  return year ? String(year) : null;
+}
+
 export function MovieCard({
   movie,
   viewMode,
@@ -29,6 +52,10 @@ export function MovieCard({
 
   const actorText =
     movie.actors.length > 0 ? movie.actors.map((a) => a.name).join(' / ') : movie.studio || movie.driveName;
+
+  const durationLabel = formatCoverDuration(movie.durationSec);
+  const releaseDateLabel = formatReleaseDate(movie.releaseDate, movie.year);
+  const canHoverPlay = !selectMode && movie.driveOnline;
 
   if (viewMode === 'list') {
     return (
@@ -60,12 +87,13 @@ export function MovieCard({
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', gap: 8, marginTop: 2 }}>
             <span>{actorText}</span>
+            {durationLabel && <span className="mono">{durationLabel}</span>}
             {!movie.driveOnline && <span style={{ color: 'var(--accent-crimson)' }}>离线 · {movie.driveName}</span>}
           </div>
         </div>
 
-        <div className="hide-mobile" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-          {movie.releaseDate || '--'}
+        <div className="hide-mobile mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+          {releaseDateLabel || '--'}
         </div>
 
         <div className="hide-mobile" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
@@ -158,7 +186,16 @@ export function MovieCard({
           </div>
         </div>
 
-        {!selectMode && movie.driveOnline && (
+        {durationLabel && (
+          <span
+            className={`poster-duration-badge ${canHoverPlay ? 'hide-on-hover-play' : ''}`}
+            title={`片长 ${formatDuration(movie.durationSec)}`}
+          >
+            {durationLabel}
+          </span>
+        )}
+
+        {canHoverPlay && (
           <button
             className="poster-hover-play"
             aria-label="快速播放"
@@ -176,14 +213,32 @@ export function MovieCard({
       <div className="card-body">
         <div className="card-meta-top">
           <span className="card-code">{movie.code}</span>
-          {movie.rating > 0 ? (
-            <span className="card-rating">
-              <Star size={11} fill="var(--accent-amber)" color="var(--accent-amber)" />
-              {movie.rating.toFixed(1)}
-            </span>
-          ) : (
-            <span className="card-rating">{movie.year || formatDuration(movie.durationSec)}</span>
-          )}
+          <div className="card-meta-right">
+            {releaseDateLabel && (
+              <span className="card-date mono" title={`发行日期：${releaseDateLabel}`}>
+                {releaseDateLabel}
+              </span>
+            )}
+            {movie.communityRating != null && movie.communityRating > 0 && (
+              <span
+                className="card-community-rating mono"
+                title={
+                  movie.communityRatingCount
+                    ? `JavDB 评分：${movie.communityRating.toFixed(2)} 分（${movie.communityRatingCount} 人评价）`
+                    : `JavDB 评分：${movie.communityRating.toFixed(2)} 分`
+                }
+              >
+                <span className="card-db-dot">DB</span>
+                {movie.communityRating.toFixed(2)}
+              </span>
+            )}
+            {movie.rating > 0 && (
+              <span className="card-rating" title={`我的评分：${movie.rating.toFixed(1)} 星`}>
+                <Star size={11} fill="var(--accent-amber)" color="var(--accent-amber)" />
+                {movie.rating.toFixed(1)}
+              </span>
+            )}
+          </div>
         </div>
         <div className="card-title" title={movie.title}>
           {movie.title}

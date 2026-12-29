@@ -40,10 +40,17 @@ interface SettingsPanelProps {
   themeConfig: ThemeConfig;
   onChangeTheme: (patch: Partial<ThemeConfig>, origin?: ThemeTransitionOrigin) => void;
   onToggleDayNight: (origin?: ThemeTransitionOrigin) => void;
+  onResetSidebarOrder?: () => void;
   onNotify: (msg: string) => void;
 }
 
-export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, onNotify }: SettingsPanelProps) {
+export function SettingsPanel({
+  themeConfig,
+  onChangeTheme,
+  onToggleDayNight,
+  onResetSidebarOrder,
+  onNotify,
+}: SettingsPanelProps) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [targetDataDir, setTargetDataDir] = useState('');
@@ -288,7 +295,8 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
     e.preventDefault();
     setSaving(true);
     try {
-      const updated = await api.updateSettings(settings);
+      const { sidebarMenuOrder: _m, sidebarDriveOrder: _d, ...restSettings } = settings;
+      const updated = await api.updateSettings(restSettings);
       setSettings(updated);
       onNotify('设置已保存（修改局域网端口后重启软件生效）');
     } catch (err) {
@@ -324,6 +332,17 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               背景底色与主题色独立自由搭配，支持圆形扩散无缝切换
             </span>
+            {onResetSidebarOrder && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={onResetSidebarOrder}
+                title="将左侧主菜单与硬盘列表恢复为默认顺序"
+              >
+                <RotateCcw size={13} />
+                恢复默认菜单顺序
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -682,7 +701,7 @@ export function SettingsPanel({ themeConfig, onChangeTheme, onToggleDayNight, on
                 浏览器油猴脚本联动（已入库提示 + 详情页剪藏）
               </div>
               <span className="badge badge-part mono" style={{ fontSize: 11 }}>
-                v1.2.1 · http://127.0.0.1:{settings.lanPort || 9821}
+                v1.2.2 · http://127.0.0.1:{settings.lanPort || 9821}
               </span>
             </div>
 
