@@ -701,7 +701,7 @@ export function SettingsPanel({
                 浏览器油猴脚本联动（已入库提示 + 详情页剪藏）
               </div>
               <span className="badge badge-part mono" style={{ fontSize: 11 }}>
-                v1.2.4 · http://127.0.0.1:{settings.lanPort || 9821}
+                v1.2.5 · http://127.0.0.1:{settings.lanPort || 9821}
               </span>
             </div>
 

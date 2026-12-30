@@ -56,6 +56,16 @@ export class JavBusProvider implements ScraperProvider {
     const tags: string[] = [];
     const actors: string[] = [];
     const actorAvatars: Record<string, string> = {};
+    const actorUrls: Record<string, { javbusUrl?: string }> = {};
+
+    const recordStarUrl = (name: string, rawHref: string | undefined) => {
+      const href = rawHref?.trim();
+      if (!name || !href || !/\/star\/[^/?#]+/i.test(href)) return;
+      const resolved = resolveUrl(href, baseUrl);
+      if (/^https?:\/\//i.test(resolved)) {
+        actorUrls[name] = { javbusUrl: resolved };
+      }
+    };
 
     $('.info p').each((_, el) => {
       const text = $(el).text().trim();
@@ -81,6 +91,8 @@ export class JavBusProvider implements ScraperProvider {
     $('.avatar-box').each((_, el) => {
       const name = $(el).find('span').first().text().trim() || $(el).find('img').first().attr('title')?.trim() || '';
       const imgSrc = $(el).find('img').first().attr('src');
+      const starHref = $(el).attr('href') || $(el).find('a[href*="/star/"]').first().attr('href');
+      if (name) recordStarUrl(name, starHref);
       if (name && imgSrc && !imgSrc.includes('nowprinting')) {
         actorAvatars[name] = resolveUrl(imgSrc, baseUrl);
       }
@@ -88,20 +100,27 @@ export class JavBusProvider implements ScraperProvider {
 
     $('.star-name a').each((_, el) => {
       const val = $(el).text().trim();
-      if (val && !actors.includes(val)) actors.push(val);
+      if (val) {
+        recordStarUrl(val, $(el).attr('href'));
+        if (!actors.includes(val)) actors.push(val);
+      }
     });
 
     // JavBus also wraps star links inside `.info .genre` with onmouseover="hoverdiv(...,'star_...')"
     // and href="/star/...". Collect only genuine genre links and exclude actor names.
     const actorNameSet = new Set(actors.map((a) => a.toLowerCase()));
     $('.info .genre a').each((_, el) => {
-      const href = ($(el).attr('href') || '').toLowerCase();
+      const rawHref = $(el).attr('href') || '';
+      const href = rawHref.toLowerCase();
       const parentOnMouseOver = ($(el).closest('.genre').attr('onmouseover') || '').toLowerCase();
       if (href.includes('/star/') || parentOnMouseOver.includes('star_')) {
         const starName = $(el).text().trim();
-        if (starName && !actors.includes(starName)) {
-          actors.push(starName);
-          actorNameSet.add(starName.toLowerCase());
+        if (starName) {
+          recordStarUrl(starName, rawHref);
+          if (!actors.includes(starName)) {
+            actors.push(starName);
+            actorNameSet.add(starName.toLowerCase());
+          }
         }
         return;
       }
@@ -150,6 +169,7 @@ export class JavBusProvider implements ScraperProvider {
       extrafanartUrls: extrafanartUrls.slice(0, 12),
       actors,
       actorGenders,
+      ...(Object.keys(actorUrls).length > 0 ? { actorUrls } : {}),
       actorAvatars,
       tags,
       referer: `${baseUrl}/`,

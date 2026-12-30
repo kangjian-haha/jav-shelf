@@ -80,6 +80,7 @@ export interface ActorRecord {
   hobbies?: string | null;
   bio?: string | null;
   javbusUrl?: string | null;
+  javdbUrl?: string | null;
   wikiUrl?: string | null;
   profileUpdatedAt?: string | null;
 }
@@ -436,6 +437,7 @@ export interface ScrapedMetadataPreview {
   extrafanartFallbacks?: Record<string, string>;
   actors: string[];
   actorGenders?: Record<string, ActorGender>;
+  actorUrls?: Record<string, { javbusUrl?: string; javdbUrl?: string }>;
   actorAvatars?: Record<string, string>;
   tags: string[];
   referer?: string;

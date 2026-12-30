@@ -593,6 +593,7 @@ ${matchLines.join('\n')}
     const genres = [];
     const actors = [];
     const actorGenders = {};
+    const actorUrls = {};
 
     const blocks = panel.querySelectorAll('.panel-block');
     blocks.forEach((block) => {
@@ -673,6 +674,13 @@ ${matchLines.join('\n')}
           if (!actorGenders[name] || gender === 'female') {
             actorGenders[name] = gender;
           }
+
+          const href = (a.getAttribute('href') || '').trim();
+          if (href && /\\/actors\\/(?!censored\\b|uncensored\\b|western\\b|fc2\\b|amateur\\b)[^/?#]+/i.test(href)) {
+            const resolvedActorUrl = resolveUrl(href);
+            if (resolvedActorUrl) actorUrls[name] = { javdbUrl: resolvedActorUrl };
+          }
+
           if (seen.has(name)) return;
           seen.add(name);
           if (gender === 'female') femaleActors.push(name);
@@ -768,6 +776,7 @@ ${matchLines.join('\n')}
       series,
       actors,
       actorGenders,
+      actorUrls,
       genres,
       coverUrl,
       stillsUrls: stillsUrls.slice(0, MAX_STILLS),
@@ -789,6 +798,7 @@ ${matchLines.join('\n')}
     let series = null;
     const genres = [];
     const actors = [];
+    const actorUrls = {};
 
     info.querySelectorAll('p').forEach((p) => {
       const header = p.querySelector('.header')?.textContent || '';
@@ -829,7 +839,14 @@ ${matchLines.join('\n')}
     );
     starLinks.forEach((el) => {
       const name = el.textContent.replace(/\\s+/g, ' ').trim();
-      if (name && !isPlaceholderText(name) && !actors.includes(name)) {
+      if (!name || isPlaceholderText(name)) return;
+      const anchor = el.tagName === 'A' ? el : el.closest('a[href]');
+      const href = (anchor?.getAttribute('href') || '').trim();
+      if (href && /\\/star\\/[^/?#]+/i.test(href)) {
+        const resolved = resolveUrl(href);
+        if (resolved) actorUrls[name] = { javbusUrl: resolved };
+      }
+      if (!actors.includes(name)) {
         actors.push(name);
       }
     });
@@ -872,6 +889,7 @@ ${matchLines.join('\n')}
       series,
       actors,
       actorGenders,
+      actorUrls,
       genres,
       coverUrl,
       stillsUrls: stillsUrls.slice(0, MAX_STILLS),

@@ -619,7 +619,7 @@ export function ActorDetail({
                 type="button"
                 className="actor-brand-btn brand-javbus"
                 onClick={() => openExternalUrl(links.javbusUrl)}
-                title={`前往 JavBus：${links.javbusUrl}`}
+                title={`${actor.javbusUrl ? '直达 JavBus 演员主页' : '前往 JavBus 搜索'}：${links.javbusUrl}`}
                 aria-label="打开 JavBus"
               >
                 <img src={javbusLogoUrl} alt="JavBus" />
@@ -629,7 +629,7 @@ export function ActorDetail({
                 type="button"
                 className="actor-brand-btn brand-javdb"
                 onClick={() => openExternalUrl(links.javdbUrl)}
-                title={`前往 JavDB：${links.javdbUrl}`}
+                title={`${actor.javdbUrl ? '直达 JavDB 演员主页' : '前往 JavDB 搜索'}：${links.javdbUrl}`}
                 aria-label="打开 JavDB"
               >
                 <JavDbWordmarkSvg height={21} />

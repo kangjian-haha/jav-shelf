@@ -1,5 +1,10 @@
 export type ActorGender = 'female' | 'male' | 'unknown';
 
+export interface ActorExternalUrls {
+  javbusUrl?: string;
+  javdbUrl?: string;
+}
+
 export interface ScrapedMetadata {
   source: string;
   sourceUrl?: string | null;
@@ -22,6 +27,7 @@ export interface ScrapedMetadata {
   extrafanartFallbacks?: Record<string, string>;
   actors: string[];
   actorGenders?: Record<string, ActorGender>;
+  actorUrls?: Record<string, ActorExternalUrls>;
   actorAvatars?: Record<string, string>;
   tags: string[];
   referer?: string;

@@ -235,6 +235,7 @@ export function parseJavDbDetailHtml(
   const tags: string[] = [];
   const actors: string[] = [];
   const actorGenders: Record<string, ActorGender> = {};
+  const actorUrls: Record<string, { javdbUrl?: string }> = {};
 
   $('.movie-panel-info .panel-block').each((_, el) => {
     const labelText = $(el).find('strong').first().text().replace(/[:：\s]+/g, '').trim();
@@ -315,6 +316,15 @@ export function parseJavDbDetailHtml(
         if (!actorGenders[name] || gender === 'female') {
           actorGenders[name] = gender;
         }
+
+        const href = $a.attr('href')?.trim();
+        if (href && /\/actors\/(?!censored\b|uncensored\b|western\b|fc2\b|amateur\b)[^/?#]+/i.test(href)) {
+          const resolvedActorUrl = resolveUrl(href, baseUrl);
+          if (/^https?:\/\//i.test(resolvedActorUrl)) {
+            actorUrls[name] = { javdbUrl: resolvedActorUrl };
+          }
+        }
+
         if (seen.has(name)) return;
         seen.add(name);
 
@@ -421,6 +431,7 @@ export function parseJavDbDetailHtml(
     ...(Object.keys(extrafanartFallbacks).length > 0 ? { extrafanartFallbacks } : {}),
     actors,
     actorGenders,
+    ...(Object.keys(actorUrls).length > 0 ? { actorUrls } : {}),
     tags,
     referer: `${baseUrl}/`,
   };

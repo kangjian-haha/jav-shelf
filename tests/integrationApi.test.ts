@@ -76,8 +76,9 @@ describe('browser userscript integration APIs', () => {
       expect(scriptRes.statusCode).toBe(200);
       expect(scriptRes.headers['content-disposition']).toContain('jav-shelf-helper.user.js');
       expect(scriptRes.body).toContain('// ==UserScript==');
-      expect(scriptRes.body).toContain('@version      1.2.4');
+      expect(scriptRes.body).toContain('@version      1.2.5');
       expect(scriptRes.body).toContain('actor-female');
+      expect(scriptRes.body).toContain('actorUrls');
       expect(scriptRes.body).toContain('http://127.0.0.1:9821');
       expect(scriptRes.body).toContain('// @match        *://javdb584.com/*');
       expect(scriptRes.body).toContain('// @match        *://*.javdb584.com/*');
@@ -156,6 +157,15 @@ describe('browser userscript integration APIs', () => {
               '石川澪': 'female',
               'しみけん': 'male',
             },
+            actorUrls: {
+              '石川澪': {
+                javdbUrl: 'https://javdb.com/actors/ABC1',
+                javbusUrl: 'https://www.javbus.com/star/xyz',
+              },
+              'しみけん': {
+                javdbUrl: 'https://javdb.com/actors/M99',
+              },
+            },
             genres: ['单体作品', '高画质'],
             coverDataUrl: SAMPLE_PNG_DATA_URL,
             stillsDataUrls: [SAMPLE_PNG_DATA_URL, SAMPLE_PNG_DATA_URL],
@@ -214,6 +224,20 @@ describe('browser userscript integration APIs', () => {
         { name: '石川澪', gender: 'female' },
         { name: 'しみけん', gender: 'male' },
       ]);
+
+      // Verify direct actor homepage externalLinks (and mirror rebasing when javdbBaseUrl changes)
+      srv.repo.updateSettings({ javdbBaseUrl: 'https://javdb584.com' });
+      const femaleActorId = importJson.movie.actors.find((a) => a.name === '石川澪')!.id;
+      const actorDetailRes = await srv.app.inject({ method: 'GET', url: `/api/actors/${femaleActorId}` });
+      expect(actorDetailRes.statusCode).toBe(200);
+      const actorDetail = actorDetailRes.json() as {
+        actor: { javdbUrl: string | null; javbusUrl: string | null };
+        externalLinks: { javdbUrl: string; javbusUrl: string };
+      };
+      expect(actorDetail.actor.javdbUrl).toBe('https://javdb.com/actors/ABC1');
+      expect(actorDetail.actor.javbusUrl).toBe('https://www.javbus.com/star/xyz');
+      expect(actorDetail.externalLinks.javdbUrl).toBe('https://javdb584.com/actors/ABC1');
+      expect(actorDetail.externalLinks.javbusUrl).toBe('https://www.javbus.com/star/xyz');
 
       // Verify /api/actors gender filtering (female / male / all) and PATCH gender update
       const femaleActorsRes = await srv.app.inject({ method: 'GET', url: '/api/actors?gender=female' });

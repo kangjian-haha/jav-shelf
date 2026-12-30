@@ -391,6 +391,9 @@ export const api = {
       debutYear?: string | null;
       hobbies?: string | null;
       bio?: string | null;
+      javbusUrl?: string | null;
+      javdbUrl?: string | null;
+      wikiUrl?: string | null;
     },
   ): Promise<
     | { ok: true; actor: ActorRecord }

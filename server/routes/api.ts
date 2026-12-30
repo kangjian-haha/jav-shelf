@@ -13,7 +13,7 @@ import type { LibraryScanner } from '../scanner/libraryScanner.js';
 import type { ScrapeQueue } from '../scraper/scrapeQueue.js';
 import type { ScrapedMetadata } from '../scraper/types.js';
 import type { GfriendsAvatarService } from '../scraper/gfriendsAvatar.js';
-import { fetchAndSaveActorProfile } from '../scraper/actorProfileScraper.js';
+import { fetchAndSaveActorProfile, resolveActorHomepageUrl } from '../scraper/actorProfileScraper.js';
 import { inspectPathVolume } from '../scanner/driveDetector.js';
 import {
   detectLocalPlayers,
@@ -775,8 +775,18 @@ export function registerApiRoutes(
         topStudios,
       },
       externalLinks: {
-        javbusUrl: actor.javbusUrl || `${javbusBase}/searchstar/${encodeURIComponent(actor.name)}`,
-        javdbUrl: `${javdbBase}/search?q=${encodeURIComponent(actor.name)}&f=actor`,
+        javbusUrl: resolveActorHomepageUrl(
+          actor.javbusUrl,
+          javbusBase,
+          'javbus',
+          `${javbusBase}/searchstar/${encodeURIComponent(actor.name)}`,
+        ),
+        javdbUrl: resolveActorHomepageUrl(
+          actor.javdbUrl,
+          javdbBase,
+          'javdb',
+          `${javdbBase}/search?q=${encodeURIComponent(actor.name)}&f=actor`,
+        ),
         wikiUrl: actor.wikiUrl,
       },
     };
@@ -792,8 +802,18 @@ export function registerApiRoutes(
     return {
       ...res,
       externalLinks: {
-        javbusUrl: res.actor?.javbusUrl || `${javbusBase}/searchstar/${encodeURIComponent(actor.name)}`,
-        javdbUrl: `${javdbBase}/search?q=${encodeURIComponent(actor.name)}&f=actor`,
+        javbusUrl: resolveActorHomepageUrl(
+          res.actor?.javbusUrl,
+          javbusBase,
+          'javbus',
+          `${javbusBase}/searchstar/${encodeURIComponent(actor.name)}`,
+        ),
+        javdbUrl: resolveActorHomepageUrl(
+          res.actor?.javdbUrl,
+          javdbBase,
+          'javdb',
+          `${javdbBase}/search?q=${encodeURIComponent(actor.name)}&f=actor`,
+        ),
         wikiUrl: res.actor?.wikiUrl ?? null,
       },
     };
@@ -815,6 +835,7 @@ export function registerApiRoutes(
       hobbies?: string | null;
       bio?: string | null;
       javbusUrl?: string | null;
+      javdbUrl?: string | null;
       wikiUrl?: string | null;
     };
   }>('/api/actors/:id', async (request, reply) => {
@@ -1167,6 +1188,7 @@ export function registerApiRoutes(
         plot?: string | null;
         actors?: string[];
         actorGenders?: Record<string, string>;
+        actorUrls?: Record<string, { javbusUrl?: string; javdbUrl?: string }>;
         genres?: string[];
         coverUrl?: string | null;
         posterUrl?: string | null;
@@ -1286,6 +1308,27 @@ export function registerApiRoutes(
           }
           if (Object.keys(cleanGenders).length > 0) {
             patch.actorGenders = cleanGenders;
+          }
+        }
+        if (meta.actorUrls && typeof meta.actorUrls === 'object') {
+          const cleanUrls: Record<string, { javbusUrl?: string; javdbUrl?: string }> = {};
+          for (const [k, v] of Object.entries(meta.actorUrls)) {
+            const name = k.trim();
+            if (!name || !v || typeof v !== 'object') continue;
+            const javbusUrl =
+              typeof v.javbusUrl === 'string' && /^https?:\/\//i.test(v.javbusUrl.trim())
+                ? v.javbusUrl.trim()
+                : undefined;
+            const javdbUrl =
+              typeof v.javdbUrl === 'string' && /^https?:\/\//i.test(v.javdbUrl.trim())
+                ? v.javdbUrl.trim()
+                : undefined;
+            if (javbusUrl || javdbUrl) {
+              cleanUrls[name] = { javbusUrl, javdbUrl };
+            }
+          }
+          if (Object.keys(cleanUrls).length > 0) {
+            patch.actorUrls = cleanUrls;
           }
         }
       }
@@ -1412,7 +1455,7 @@ export function registerApiRoutes(
 
       const script = generateUserscript({
         serverOrigin,
-        version: '1.2.4',
+        version: '1.2.5',
         extraDomains,
       });
 

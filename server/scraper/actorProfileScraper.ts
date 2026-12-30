@@ -15,6 +15,7 @@ interface PartialProfile {
   hobbies?: string | null;
   bio?: string | null;
   javbusUrl?: string | null;
+  javdbUrl?: string | null;
   wikiUrl?: string | null;
 }
 
@@ -245,11 +246,193 @@ async function fetchWikipediaProfile(
   }
 }
 
+function normalizeSiteBaseUrl(raw: string | undefined, fallback: string): string {
+  const trimmed = raw?.trim() || fallback;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return withProto.replace(/\/+$/, '');
+}
+
+const JAVDB_ACTOR_PATH_RE = /^\/actors\/(?!censored\b|uncensored\b|western\b|fc2\b|amateur\b)[^/?#]+/i;
+const JAVBUS_STAR_PATH_RE = /^\/star\/[^/?#]+/i;
+
+/**
+ * Resolve an actor's external homepage URL for JavBus/JavDB:
+ * - If a direct actor homepage URL was captured (e.g. /actors/gwE or /star/xxx),
+ *   rebase its origin onto the user's currently configured mirror domain.
+ * - Otherwise fall back to the search URL.
+ */
+export function resolveActorHomepageUrl(
+  storedUrl: string | null | undefined,
+  configuredBaseUrl: string,
+  kind: 'javbus' | 'javdb',
+  fallbackSearchUrl: string,
+): string {
+  const trimmed = storedUrl?.trim();
+  if (!trimmed) return fallbackSearchUrl;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallbackSearchUrl;
+    const pathRe = kind === 'javdb' ? JAVDB_ACTOR_PATH_RE : JAVBUS_STAR_PATH_RE;
+    if (pathRe.test(parsed.pathname)) {
+      const base = normalizeSiteBaseUrl(
+        configuredBaseUrl,
+        kind === 'javdb' ? 'https://javdb.com' : 'https://www.javbus.com',
+      );
+      return `${base}${parsed.pathname}${parsed.search}`;
+    }
+    return parsed.toString();
+  } catch {
+    return fallbackSearchUrl;
+  }
+}
+
+export function parseJavDbActorSearchHtml(
+  html: string,
+  targetNames: string[],
+  baseUrl: string,
+): string | null {
+  const $ = cheerio.load(html);
+  const targetKeys = targetNames.map((n) => compactNameKey(n)).filter(Boolean);
+  if (targetKeys.length === 0) return null;
+
+  interface Candidate {
+    href: string;
+    score: number;
+  }
+
+  const candidates: Candidate[] = [];
+  $('.actor-box a[href*="/actors/"]').each((_, el) => {
+    const $el = $(el);
+    const href = ($el.attr('href') || '').trim();
+    if (!href) return;
+    let resolved: string;
+    try {
+      const u = new URL(href, baseUrl);
+      if (!JAVDB_ACTOR_PATH_RE.test(u.pathname)) return;
+      resolved = `${normalizeSiteBaseUrl(baseUrl, 'https://javdb.com')}${u.pathname}`;
+    } catch {
+      return;
+    }
+
+    const strongText = $el.find('strong').first().text().replace(/\s+/g, ' ').trim();
+    const titleAttr = ($el.attr('title') || '').trim();
+    const titleTokens = titleAttr
+      .split(/[,，、/|｜]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nameKeys = Array.from(
+      new Set([strongText, ...titleTokens].map((s) => compactNameKey(s)).filter(Boolean)),
+    );
+
+    let bestScore = 0;
+    for (const tk of targetKeys) {
+      for (const nk of nameKeys) {
+        if (nk === tk) {
+          bestScore = Math.max(bestScore, 3);
+        } else if (nk.startsWith(tk) || tk.startsWith(nk)) {
+          bestScore = Math.max(bestScore, 2);
+        } else if (nk.includes(tk)) {
+          bestScore = Math.max(bestScore, 1);
+        }
+      }
+    }
+
+    candidates.push({ href: resolved, score: bestScore });
+  });
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  if (candidates[0].score > 0) return candidates[0].href;
+  return candidates.length === 1 ? candidates[0].href : null;
+}
+
+async function fetchJavDbActorProfile(
+  actor: ActorRecord,
+  settings: AppSettings,
+  repo: LibraryRepository,
+): Promise<PartialProfile | null> {
+  const baseUrl = normalizeSiteBaseUrl(settings.javdbBaseUrl, 'https://javdb.com');
+  if (actor.javdbUrl) {
+    const resolved = resolveActorHomepageUrl(actor.javdbUrl, baseUrl, 'javdb', '');
+    if (resolved && JAVDB_ACTOR_PATH_RE.test(new URL(resolved).pathname)) {
+      return { javdbUrl: resolved };
+    }
+  }
+
+  const rawCookie = settings.javdbCookie?.trim() || '';
+  const cookieParts = [rawCookie];
+  if (!/\bover18=/i.test(rawCookie)) cookieParts.push('over18=1');
+  if (!/\blocale=/i.test(rawCookie)) cookieParts.push('locale=zh');
+  const cookie = cookieParts.filter(Boolean).join('; ');
+
+  const reqOpts = {
+    proxyEnabled: settings.proxyEnabled,
+    proxyUrl: settings.proxyUrl,
+    timeoutMs: 10000,
+    headers: {
+      Referer: `${baseUrl}/`,
+      Cookie: cookie,
+    },
+  };
+
+  const targetNames = [actor.name, ...actor.aliases].filter(Boolean);
+  const queries = targetNames.slice(0, 2);
+
+  for (const q of queries) {
+    try {
+      const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(q)}&f=actor`;
+      const res = await fetchText(searchUrl, reqOpts);
+      if (res.status !== 200) break;
+      if (/\/auth\/signin|cf-browser-verification|Just a moment/i.test(res.body)) break;
+      const matched = parseJavDbActorSearchHtml(res.body, targetNames, baseUrl);
+      if (matched) return { javdbUrl: matched };
+    } catch {
+      break;
+    }
+  }
+
+  // Fallback: if guest /search was rate-limited or missed, inspect one existing JavDB movie page of this actor
+  try {
+    const { items } = repo.queryMovies({ actorId: actor.id, page: 1, pageSize: 10 });
+    const javdbMovie = items.find((m) => m.scrapeUrl && /\/v\/[^/?#]+/i.test(m.scrapeUrl));
+    if (javdbMovie?.scrapeUrl) {
+      const targetKeys = new Set(targetNames.map((n) => compactNameKey(n)).filter(Boolean));
+      const detailUrl = resolveActorHomepageUrl(javdbMovie.scrapeUrl, baseUrl, 'javdb', javdbMovie.scrapeUrl);
+      const res = await fetchText(detailUrl, reqOpts);
+      if (res.status === 200) {
+        const $ = cheerio.load(res.body);
+        let foundUrl: string | null = null;
+        $('.movie-panel-info a[href*="/actors/"]').each((_, el) => {
+          if (foundUrl) return;
+          const name = $(el).text().replace(/[♀♂\s]+/g, ' ').trim();
+          const href = ($(el).attr('href') || '').trim();
+          if (!name || !href || !targetKeys.has(compactNameKey(name))) return;
+          try {
+            const u = new URL(href, baseUrl);
+            if (JAVDB_ACTOR_PATH_RE.test(u.pathname)) {
+              foundUrl = `${baseUrl}${u.pathname}`;
+            }
+          } catch {
+            // ignore invalid href
+          }
+        });
+        if (foundUrl) return { javdbUrl: foundUrl };
+      }
+    }
+  } catch {
+    // ignore fallback errors
+  }
+
+  return null;
+}
+
 async function fetchJavBusStarProfile(
   name: string,
+  aliases: string[],
+  knownStarUrl: string | null | undefined,
   settings: AppSettings,
 ): Promise<PartialProfile | null> {
-  const baseUrl = (settings.javbusBaseUrl?.trim() || 'https://www.javbus.com').replace(/\/+$/, '');
+  const baseUrl = normalizeSiteBaseUrl(settings.javbusBaseUrl, 'https://www.javbus.com');
   const userCookie = settings.javbusCookie?.trim() || '';
   const cookieParts = [userCookie];
   if (!/\bexistmag=/i.test(userCookie)) cookieParts.push('existmag=all');
@@ -268,25 +451,56 @@ async function fetchJavBusStarProfile(
   };
 
   try {
-    const searchRes = await fetchText(`${baseUrl}/searchstar/${encodeURIComponent(name)}`, reqOpts);
-    if (searchRes.status !== 200) return null;
-
-    const $search = cheerio.load(searchRes.body);
-    let starHref: string | null = null;
-    $search('a.avatar-box').each((_, el) => {
-      if (starHref) return;
-      const text = $search(el).find('span').first().text().trim();
-      const href = $search(el).attr('href');
-      if (href && (text.startsWith(name) || text.includes(name))) {
-        starHref = href;
-      }
-    });
-    if (!starHref) {
-      starHref = $search('a.avatar-box').first().attr('href') || null;
+    let starUrl: string | null = null;
+    if (knownStarUrl) {
+      const rebased = resolveActorHomepageUrl(knownStarUrl, baseUrl, 'javbus', '');
+      if (rebased) starUrl = rebased;
     }
-    if (!starHref) return null;
 
-    const starUrl = starHref.startsWith('http') ? starHref : new URL(starHref, baseUrl).toString();
+    if (!starUrl) {
+      const targetNames = [name, ...aliases].filter(Boolean);
+      const targetKeys = targetNames.map((n) => compactNameKey(n)).filter(Boolean);
+
+      for (const q of targetNames.slice(0, 2)) {
+        const searchRes = await fetchText(`${baseUrl}/searchstar/${encodeURIComponent(q)}`, reqOpts);
+        if (searchRes.status !== 200) continue;
+
+        const $search = cheerio.load(searchRes.body);
+        let bestHref: string | null = null;
+        let bestScore = 0;
+
+        $search('a.avatar-box').each((_, el) => {
+          const text = $search(el).find('span').first().text().trim();
+          const href = $search(el).attr('href');
+          if (!href) return;
+          const nk = compactNameKey(text);
+          let score = 0;
+          for (const tk of targetKeys) {
+            if (nk === tk) score = Math.max(score, 3);
+            else if (nk.startsWith(tk) || tk.startsWith(nk)) score = Math.max(score, 2);
+            else if (nk.includes(tk)) score = Math.max(score, 1);
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestHref = href;
+          }
+        });
+
+        if (!bestHref) {
+          const boxes = $search('a.avatar-box');
+          if (boxes.length === 1) {
+            bestHref = boxes.first().attr('href') || null;
+          }
+        }
+        if (bestHref) {
+          starUrl = bestHref.startsWith('http') ? bestHref : new URL(bestHref, baseUrl).toString();
+          break;
+        }
+      }
+    }
+
+    if (!starUrl) return null;
+
     const result: PartialProfile = { javbusUrl: starUrl };
 
     const detailRes = await fetchText(starUrl, reqOpts);
@@ -331,14 +545,16 @@ export async function fetchAndSaveActorProfile(
   const settings = repo.getSettings();
   const netOpts = { proxyEnabled: settings.proxyEnabled, proxyUrl: settings.proxyUrl };
 
-  const [zhWiki, jaWiki, javbus] = await Promise.all([
+  const [zhWiki, jaWiki, javbus, javdb] = await Promise.all([
     fetchWikipediaProfile('zh', actor.name, netOpts),
     fetchWikipediaProfile('ja', actor.name, netOpts),
-    fetchJavBusStarProfile(actor.name, settings),
+    fetchJavBusStarProfile(actor.name, actor.aliases, actor.javbusUrl, settings),
+    fetchJavDbActorProfile(actor, settings, repo),
   ]);
 
   const sources: string[] = [];
   if (javbus) sources.push('javbus');
+  if (javdb) sources.push('javdb');
   if (zhWiki) sources.push('zh.wikipedia');
   if (jaWiki) sources.push('ja.wikipedia');
 
@@ -364,6 +580,7 @@ export async function fetchAndSaveActorProfile(
     hobbies: pick('hobbies') ?? actor.hobbies,
     bio: zhWiki?.bio ?? jaWiki?.bio ?? actor.bio,
     javbusUrl: javbus?.javbusUrl ?? actor.javbusUrl,
+    javdbUrl: javdb?.javdbUrl ?? actor.javdbUrl,
     wikiUrl: zhWiki?.wikiUrl ?? jaWiki?.wikiUrl ?? actor.wikiUrl,
     profileUpdatedAt: new Date().toISOString(),
   };

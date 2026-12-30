@@ -112,6 +112,11 @@ export function normalizeActorGender(raw: unknown): ActorGender {
   return 'unknown';
 }
 
+export interface ActorExternalUrls {
+  javbusUrl?: string;
+  javdbUrl?: string;
+}
+
 export interface ActorRecord {
   id: string;
   name: string;
@@ -130,6 +135,7 @@ export interface ActorRecord {
   hobbies: string | null;
   bio: string | null;
   javbusUrl: string | null;
+  javdbUrl: string | null;
   wikiUrl: string | null;
   profileUpdatedAt: string | null;
 }
@@ -148,6 +154,7 @@ export interface ActorProfilePatch {
   hobbies?: string | null;
   bio?: string | null;
   javbusUrl?: string | null;
+  javdbUrl?: string | null;
   wikiUrl?: string | null;
   profileUpdatedAt?: string | null;
 }
@@ -792,6 +799,7 @@ export class LibraryRepository {
       notes?: string;
       actors?: string[];
       actorGenders?: Record<string, ActorGender>;
+      actorUrls?: Record<string, ActorExternalUrls>;
       scrapedTags?: string[];
     },
   ): MovieSummary | null {
@@ -839,7 +847,7 @@ export class LibraryRepository {
     this.db.prepare(`UPDATE movies SET ${sets.join(', ')} WHERE id = ?`).run(...params);
 
     if (patch.actors !== undefined) {
-      this.setMovieActors(movieId, patch.actors, patch.actorGenders);
+      this.setMovieActors(movieId, patch.actors, patch.actorGenders, patch.actorUrls);
     }
 
     if (patch.scrapedTags !== undefined) {
@@ -945,12 +953,15 @@ export class LibraryRepository {
     movieId: string,
     actorNames: string[],
     actorGenders?: Record<string, ActorGender>,
+    actorUrls?: Record<string, ActorExternalUrls>,
   ): void {
     this.db.prepare('DELETE FROM movie_actors WHERE movie_id = ?').run(movieId);
     const insertActor = this.db.prepare(
-      'INSERT INTO actors (id, name, gender, created_at) VALUES (?, ?, ?, ?)',
+      'INSERT INTO actors (id, name, gender, javbus_url, javdb_url, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     );
     const updateGender = this.db.prepare('UPDATE actors SET gender = ? WHERE id = ?');
+    const updateJavBusUrl = this.db.prepare('UPDATE actors SET javbus_url = ? WHERE id = ?');
+    const updateJavDbUrl = this.db.prepare('UPDATE actors SET javdb_url = ? WHERE id = ?');
     const linkActor = this.db.prepare(
       'INSERT OR IGNORE INTO movie_actors (movie_id, actor_id) VALUES (?, ?)',
     );
@@ -967,18 +978,54 @@ export class LibraryRepository {
       }
     }
 
+    const cleanHttpUrl = (val: string | undefined): string | null => {
+      const trimmed = val?.trim();
+      return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : null;
+    };
+
+    const urlsByNormKey = new Map<string, ActorExternalUrls>();
+    if (actorUrls) {
+      for (const [k, v] of Object.entries(actorUrls)) {
+        if (!v || typeof v !== 'object') continue;
+        const normKey = normalizeActorLookupKey(k);
+        if (!normKey) continue;
+        const javbusUrl = cleanHttpUrl(v.javbusUrl) ?? undefined;
+        const javdbUrl = cleanHttpUrl(v.javdbUrl) ?? undefined;
+        if (javbusUrl || javdbUrl) {
+          const prev = urlsByNormKey.get(normKey);
+          urlsByNormKey.set(normKey, {
+            javbusUrl: javbusUrl ?? prev?.javbusUrl,
+            javdbUrl: javdbUrl ?? prev?.javdbUrl,
+          });
+        }
+      }
+    }
+
     for (const raw of actorNames) {
       const name = raw.trim();
       if (!name) continue;
+      const normKey = normalizeActorLookupKey(name);
       const incomingGender = normalizeActorGender(
-        actorGenders?.[name] ?? actorGenders?.[raw] ?? genderByNormKey.get(normalizeActorLookupKey(name)),
+        actorGenders?.[name] ?? actorGenders?.[raw] ?? genderByNormKey.get(normKey),
       );
+      const rawUrls = actorUrls?.[name] ?? actorUrls?.[raw] ?? urlsByNormKey.get(normKey);
+      const incomingJavBusUrl = cleanHttpUrl(rawUrls?.javbusUrl);
+      const incomingJavDbUrl = cleanHttpUrl(rawUrls?.javdbUrl);
+
       let actorId = this.findActorIdByNameOrAlias(name);
       if (!actorId) {
         actorId = crypto.randomUUID();
-        insertActor.run(actorId, name, incomingGender, now);
-      } else if (incomingGender !== 'unknown') {
-        updateGender.run(incomingGender, actorId);
+        insertActor.run(actorId, name, incomingGender, incomingJavBusUrl, incomingJavDbUrl, now);
+      } else {
+        if (incomingGender !== 'unknown') {
+          updateGender.run(incomingGender, actorId);
+        }
+        if (incomingJavBusUrl) {
+          updateJavBusUrl.run(incomingJavBusUrl, actorId);
+        }
+        if (incomingJavDbUrl) {
+          updateJavDbUrl.run(incomingJavDbUrl, actorId);
+        }
       }
       linkActor.run(movieId, actorId);
     }
@@ -1121,7 +1168,7 @@ export class LibraryRepository {
       .prepare(
         `SELECT a.id, a.name, a.gender, a.aliases_json, a.avatar_path,
                 a.birthday, a.height_cm, a.cup, a.measurements, a.birthplace,
-                a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.wiki_url, a.profile_updated_at,
+                a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.javdb_url, a.wiki_url, a.profile_updated_at,
                 COUNT(DISTINCT ma.movie_id) AS movie_count,
                 (SELECT m.poster_path FROM movies m
                  JOIN movie_actors ma2 ON ma2.movie_id = m.id
@@ -1157,6 +1204,7 @@ export class LibraryRepository {
       hobbies: r.hobbies ? String(r.hobbies) : null,
       bio: r.bio ? String(r.bio) : null,
       javbusUrl: r.javbus_url ? String(r.javbus_url) : null,
+      javdbUrl: r.javdb_url ? String(r.javdb_url) : null,
       wikiUrl: r.wiki_url ? String(r.wiki_url) : null,
       profileUpdatedAt: r.profile_updated_at ? String(r.profile_updated_at) : null,
     };
@@ -1167,7 +1215,7 @@ export class LibraryRepository {
       .prepare(
         `SELECT a.id, a.name, a.gender, a.aliases_json, a.avatar_path,
                 a.birthday, a.height_cm, a.cup, a.measurements, a.birthplace,
-                a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.wiki_url, a.profile_updated_at,
+                a.blood_type, a.debut_year, a.hobbies, a.bio, a.javbus_url, a.javdb_url, a.wiki_url, a.profile_updated_at,
                 COUNT(DISTINCT ma.movie_id) AS movie_count,
                 (SELECT m.poster_path FROM movies m
                  JOIN movie_actors ma2 ON ma2.movie_id = m.id
@@ -1222,6 +1270,7 @@ export class LibraryRepository {
     if (patch.hobbies !== undefined) add('hobbies', patch.hobbies);
     if (patch.bio !== undefined) add('bio', patch.bio);
     if (patch.javbusUrl !== undefined) add('javbus_url', patch.javbusUrl);
+    if (patch.javdbUrl !== undefined) add('javdb_url', patch.javdbUrl);
     if (patch.wikiUrl !== undefined) add('wiki_url', patch.wikiUrl);
     if (patch.profileUpdatedAt !== undefined) add('profile_updated_at', patch.profileUpdatedAt);
 
@@ -1306,6 +1355,7 @@ export class LibraryRepository {
                hobbies = ?,
                bio = ?,
                javbus_url = ?,
+               javdb_url = ?,
                wiki_url = ?
            WHERE id = ?`,
         )
@@ -1323,6 +1373,7 @@ export class LibraryRepository {
           firstNonEmpty('hobbies') ?? null,
           firstNonEmpty('bio') ?? null,
           firstNonEmpty('javbusUrl') ?? null,
+          firstNonEmpty('javdbUrl') ?? null,
           firstNonEmpty('wikiUrl') ?? null,
           targetActorId,
         );

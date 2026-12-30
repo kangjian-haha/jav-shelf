@@ -246,6 +246,7 @@ function migrateSchema(db: DatabaseSync): void {
     ['hobbies', 'TEXT'],
     ['bio', 'TEXT'],
     ['javbus_url', 'TEXT'],
+    ['javdb_url', 'TEXT'],
     ['wiki_url', 'TEXT'],
     ['profile_updated_at', 'TEXT'],
   ];

@@ -4,6 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  parseJavDbActorSearchHtml,
+  resolveActorHomepageUrl,
+} from '../server/scraper/actorProfileScraper.js';
+import {
   deriveJavDbThumbFallback,
   detectImageSignature,
   downloadImageWithFallback,
@@ -108,6 +112,11 @@ describe('JavDbProvider helpers', () => {
       '桃谷エリカ': 'female',
       '森林原人': 'male',
       '南佳也': 'male',
+    });
+    expect(parsed?.actorUrls).toEqual({
+      '桃谷エリカ': { javdbUrl: 'https://javdb.com/actors/gwE' },
+      '森林原人': { javdbUrl: 'https://javdb.com/actors/m1' },
+      '南佳也': { javdbUrl: 'https://javdb.com/actors/m2' },
     });
     expect(parsed?.extrafanartUrls).toEqual([
       'https://c0.jdbstatic.com/samples/mn/MnA4_l_0.jpg',
@@ -298,5 +307,62 @@ describe('JavDbProvider helpers', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('parses JavDB actor search cards by name/aliases and rebases actor homepage URLs onto configured mirrors', () => {
+    const html = `
+      <nav>
+        <a class="navbar-item" href="/actors/censored">有碼</a>
+        <a class="navbar-item" href="/actors/uncensored">無碼</a>
+      </nav>
+      <div class="box actor-box">
+        <a href="/actors/Nw9Qr" title="　大島丈　森林原人">
+          <strong>大島丈　森林原人</strong>
+        </a>
+      </div>
+      <div class="box actor-box">
+        <a href="/actors/PpQ0" title="森林原人">
+          <strong>森林原人</strong>
+        </a>
+      </div>
+      <div class="box actor-box">
+        <a href="/actors/gwE" title="桃谷繪裏香, 桃谷エリカ, りりか, ももえり">
+          <strong>桃谷繪裏香</strong>
+        </a>
+      </div>
+    `;
+
+    expect(parseJavDbActorSearchHtml(html, ['森林原人'], 'https://javdb.com')).toBe(
+      'https://javdb.com/actors/PpQ0',
+    );
+    expect(parseJavDbActorSearchHtml(html, ['桃谷エリカ'], 'https://javdb584.com')).toBe(
+      'https://javdb584.com/actors/gwE',
+    );
+    expect(parseJavDbActorSearchHtml(html, ['不存在演员'], 'https://javdb.com')).toBeNull();
+
+    expect(
+      resolveActorHomepageUrl(
+        'https://javdb.com/actors/gwE',
+        'https://javdb584.com/',
+        'javdb',
+        'https://javdb584.com/search?q=x&f=actor',
+      ),
+    ).toBe('https://javdb584.com/actors/gwE');
+    expect(
+      resolveActorHomepageUrl(
+        'https://www.javbus.com/star/abc',
+        'https://busfan.cfd',
+        'javbus',
+        'https://busfan.cfd/searchstar/x',
+      ),
+    ).toBe('https://busfan.cfd/star/abc');
+    expect(
+      resolveActorHomepageUrl(
+        null,
+        'https://javdb.com',
+        'javdb',
+        'https://javdb.com/search?q=x&f=actor',
+      ),
+    ).toBe('https://javdb.com/search?q=x&f=actor');
   });
 });
