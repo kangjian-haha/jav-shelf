@@ -433,6 +433,7 @@ export interface ScrapedMetadataPreview {
   posterUrl?: string | null;
   fanartUrl?: string | null;
   extrafanartUrls: string[];
+  extrafanartFallbacks?: Record<string, string>;
   actors: string[];
   actorGenders?: Record<string, ActorGender>;
   actorAvatars?: Record<string, string>;

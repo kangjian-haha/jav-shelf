@@ -4,7 +4,12 @@ import type { LibraryRepository } from '../db/repository.js';
 import type { AppPaths } from '../utils/paths.js';
 import { sanitizeFilename } from '../utils/paths.js';
 import { captureVideoThumbnail } from '../scanner/ffprobe.js';
-import { downloadBinaryFile, fetchBinaryBuffer, fetchText, looksLikeAntiBotPage } from './httpClient.js';
+import {
+  downloadImageWithFallback,
+  fetchImageWithFallback,
+  fetchText,
+  looksLikeAntiBotPage,
+} from './httpClient.js';
 import { JavBusProvider } from './providers/javbus.js';
 import { JavDbProvider } from './providers/javdb.js';
 import { CustomJsonProvider } from './providers/customJson.js';
@@ -201,6 +206,14 @@ export class ScrapeQueue {
     const normalizedCode = (metadata.code || movie.code).trim().toUpperCase();
     const artwork = await this.cacheArtwork(movieId, { ...metadata, code: normalizedCode }, ctx);
 
+    const requestedStills = Array.isArray(metadata.extrafanartUrls) ? metadata.extrafanartUrls.length : 0;
+    const extrafanartPatch =
+      artwork.extrafanart.length > 0
+        ? artwork.extrafanart
+        : requestedStills === 0
+          ? []
+          : undefined;
+
     this.repo.updateMovieMetadata(movieId, {
       code: normalizedCode,
       title: metadata.title || normalizedCode,
@@ -221,7 +234,7 @@ export class ScrapeQueue {
         : {}),
       posterPath: artwork.posterPath ?? undefined,
       fanartPath: artwork.fanartPath ?? undefined,
-      extrafanart: artwork.extrafanart,
+      extrafanart: extrafanartPatch,
       actors: Array.isArray(metadata.actors) ? metadata.actors : [],
       actorGenders: metadata.actorGenders,
       scrapedTags: Array.isArray(metadata.tags) ? metadata.tags : [],
@@ -232,10 +245,17 @@ export class ScrapeQueue {
     });
 
     if (this.avatarService && Array.isArray(metadata.actors) && metadata.actors.length > 0) {
-      void this.avatarService.syncActorsForMovie(metadata.actors, metadata.actorAvatars, metadata.referer);
+      void this.avatarService
+        .syncActorsForMovie(metadata.actors, metadata.actorAvatars, metadata.referer)
+        .catch(() => {});
     }
 
-    this.pushLog(normalizedCode, 'ok', `已确认应用来自 ${metadata.source || '手动选择'} 的刮削资料`);
+    const detailParts: string[] = [];
+    if (artwork.fanartPath || artwork.posterPath) detailParts.push('封面');
+    if (artwork.extrafanart.length > 0) detailParts.push(`${artwork.extrafanart.length} 张剧照`);
+    else if (requestedStills > 0 && artwork.stillError) detailParts.push(`剧照下载失败: ${artwork.stillError}`);
+    const suffix = detailParts.length > 0 ? `（${detailParts.join(' + ')}）` : '';
+    this.pushLog(normalizedCode, 'ok', `已确认应用来自 ${metadata.source || '手动选择'} 的刮削资料${suffix}`);
     return { ok: true };
   }
 
@@ -330,6 +350,7 @@ export class ScrapeQueue {
   async fetchPreviewImage(
     imageUrl: string,
     source?: string,
+    fallbackUrl?: string,
   ): Promise<{ contentType: string; data: Buffer } | null> {
     let parsed: URL;
     try {
@@ -340,21 +361,40 @@ export class ScrapeQueue {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
 
     const settings = this.repo.getSettings();
+    const normalizeSiteBase = (raw: string | undefined, fallbackBase: string) => {
+      const trimmed = raw?.trim() || fallbackBase;
+      const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+      return `${withProto.replace(/\/+$/, '')}/`;
+    };
     const referer =
       source === 'javdb'
-        ? `${(settings.javdbBaseUrl || 'https://javdb.com').replace(/\/+$/, '')}/`
+        ? normalizeSiteBase(settings.javdbBaseUrl, 'https://javdb.com')
         : source === 'javbus'
-          ? `${(settings.javbusBaseUrl || 'https://www.javbus.com').replace(/\/+$/, '')}/`
+          ? normalizeSiteBase(settings.javbusBaseUrl, 'https://www.javbus.com')
+          : undefined;
+    const cookie =
+      source === 'javdb'
+        ? settings.javdbCookie
+        : source === 'javbus'
+          ? settings.javbusCookie
           : undefined;
 
-    const opts = {
+    const urls = [imageUrl];
+    if (fallbackUrl && /^https?:\/\//i.test(fallbackUrl.trim())) {
+      urls.push(fallbackUrl.trim());
+    }
+
+    const fetched = await fetchImageWithFallback(urls, {
       proxyEnabled: settings.proxyEnabled,
       proxyUrl: settings.proxyUrl,
       headers: referer ? { Referer: referer } : undefined,
+      cookie,
       timeoutMs: 15000,
-    };
+      minBytes: 100,
+    });
 
-    return fetchBinaryBuffer(imageUrl, opts);
+    if (!fetched.ok) return null;
+    return { contentType: fetched.contentType, data: fetched.data };
   }
 
   private async processLoop(): Promise<void> {
@@ -421,6 +461,14 @@ export class ScrapeQueue {
 
     if (metadata) {
       const artwork = await this.cacheArtwork(movieId, metadata, ctx);
+      const requestedStills = Array.isArray(metadata.extrafanartUrls) ? metadata.extrafanartUrls.length : 0;
+      const extrafanartPatch =
+        artwork.extrafanart.length > 0
+          ? artwork.extrafanart
+          : requestedStills === 0
+            ? []
+            : undefined;
+
       this.repo.updateMovieMetadata(movieId, {
         code: metadata.code || code,
         title: metadata.title || code,
@@ -441,7 +489,7 @@ export class ScrapeQueue {
           : {}),
         posterPath: artwork.posterPath ?? undefined,
         fanartPath: artwork.fanartPath ?? undefined,
-        extrafanart: artwork.extrafanart,
+        extrafanart: extrafanartPatch,
         actors: metadata.actors,
         actorGenders: metadata.actorGenders,
         scrapedTags: metadata.tags,
@@ -452,10 +500,17 @@ export class ScrapeQueue {
       });
 
       if (this.avatarService && metadata.actors.length > 0) {
-        void this.avatarService.syncActorsForMovie(metadata.actors, metadata.actorAvatars, metadata.referer);
+        void this.avatarService
+          .syncActorsForMovie(metadata.actors, metadata.actorAvatars, metadata.referer)
+          .catch(() => {});
       }
 
-      this.pushLog(code, 'ok', `已从 ${metadata.source} 刮削完成`);
+      const detailParts: string[] = [];
+      if (artwork.fanartPath || artwork.posterPath) detailParts.push('封面');
+      if (artwork.extrafanart.length > 0) detailParts.push(`${artwork.extrafanart.length} 张剧照`);
+      else if (requestedStills > 0 && artwork.stillError) detailParts.push(`剧照下载失败: ${artwork.stillError}`);
+      const suffix = detailParts.length > 0 ? `（${detailParts.join(' + ')}）` : '';
+      this.pushLog(code, 'ok', `已从 ${metadata.source} 刮削完成${suffix}`);
       return { ok: true };
     }
 
@@ -483,41 +538,85 @@ export class ScrapeQueue {
   private async cacheArtwork(
     movieId: string,
     metadata: ScrapedMetadata,
-    ctx: { proxyEnabled: boolean; proxyUrl: string },
-  ): Promise<{ posterPath: string | null; fanartPath: string | null; extrafanart: string[] }> {
-    const prefix = sanitizeFilename(`${metadata.code}-${movieId.slice(0, 8)}`);
-    const headers = metadata.referer ? { Referer: metadata.referer } : undefined;
-    const dlOpts = { proxyEnabled: ctx.proxyEnabled, proxyUrl: ctx.proxyUrl, headers };
-    const downloader = downloadBinaryFile;
+    ctx: ScraperContext,
+  ): Promise<{
+    posterPath: string | null;
+    fanartPath: string | null;
+    extrafanart: string[];
+    stillError?: string;
+  }> {
+    const stamp = Date.now();
+    const prefix = sanitizeFilename(`${metadata.code}-${movieId.slice(0, 8)}-${stamp}`);
+    const referer = metadata.sourceUrl || metadata.referer;
+    const headers = referer ? { Referer: referer } : undefined;
+    const cookie =
+      metadata.source === 'javdb'
+        ? ctx.javdbCookie
+        : metadata.source === 'javbus'
+          ? ctx.javbusCookie
+          : undefined;
+    const dlOpts = { proxyEnabled: ctx.proxyEnabled, proxyUrl: ctx.proxyUrl, headers, cookie };
+
+    fs.mkdirSync(this.paths.fanartDir, { recursive: true });
+    fs.mkdirSync(this.paths.postersDir, { recursive: true });
+    fs.mkdirSync(this.paths.extrafanartDir, { recursive: true });
 
     let fanartPath: string | null = null;
     let posterPath: string | null = null;
-    const extrafanart: string[] = [];
 
     if (metadata.fanartUrl) {
-      const targetName = `${prefix}.jpg`;
-      const ok = await downloader(metadata.fanartUrl, path.join(this.paths.fanartDir, targetName), dlOpts);
-      if (ok) fanartPath = `fanart/${targetName}`;
+      const res = await downloadImageWithFallback(
+        [metadata.fanartUrl],
+        path.join(this.paths.fanartDir, prefix),
+        dlOpts,
+      );
+      if (res.ok) fanartPath = `fanart/${prefix}${res.ext}`;
     }
 
     if (metadata.posterUrl && metadata.posterUrl !== metadata.fanartUrl) {
-      const targetName = `${prefix}.jpg`;
-      const ok = await downloader(metadata.posterUrl, path.join(this.paths.postersDir, targetName), dlOpts);
-      if (ok) posterPath = `posters/${targetName}`;
+      const res = await downloadImageWithFallback(
+        [metadata.posterUrl],
+        path.join(this.paths.postersDir, prefix),
+        dlOpts,
+      );
+      if (res.ok) posterPath = `posters/${prefix}${res.ext}`;
     }
 
     if (!posterPath && fanartPath) posterPath = fanartPath;
     if (!fanartPath && posterPath) fanartPath = posterPath;
 
-    const maxExtras = Math.min(metadata.extrafanartUrls.length, 8);
-    for (let i = 0; i < maxExtras; i++) {
-      const url = metadata.extrafanartUrls[i];
-      const targetName = `${prefix}-${i + 1}.jpg`;
-      const ok = await downloader(url, path.join(this.paths.extrafanartDir, targetName), dlOpts);
-      if (ok) extrafanart.push(`extrafanart/${targetName}`);
+    const rawExtras = Array.isArray(metadata.extrafanartUrls) ? metadata.extrafanartUrls : [];
+    const maxExtras = Math.min(rawExtras.length, 8);
+    const results: (string | null)[] = new Array(maxExtras).fill(null);
+    let stillError: string | undefined;
+
+    if (maxExtras > 0) {
+      const queue = Array.from({ length: maxExtras }, (_, i) => i);
+      const workerCount = Math.min(3, maxExtras);
+      const worker = async () => {
+        while (queue.length > 0) {
+          const i = queue.shift()!;
+          const url = rawExtras[i];
+          const fallback = metadata.extrafanartFallbacks?.[url];
+          const candidates = fallback ? [url, fallback] : [url];
+          const baseName = `${prefix}-${i + 1}`;
+          const res = await downloadImageWithFallback(
+            candidates,
+            path.join(this.paths.extrafanartDir, baseName),
+            dlOpts,
+          );
+          if (res.ok) {
+            results[i] = `extrafanart/${baseName}${res.ext}`;
+          } else {
+            stillError = res.error;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
     }
 
-    return { posterPath, fanartPath, extrafanart };
+    const extrafanart = results.filter((p): p is string => Boolean(p));
+    return { posterPath, fanartPath, extrafanart, stillError };
   }
 
   private async tryThumbnailFallback(movieId: string): Promise<boolean> {

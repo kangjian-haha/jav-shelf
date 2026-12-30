@@ -762,6 +762,12 @@ export function MovieDetail({
                           )}
                         </span>
                         <span>{actor.name}</span>
+                        {actor.gender === 'female' && (
+                          <span className="actor-gender-tag female" title="女演员">♀</span>
+                        )}
+                        {actor.gender === 'male' && (
+                          <span className="actor-gender-tag male" title="男演员">♂</span>
+                        )}
                       </button>
                     );
                   })}

@@ -50,32 +50,91 @@ export async function fetchText(url: string, opts: HttpFetchOptions = {}): Promi
   }
 }
 
-export async function downloadBinaryFile(
+const IMAGE_HEADERS_BASE: Record<string, string> = {
+  'User-Agent': DEFAULT_UA,
+  'Accept-Language': 'zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7',
+  Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+  'Sec-Fetch-Dest': 'image',
+  'Sec-Fetch-Mode': 'no-cors',
+  'Sec-Fetch-Site': 'cross-site',
+};
+
+export interface ImageSignature {
+  ext: string;
+  mime: string;
+}
+
+export function detectImageSignature(buf: Buffer): ImageSignature | null {
+  if (!buf || buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: '.jpg', mime: 'image/jpeg' };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { ext: '.png', mime: 'image/png' };
+  }
+  // GIF: GIF87a / GIF89a
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+    return { ext: '.gif', mime: 'image/gif' };
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return { ext: '.webp', mime: 'image/webp' };
+  }
+  // AVIF / HEIF: ....ftyp(avif|avis|heic|heix|mif1)
+  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('ascii');
+    if (brand === 'avif' || brand === 'avis' || brand === 'heic' || brand === 'heix' || brand === 'mif1') {
+      return { ext: '.avif', mime: 'image/avif' };
+    }
+  }
+  return null;
+}
+
+function looksLikeHtmlBuffer(buf: Buffer, contentType?: string | null): boolean {
+  if (contentType && /\btext\/html\b/i.test(contentType)) return true;
+  const head = buf.subarray(0, 64).toString('utf8').trimStart().toLowerCase();
+  return head.startsWith('<!doctype html') || head.startsWith('<html') || head.startsWith('<head');
+}
+
+export function deriveJavDbThumbFallback(url: string): string | null {
+  if (!/\/samples\//i.test(url)) return null;
+  if (/_l_(\d+\.[a-z0-9]+)(?:[?#]|$)/i.test(url)) {
+    return url.replace(/_l_(\d+\.[a-z0-9]+)(?=[?#]|$)/i, '_s_$1');
+  }
+  return null;
+}
+
+async function rawFetchBinary(
   url: string,
-  destPath: string,
-  opts: HttpFetchOptions = {},
-): Promise<boolean> {
-  const headers: Record<string, string> = {
-    'User-Agent': DEFAULT_UA,
-    Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-    ...(opts.headers ?? {}),
-  };
-
-  const proxy = opts.proxyEnabled && opts.proxyUrl?.trim() ? opts.proxyUrl.trim() : null;
-
+  headers: Record<string, string>,
+  opts: { proxy?: string | null; timeoutMs: number },
+): Promise<{ ok: boolean; status: number; contentType: string | null; data: Buffer; error?: string }> {
   try {
-    if (proxy && proxy.toLowerCase().startsWith('socks')) {
-      const res = await nodeSocksRequest(url, proxy, headers, opts.timeoutMs ?? 20000);
-      if (res.status >= 200 && res.status < 300 && res.data.length > 512) {
-        fs.writeFileSync(destPath, res.data);
-        return true;
-      }
-      return false;
+    if (opts.proxy && opts.proxy.toLowerCase().startsWith('socks')) {
+      const res = await nodeSocksRequest(url, opts.proxy, headers, opts.timeoutMs);
+      return {
+        ok: res.status >= 200 && res.status < 300,
+        status: res.status,
+        contentType: res.contentType ?? null,
+        data: res.data,
+        error: res.status >= 200 && res.status < 300 ? undefined : `HTTP ${res.status}`,
+      };
     }
 
-    const dispatcher = proxy ? new ProxyAgent(proxy) : undefined;
+    const dispatcher = opts.proxy ? new ProxyAgent(opts.proxy) : undefined;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 20000);
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
 
     try {
       const res = await undiciFetch(url, {
@@ -84,18 +143,58 @@ export async function downloadBinaryFile(
         signal: controller.signal,
         redirect: 'follow',
       });
-      if (!res.ok) return false;
-      const arrBuf = await res.arrayBuffer();
-      const buf = Buffer.from(arrBuf);
-      if (buf.length < 512) return false;
-      fs.writeFileSync(destPath, buf);
-      return true;
+      const buf = Buffer.from(await res.arrayBuffer());
+      return {
+        ok: res.ok,
+        status: res.status,
+        contentType: res.headers.get('content-type'),
+        data: buf,
+        error: res.ok ? undefined : `HTTP ${res.status}`,
+      };
     } finally {
       clearTimeout(timer);
       if (dispatcher) {
         await dispatcher.close().catch(() => {});
       }
     }
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      contentType: null,
+      data: Buffer.alloc(0),
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function downloadBinaryFile(
+  url: string,
+  destPath: string,
+  opts: HttpFetchOptions = {},
+): Promise<boolean> {
+  const headers: Record<string, string> = {
+    ...IMAGE_HEADERS_BASE,
+    ...(opts.headers ?? {}),
+  };
+
+  const proxy = opts.proxyEnabled && opts.proxyUrl?.trim() ? opts.proxyUrl.trim() : null;
+  const timeoutMs = opts.timeoutMs ?? 20000;
+
+  let res = await rawFetchBinary(url, headers, { proxy, timeoutMs });
+  if ((!res.ok || res.data.length < 512 || looksLikeHtmlBuffer(res.data, res.contentType)) && headers.Referer) {
+    const withoutReferer = { ...headers };
+    delete withoutReferer.Referer;
+    res = await rawFetchBinary(url, withoutReferer, { proxy, timeoutMs });
+  }
+
+  if (!res.ok || res.data.length < 512 || looksLikeHtmlBuffer(res.data, res.contentType)) {
+    return false;
+  }
+
+  try {
+    fs.writeFileSync(destPath, res.data);
+    return true;
   } catch {
     return false;
   }
@@ -106,48 +205,125 @@ export async function fetchBinaryBuffer(
   opts: HttpFetchOptions = {},
 ): Promise<{ contentType: string; data: Buffer } | null> {
   const headers: Record<string, string> = {
-    'User-Agent': DEFAULT_UA,
-    Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    ...IMAGE_HEADERS_BASE,
     ...(opts.headers ?? {}),
   };
 
   const proxy = opts.proxyEnabled && opts.proxyUrl?.trim() ? opts.proxyUrl.trim() : null;
+  const timeoutMs = opts.timeoutMs ?? 15000;
 
-  try {
-    if (proxy && proxy.toLowerCase().startsWith('socks')) {
-      const res = await nodeSocksRequest(url, proxy, headers, opts.timeoutMs ?? 15000);
-      if (res.status >= 200 && res.status < 300 && res.data.length > 100) {
-        return { contentType: 'image/jpeg', data: res.data };
-      }
-      return null;
-    }
+  let res = await rawFetchBinary(url, headers, { proxy, timeoutMs });
+  if ((!res.ok || res.data.length < 100 || looksLikeHtmlBuffer(res.data, res.contentType)) && headers.Referer) {
+    const withoutReferer = { ...headers };
+    delete withoutReferer.Referer;
+    res = await rawFetchBinary(url, withoutReferer, { proxy, timeoutMs });
+  }
 
-    const dispatcher = proxy ? new ProxyAgent(proxy) : undefined;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 15000);
-
-    try {
-      const res = await undiciFetch(url, {
-        headers,
-        dispatcher,
-        signal: controller.signal,
-        redirect: 'follow',
-      });
-      if (!res.ok) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length < 100) return null;
-      return {
-        contentType: res.headers.get('content-type') || 'image/jpeg',
-        data: buf,
-      };
-    } finally {
-      clearTimeout(timer);
-      if (dispatcher) {
-        await dispatcher.close().catch(() => {});
-      }
-    }
-  } catch {
+  if (!res.ok || res.data.length < 100 || looksLikeHtmlBuffer(res.data, res.contentType)) {
     return null;
+  }
+
+  const sig = detectImageSignature(res.data);
+  return {
+    contentType: sig?.mime || res.contentType || 'image/jpeg',
+    data: res.data,
+  };
+}
+
+export async function fetchImageWithFallback(
+  urls: string[],
+  opts: HttpFetchOptions & { cookie?: string; minBytes?: number } = {},
+): Promise<
+  | { ok: true; data: Buffer; contentType: string; ext: string; usedUrl: string }
+  | { ok: false; error: string }
+> {
+  const candidates: string[] = [];
+  for (const raw of urls) {
+    const trimmed = raw?.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) continue;
+    if (!candidates.includes(trimmed)) candidates.push(trimmed);
+    const derivedThumb = deriveJavDbThumbFallback(trimmed);
+    if (derivedThumb && !candidates.includes(derivedThumb)) {
+      candidates.push(derivedThumb);
+    }
+  }
+  if (candidates.length === 0) {
+    return { ok: false, error: '无有效图片地址' };
+  }
+
+  const proxy = opts.proxyEnabled && opts.proxyUrl?.trim() ? opts.proxyUrl.trim() : null;
+  const timeoutMs = opts.timeoutMs ?? 20000;
+  const minBytes = opts.minBytes ?? 256;
+  const baseHeaders: Record<string, string> = {
+    ...IMAGE_HEADERS_BASE,
+    ...(opts.headers ?? {}),
+  };
+
+  let lastError = '图片下载失败';
+
+  for (const url of candidates) {
+    const headerVariants: Record<string, string>[] = [baseHeaders];
+    if (baseHeaders.Referer) {
+      const noRef = { ...baseHeaders };
+      delete noRef.Referer;
+      headerVariants.push(noRef);
+    }
+    if (opts.cookie?.trim() && !baseHeaders.Cookie) {
+      headerVariants.push({ ...baseHeaders, Cookie: opts.cookie.trim() });
+    }
+
+    for (const headers of headerVariants) {
+      const res = await rawFetchBinary(url, headers, { proxy, timeoutMs });
+      if (!res.ok) {
+        lastError = res.error || `HTTP ${res.status}`;
+        continue;
+      }
+      if (res.data.length < minBytes) {
+        lastError = `图片体积过小 (${res.data.length}B)`;
+        continue;
+      }
+      const sig = detectImageSignature(res.data);
+      if (!sig) {
+        lastError = looksLikeHtmlBuffer(res.data, res.contentType)
+          ? '返回了非图片 HTML（可能触发反爬或防盗链）'
+          : `非支持的图片格式 (${res.contentType || 'unknown'})`;
+        continue;
+      }
+      return {
+        ok: true,
+        data: res.data,
+        contentType: sig.mime,
+        ext: sig.ext,
+        usedUrl: url,
+      };
+    }
+  }
+
+  return { ok: false, error: lastError };
+}
+
+export async function downloadImageWithFallback(
+  urls: string[],
+  destPathWithoutExt: string,
+  opts: HttpFetchOptions & { cookie?: string; minBytes?: number } = {},
+): Promise<{ ok: true; filePath: string; ext: string; usedUrl: string } | { ok: false; error: string }> {
+  const fetched = await fetchImageWithFallback(urls, opts);
+  if (!fetched.ok) return fetched;
+
+  const finalPath = `${destPathWithoutExt}${fetched.ext}`;
+  try {
+    fs.writeFileSync(finalPath, fetched.data);
+    return {
+      ok: true,
+      filePath: finalPath,
+      ext: fetched.ext,
+      usedUrl: fetched.usedUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : '写入图片失败',
+    };
   }
 }
 
@@ -157,7 +333,7 @@ function nodeSocksRequest(
   headers: Record<string, string>,
   timeoutMs: number,
   redirectsLeft = 5,
-): Promise<{ status: number; data: Buffer }> {
+): Promise<{ status: number; contentType?: string; data: Buffer }> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const agent = new SocksProxyAgent(proxyUrl);
@@ -176,9 +352,11 @@ function nodeSocksRequest(
             .catch(reject);
           return;
         }
+        const contentType =
+          typeof res.headers['content-type'] === 'string' ? res.headers['content-type'] : undefined;
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => resolve({ status, data: Buffer.concat(chunks) }));
+        res.on('end', () => resolve({ status, contentType, data: Buffer.concat(chunks) }));
         res.on('error', reject);
       },
     );

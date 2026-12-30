@@ -646,35 +646,40 @@ ${matchLines.join('\n')}
         });
       } else if (/演員|演员|Actor/i.test(key)) {
         const femaleActors = [];
-        const unknownActors = [];
         const maleActors = [];
         const seen = new Set();
 
-        valEl.querySelectorAll('a').forEach((a) => {
-          const name = a.textContent.replace(/[♀♂\\s]+/g, ' ').trim();
+        const actorLinks = valEl.querySelectorAll('a[href*="/actors/"]');
+        const linksToParse = actorLinks.length > 0 ? actorLinks : valEl.querySelectorAll('a');
+
+        linksToParse.forEach((a) => {
+          const rawText = a.textContent || '';
+          const name = rawText.replace(/[♀♂\\s]+/g, ' ').trim();
           if (!name || isPlaceholderText(name)) return;
+
           const next = a.nextElementSibling;
-          const nextText = next?.textContent || '';
+          const nextIsSymbol = Boolean(next && next.tagName !== 'A');
+          const nextText = nextIsSymbol ? (next.textContent || '') : '';
           const isFemale =
             a.classList.contains('actor-female') ||
-            (next && (next.classList.contains('female') || /♀/.test(nextText)));
-          const isMale =
-            !isFemale &&
-            (a.classList.contains('actor-male') ||
-              (next && (next.classList.contains('male') || /♂/.test(nextText))));
-          const gender = isFemale ? 'female' : isMale ? 'male' : 'unknown';
+            a.classList.contains('female') ||
+            /♀/.test(rawText) ||
+            (nextIsSymbol && (next.classList.contains('female') || /♀/.test(nextText)));
 
-          if (!actorGenders[name] || (actorGenders[name] === 'unknown' && gender !== 'unknown')) {
+          // On JavDB, female actresses carry class="actor-female" (or legacy ♀ symbol);
+          // actor links without that class are male actors.
+          const gender = isFemale ? 'female' : 'male';
+
+          if (!actorGenders[name] || gender === 'female') {
             actorGenders[name] = gender;
           }
           if (seen.has(name)) return;
           seen.add(name);
           if (gender === 'female') femaleActors.push(name);
-          else if (gender === 'male') maleActors.push(name);
-          else unknownActors.push(name);
+          else maleActors.push(name);
         });
 
-        for (const name of [...femaleActors, ...unknownActors, ...maleActors]) {
+        for (const name of [...femaleActors, ...maleActors]) {
           if (!actors.includes(name)) actors.push(name);
         }
       }
@@ -712,22 +717,41 @@ ${matchLines.join('\n')}
     const coverLink = coverImg?.closest('a[href]');
     const coverHref = coverLink?.getAttribute('href');
     const coverUrl =
-      (coverHref && /\\.(jpe?g|png|webp|gif)(\\?|$)/i.test(coverHref) ? resolveUrl(coverHref) : null) ||
+      (coverHref && /\\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(coverHref) ? resolveUrl(coverHref) : null) ||
       resolveUrl(coverImg?.getAttribute('src') || coverImg?.getAttribute('data-src'));
 
     const stillsUrls = [];
-    document.querySelectorAll('.preview-images a.tile-item').forEach((a) => {
-      if (a.classList.contains('preview-video')) return;
-      const href = a.getAttribute('href') || '';
-      if (!href || href.startsWith('#') || href.startsWith('javascript:') || /\\.(mp4|m3u8|webm)(\\?|$)/i.test(href)) return;
-      const img = a.querySelector('img');
-      const fullUrl =
-        (/\\.(jpe?g|png|webp|gif)(\\?|$)/i.test(href) ? resolveUrl(href) : null) ||
-        resolveUrl(img?.getAttribute('data-src') || img?.getAttribute('src'));
-      if (fullUrl && !stillsUrls.includes(fullUrl)) {
-        stillsUrls.push(fullUrl);
+    const isImageLike = (raw) =>
+      /\\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(raw);
+    const addStill = (u) => {
+      const resolved = resolveUrl(u);
+      if (resolved && resolved !== coverUrl && !stillsUrls.includes(resolved)) {
+        stillsUrls.push(resolved);
       }
-    });
+    };
+
+    document
+      .querySelectorAll(
+        '.preview-images a.tile-item, .tile-images a.tile-item, .preview-images a[data-fancybox="gallery"], .tile-images a[data-fancybox="gallery"]',
+      )
+      .forEach((a) => {
+        if (a.classList.contains('preview-video') || a.classList.contains('preview-video-container')) return;
+        const href = (a.getAttribute('href') || '').trim();
+        if (href === '#preview-video' || /\\.(mp4|m3u8|webm)(?:[?#]|$)/i.test(href)) return;
+        const img = a.querySelector('img');
+        if (img?.classList.contains('video-cover')) return;
+        const dataHref = (a.getAttribute('data-src') || a.getAttribute('data-href') || '').trim();
+        const imgSrc =
+          img?.getAttribute('data-src') ||
+          img?.getAttribute('data-original') ||
+          img?.getAttribute('data-lazy-src') ||
+          img?.getAttribute('src');
+        const fullUrl =
+          (href && !href.startsWith('#') && !href.startsWith('javascript:') && isImageLike(href) ? href : null) ||
+          (dataHref && isImageLike(dataHref) ? dataHref : null) ||
+          (imgSrc && !/\\/covers\\//i.test(imgSrc) ? imgSrc : null);
+        if (fullUrl) addStill(fullUrl);
+      });
 
     return {
       source: 'userscript-javdb',

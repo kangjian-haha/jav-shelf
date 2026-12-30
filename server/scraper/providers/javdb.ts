@@ -286,69 +286,115 @@ export function parseJavDbDetailHtml(
       });
     } else if (/演員|演员|Actor/i.test(labelText)) {
       const femaleActors: string[] = [];
-      const unknownActors: string[] = [];
       const maleActors: string[] = [];
       const seen = new Set<string>();
 
-      valueEl.find('a').each((__, a) => {
+      const actorLinks = valueEl.find('a[href*="/actors/"]');
+      const linksToParse = actorLinks.length > 0 ? actorLinks : valueEl.find('a');
+
+      linksToParse.each((__, a) => {
         const $a = $(a);
-        const name = $a.text().replace(/[♀♂\s]+/g, ' ').trim();
+        const rawText = $a.text();
+        const name = rawText.replace(/[♀♂\s]+/g, ' ').trim();
         if (!name || isPlaceholderText(name)) return;
 
+        // Only inspect an adjacent non-<a> symbol element (e.g. legacy <strong class="symbol female">♀</strong>)
         const nextEl = $a.next();
-        const nextText = nextEl.text();
+        const nextIsSymbol = nextEl.length > 0 && !nextEl.is('a');
+        const nextText = nextIsSymbol ? nextEl.text() : '';
         const isFemale =
           $a.hasClass('actor-female') ||
-          (nextEl.length > 0 && (nextEl.hasClass('female') || nextText.includes('♀')));
-        const isMale =
-          !isFemale &&
-          ($a.hasClass('actor-male') ||
-            (nextEl.length > 0 && (nextEl.hasClass('male') || nextText.includes('♂'))));
+          $a.hasClass('female') ||
+          rawText.includes('♀') ||
+          (nextIsSymbol && (nextEl.hasClass('female') || nextText.includes('♀')));
 
-        const gender: ActorGender = isFemale ? 'female' : isMale ? 'male' : 'unknown';
+        // On JavDB, female actresses carry class="actor-female" (or legacy ♀ symbol);
+        // actor links without that class are male actors.
+        const gender: ActorGender = isFemale ? 'female' : 'male';
 
-        if (!actorGenders[name] || (actorGenders[name] === 'unknown' && gender !== 'unknown')) {
+        if (!actorGenders[name] || gender === 'female') {
           actorGenders[name] = gender;
         }
         if (seen.has(name)) return;
         seen.add(name);
 
         if (gender === 'female') femaleActors.push(name);
-        else if (gender === 'male') maleActors.push(name);
-        else unknownActors.push(name);
+        else maleActors.push(name);
       });
 
-      for (const name of [...femaleActors, ...unknownActors, ...maleActors]) {
+      for (const name of [...femaleActors, ...maleActors]) {
         if (!actors.includes(name)) actors.push(name);
       }
     }
   });
 
   const extrafanartUrls: string[] = [];
-  $('.preview-images a.tile-item').each((_, el) => {
-    const $el = $(el);
-    if ($el.hasClass('preview-video')) return;
-    const href = $el.attr('href')?.trim() || '';
-    if (
-      !href ||
-      href.startsWith('#') ||
-      href.startsWith('javascript:') ||
-      /\.(mp4|m3u8|webm)(\?|$)/i.test(href)
-    ) {
-      return;
+  const extrafanartFallbacks: Record<string, string> = {};
+  const isImageLikeUrl = (raw: string): boolean =>
+    /\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(raw);
+  const isTrailerHref = (raw: string): boolean =>
+    raw === '#preview-video' || /\.(?:mp4|m3u8|webm)(?:[?#]|$)/i.test(raw);
+
+  const addStill = (primaryRaw: string | null, thumbRaw: string | null) => {
+    const primary = primaryRaw ? resolveUrl(primaryRaw, baseUrl) : null;
+    const thumb = thumbRaw ? resolveUrl(thumbRaw, baseUrl) : null;
+    const chosen = primary || thumb;
+    if (!chosen || !/^https?:\/\//i.test(chosen)) return;
+    if (fanartUrl && chosen === fanartUrl) return;
+    if (!extrafanartUrls.includes(chosen)) {
+      extrafanartUrls.push(chosen);
     }
+    if (primary && thumb && thumb !== primary && /^https?:\/\//i.test(thumb)) {
+      extrafanartFallbacks[primary] = thumb;
+    }
+  };
+
+  const previewAnchors = $(
+    '.preview-images a.tile-item, .tile-images a.tile-item, .preview-images a[data-fancybox="gallery"], .tile-images a[data-fancybox="gallery"]',
+  );
+  previewAnchors.each((_, el) => {
+    const $el = $(el);
+    if ($el.hasClass('preview-video') || $el.hasClass('preview-video-container')) return;
+    const href = $el.attr('href')?.trim() || '';
+    if (href && isTrailerHref(href)) return;
+
+    const dataHref = $el.attr('data-src')?.trim() || $el.attr('data-href')?.trim() || '';
     const img = $el.find('img').first();
-    const rawStill =
-      (/\.(jpe?g|png|webp|gif)(\?|$)/i.test(href) ? href : null) ||
+    if (img.hasClass('video-cover')) return;
+
+    const imgSrc =
       img.attr('data-src')?.trim() ||
+      img.attr('data-original')?.trim() ||
+      img.attr('data-lazy-src')?.trim() ||
       img.attr('src')?.trim() ||
       null;
-    if (!rawStill) return;
-    const resolved = resolveUrl(rawStill, baseUrl);
-    if (resolved && !extrafanartUrls.includes(resolved)) {
-      extrafanartUrls.push(resolved);
-    }
+
+    const fullCandidate =
+      (href && !href.startsWith('#') && !href.startsWith('javascript:') && isImageLikeUrl(href) ? href : null) ||
+      (dataHref && isImageLikeUrl(dataHref) ? dataHref : null);
+
+    const thumbCandidate =
+      imgSrc && !imgSrc.startsWith('data:') && !/\/covers\//i.test(imgSrc) ? imgSrc : null;
+
+    addStill(fullCandidate, thumbCandidate);
   });
+
+  if (extrafanartUrls.length === 0) {
+    $('.preview-images img, .tile-images img').each((_, el) => {
+      const $img = $(el);
+      if ($img.hasClass('video-cover') || $img.closest('.preview-video, .preview-video-container').length > 0) {
+        return;
+      }
+      const src =
+        $img.attr('data-src')?.trim() ||
+        $img.attr('data-original')?.trim() ||
+        $img.attr('data-lazy-src')?.trim() ||
+        $img.attr('src')?.trim() ||
+        null;
+      if (!src || src.startsWith('data:') || /\/covers\//i.test(src)) return;
+      addStill(src, null);
+    });
+  }
 
   const cleanTitle = cleanJavDbTitle(titleRaw, canonicalCode);
   const cleanOriginTitle = originTitle ? cleanJavDbTitle(originTitle, canonicalCode) : null;
@@ -372,6 +418,7 @@ export function parseJavDbDetailHtml(
     posterUrl: fanartUrl,
     fanartUrl,
     extrafanartUrls: extrafanartUrls.slice(0, 12),
+    ...(Object.keys(extrafanartFallbacks).length > 0 ? { extrafanartFallbacks } : {}),
     actors,
     actorGenders,
     tags,
@@ -384,7 +431,7 @@ export class JavDbProvider implements ScraperProvider {
   readonly name = 'JavDB';
 
   async searchCandidates(query: string, ctx: ScraperContext): Promise<JavDbSearchCandidate[]> {
-    const baseUrl = (ctx.javdbBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    const baseUrl = normalizeBaseUrl(ctx.javdbBaseUrl);
     const cookieHeader = buildCookieHeader(ctx.javdbCookie);
 
     const searchHeaders: Record<string, string> = {
@@ -407,7 +454,7 @@ export class JavDbProvider implements ScraperProvider {
   }
 
   async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
-    const baseUrl = (ctx.javdbBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    const baseUrl = normalizeBaseUrl(ctx.javdbBaseUrl);
     const trimmed = code.trim();
     const cookieHeader = buildCookieHeader(ctx.javdbCookie);
 
@@ -463,8 +510,15 @@ export class JavDbProvider implements ScraperProvider {
     if (detailRes.status !== 200) return null;
 
     const parsed = parseJavDbDetailHtml(detailRes.body, fallbackCode, baseUrl);
-    return parsed ? { ...parsed, sourceUrl: detailUrl } : null;
+    return parsed ? { ...parsed, sourceUrl: detailUrl, referer: detailUrl } : null;
   }
+}
+
+function normalizeBaseUrl(raw?: string): string {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed) return DEFAULT_BASE_URL;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return withProto.replace(/\/+$/, '');
 }
 
 function buildCookieHeader(rawUserCookie?: string): string {

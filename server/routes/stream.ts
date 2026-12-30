@@ -27,6 +27,8 @@ const IMAGE_MIME: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
 };
 
 export function registerStreamAndMediaRoutes(

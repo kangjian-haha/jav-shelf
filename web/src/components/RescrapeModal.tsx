@@ -26,9 +26,15 @@ const SOURCE_LABELS: Record<string, string> = {
   custom: '自定义 API',
 };
 
-function previewImgSrc(url: string | null | undefined, source: string): string | null {
+function previewImgSrc(
+  url: string | null | undefined,
+  source: string,
+  fallback?: string | null,
+): string | null {
   if (!url) return null;
-  return `/api/scraper/preview-image?url=${encodeURIComponent(url)}&source=${encodeURIComponent(source)}`;
+  const params = new URLSearchParams({ url, source });
+  if (fallback) params.set('fallback', fallback);
+  return `/api/scraper/preview-image?${params.toString()}`;
 }
 
 export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeModalProps) {
@@ -286,11 +292,16 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
                   {preview.actors.length > 0 && (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                       <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>演员：</span>
-                      {preview.actors.map((name) => (
-                        <span key={name} className="tag-pill custom" style={{ cursor: 'default' }}>
-                          {name}
-                        </span>
-                      ))}
+                      {preview.actors.map((name) => {
+                        const gender = preview.actorGenders?.[name];
+                        return (
+                          <span key={name} className="tag-pill custom" style={{ cursor: 'default' }}>
+                            {name}
+                            {gender === 'female' && <span className="actor-gender-tag female" title="女演员">♀</span>}
+                            {gender === 'male' && <span className="actor-gender-tag male" title="男演员">♂</span>}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -328,7 +339,7 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
                     {preview.extrafanartUrls.slice(0, 6).map((url, idx) => (
                       <img
                         key={url}
-                        src={previewImgSrc(url, preview.source) || undefined}
+                        src={previewImgSrc(url, preview.source, preview.extrafanartFallbacks?.[url]) || undefined}
                         alt={`剧照预览 ${idx + 1}`}
                         loading="lazy"
                       />

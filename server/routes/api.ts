@@ -28,7 +28,7 @@ import {
   writeBootstrapConfig,
   type AppPaths,
 } from '../utils/paths.js';
-import { downloadBinaryFile } from '../scraper/httpClient.js';
+import { downloadBinaryFile, downloadImageWithFallback } from '../scraper/httpClient.js';
 import { getSiteLogo } from '../scraper/brandLogos.js';
 import { getStudioLogo } from '../scraper/studioLogos.js';
 import { generateUserscript } from '../utils/userscriptGenerator.js';
@@ -996,12 +996,16 @@ export function registerApiRoutes(
     },
   );
 
-  app.get<{ Querystring: { url?: string; source?: string } }>(
+  app.get<{ Querystring: { url?: string; source?: string; fallback?: string } }>(
     '/api/scraper/preview-image',
     async (request, reply) => {
       const imageUrl = request.query.url?.trim();
       if (!imageUrl) return reply.code(400).send({ error: 'Missing url' });
-      const result = await scraper.fetchPreviewImage(imageUrl, request.query.source);
+      const result = await scraper.fetchPreviewImage(
+        imageUrl,
+        request.query.source,
+        request.query.fallback?.trim() || undefined,
+      );
       if (!result) return reply.code(404).send({ error: 'Image unavailable' });
       reply.header('Content-Type', result.contentType);
       reply.header('Cache-Control', 'private, max-age=300');
@@ -1067,7 +1071,7 @@ export function registerApiRoutes(
   ): string | null => {
     const raw = dataUrl?.trim();
     if (!raw) return null;
-    const match = raw.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
+    const match = raw.match(/^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,([A-Za-z0-9+/=\s]+)$/i);
     if (!match) return null;
     const rawExt = match[1].toLowerCase();
     const ext = rawExt === 'jpeg' ? '.jpg' : `.${rawExt}`;
@@ -1299,20 +1303,25 @@ export function registerApiRoutes(
         const safeId = sanitizeFilename(movie.id);
 
         // Cover (fanart + high-res portrait poster reuse)
+        const sourceCookie =
+          body.source?.includes('javdb')
+            ? settings.javdbCookie
+            : body.source?.includes('javbus')
+              ? settings.javbusCookie
+              : undefined;
         let coverFile = saveImageDataUrl(meta.coverDataUrl, paths.fanartDir, `${safeId}-${stamp}`);
         if (!coverFile && meta.coverUrl && /^https?:\/\//i.test(meta.coverUrl.trim())) {
           const urlStr = meta.coverUrl.trim();
-          const extMatch = urlStr.split('?')[0].match(/\.(jpg|jpeg|png|webp|gif)$/i);
-          const ext = extMatch ? `.${extMatch[1].toLowerCase().replace('jpeg', 'jpg')}` : '.jpg';
-          const candidateName = `${safeId}-${stamp}${ext}`;
+          const baseName = `${safeId}-${stamp}`;
           fs.mkdirSync(paths.fanartDir, { recursive: true });
-          const ok = await downloadBinaryFile(urlStr, path.join(paths.fanartDir, candidateName), {
+          const res = await downloadImageWithFallback([urlStr], path.join(paths.fanartDir, baseName), {
             proxyEnabled: settings.proxyEnabled,
             proxyUrl: settings.proxyUrl,
             timeoutMs: 20000,
             headers: referer ? { Referer: referer } : undefined,
+            cookie: sourceCookie,
           });
-          if (ok) coverFile = candidateName;
+          if (res.ok) coverFile = `${baseName}${res.ext}`;
         }
 
         if (coverFile) {
@@ -1348,20 +1357,19 @@ export function registerApiRoutes(
             .slice(0, 8);
           for (let i = 0; i < urls.length; i++) {
             const urlStr = urls[i].trim();
-            const extMatch = urlStr.split('?')[0].match(/\.(jpg|jpeg|png|webp|gif)$/i);
-            const ext = extMatch ? `.${extMatch[1].toLowerCase().replace('jpeg', 'jpg')}` : '.jpg';
-            const candidateName = `${safeId}-${stamp}-${i + 1}${ext}`;
-            const ok = await downloadBinaryFile(
-              urlStr,
-              path.join(paths.extrafanartDir, candidateName),
+            const baseName = `${safeId}-${stamp}-${i + 1}`;
+            const res = await downloadImageWithFallback(
+              [urlStr],
+              path.join(paths.extrafanartDir, baseName),
               {
                 proxyEnabled: settings.proxyEnabled,
                 proxyUrl: settings.proxyUrl,
                 timeoutMs: 15000,
                 headers: referer ? { Referer: referer } : undefined,
+                cookie: sourceCookie,
               },
             );
-            if (ok) savedStills.push(`extrafanart/${candidateName}`);
+            if (res.ok) savedStills.push(`extrafanart/${baseName}${res.ext}`);
           }
         }
 
@@ -1404,7 +1412,7 @@ export function registerApiRoutes(
 
       const script = generateUserscript({
         serverOrigin,
-        version: '1.2.3',
+        version: '1.2.4',
         extraDomains,
       });
 

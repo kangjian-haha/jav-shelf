@@ -956,10 +956,23 @@ export class LibraryRepository {
     );
     const now = new Date().toISOString();
 
+    const genderByNormKey = new Map<string, ActorGender>();
+    if (actorGenders) {
+      for (const [k, v] of Object.entries(actorGenders)) {
+        const normKey = normalizeActorLookupKey(k);
+        const normVal = normalizeActorGender(v);
+        if (normKey && normVal !== 'unknown') {
+          genderByNormKey.set(normKey, normVal);
+        }
+      }
+    }
+
     for (const raw of actorNames) {
       const name = raw.trim();
       if (!name) continue;
-      const incomingGender = normalizeActorGender(actorGenders?.[name] ?? actorGenders?.[raw]);
+      const incomingGender = normalizeActorGender(
+        actorGenders?.[name] ?? actorGenders?.[raw] ?? genderByNormKey.get(normalizeActorLookupKey(name)),
+      );
       let actorId = this.findActorIdByNameOrAlias(name);
       if (!actorId) {
         actorId = crypto.randomUUID();

@@ -76,7 +76,8 @@ describe('browser userscript integration APIs', () => {
       expect(scriptRes.statusCode).toBe(200);
       expect(scriptRes.headers['content-disposition']).toContain('jav-shelf-helper.user.js');
       expect(scriptRes.body).toContain('// ==UserScript==');
-      expect(scriptRes.body).toContain('@version      1.2.3');
+      expect(scriptRes.body).toContain('@version      1.2.4');
+      expect(scriptRes.body).toContain('actor-female');
       expect(scriptRes.body).toContain('http://127.0.0.1:9821');
       expect(scriptRes.body).toContain('// @match        *://javdb584.com/*');
       expect(scriptRes.body).toContain('// @match        *://*.javdb584.com/*');
