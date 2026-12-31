@@ -22,6 +22,7 @@ import { DuplicatesPanel } from './DuplicatesPanel';
 
 interface DrivesPanelProps {
   drives: DriveRecord[];
+  progress: ScanProgress | null;
   initialSubTab?: 'drives' | 'duplicates';
   onOpenMovie: (movie: MovieSummary, originRect?: DOMRect) => void;
   onQuickPlay: (movie: MovieSummary) => void;
@@ -31,6 +32,7 @@ interface DrivesPanelProps {
 
 export function DrivesPanel({
   drives,
+  progress,
   initialSubTab = 'drives',
   onOpenMovie,
   onQuickPlay,
@@ -47,7 +49,6 @@ export function DrivesPanel({
   const [autoWatch, setAutoWatch] = useState(true);
   const [preferLocalNfo, setPreferLocalNfo] = useState(true);
   const [adding, setAdding] = useState(false);
-  const [progress, setProgress] = useState<ScanProgress | null>(null);
 
   // Directory migration modal state
   const [relocateDrive, setRelocateDrive] = useState<DriveRecord | null>(null);
@@ -72,26 +73,6 @@ export function DrivesPanel({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [relocateDrive]);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const poll = async () => {
-      try {
-        const p = await api.getScanProgress();
-        setProgress(p);
-        if (!p.running && p.lastFinishedAt) {
-          onChanged();
-        }
-      } catch {
-        // ignore
-      }
-    };
-    void poll();
-    timer = setInterval(() => void poll(), 2000);
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [onChanged]);
 
   const handlePickFolder = async () => {
     if (window.javShelfDesktop?.pickFolder) {
@@ -257,10 +238,10 @@ export function DrivesPanel({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div className="drives-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 22 }}>多移动硬盘与重复核查</h1>
+          <h1 style={{ margin: 0, fontSize: 22 }}>硬盘管理</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
             严格只读原文件，不重命名、不移动；移动硬盘拔掉后仍可离线浏览海报墙
           </div>
@@ -304,6 +285,7 @@ export function DrivesPanel({
       ) : (
         <>
 
+      {progress?.error && <div role="alert" style={{ color: 'var(--accent-crimson)' }}>扫描失败：{progress.error}</div>}
       {progress?.running && (
         <div className="panel-card" style={{ borderColor: 'var(--border-strong)', background: 'var(--accent-amber-soft)' }}>
           <div style={{ fontWeight: 600, color: 'var(--accent-amber)' }}>
@@ -316,25 +298,24 @@ export function DrivesPanel({
       )}
 
       {/* Add Drive Form */}
-      <form className="panel-card" onSubmit={(e) => void handleAddDrive(e)}>
+      <form className="panel-card drive-add-form" onSubmit={(e) => void handleAddDrive(e)}>
         <div style={{ fontWeight: 600, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 7 }}>
           <FolderPlus size={16} color="var(--accent-amber)" />
           添加本地文件夹 / 移动硬盘目录
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 240px) 1fr auto', gap: 10 }}>
+        <div className="drive-add-fields">
           <input
             className="input"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="硬盘别名（如：WD 4TB 01）"
           />
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="drive-add-path">
             <input
               className="input mono"
               value={rootPath}
               onChange={(e) => setRootPath(e.target.value)}
               placeholder="例如 E:\Videos 或 /mnt/hdd1"
-              style={{ flex: 1 }}
             />
             {window.javShelfDesktop?.isElectron && (
               <button type="button" className="btn btn-secondary" onClick={() => void handlePickFolder()}>
@@ -347,7 +328,7 @@ export function DrivesPanel({
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 20, marginTop: 12, fontSize: 13, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px 20px', marginTop: 12, fontSize: 13, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
             <input type="checkbox" checked={autoWatch} onChange={(e) => setAutoWatch(e.target.checked)} />
             自动监听新下载的影片并入库
@@ -359,137 +340,148 @@ export function DrivesPanel({
         </div>
       </form>
 
-      {/* Drives List */}
-      <div className="panel-grid">
-        {drives.length === 0 ? (
-          <div className="empty-state">
-            <HardDrive size={34} color="var(--text-muted)" />
-            <h2>尚未添加影片目录</h2>
-            <p>把你存放影片的本地磁盘或移动硬盘目录添加进来，软件将以只读方式建立影库并自动刮削封面。</p>
-          </div>
-        ) : (
-          drives.map((drive) => (
-            <div key={drive.id} className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className={`status-dot ${drive.isOnline ? 'online' : 'offline'}`} />
+      {drives.length === 0 ? (
+        <div className="empty-state">
+          <HardDrive size={34} color="var(--accent-amber)" />
+          <h2>尚未添加影片目录</h2>
+          <p>把你存放影片的本地磁盘或移动硬盘目录添加进来，软件将以只读方式建立影库并自动刮削封面。</p>
+        </div>
+      ) : (
+        <div className="drive-table-wrap">
+          <table className="drive-table" aria-label="硬盘目录">
+            <thead>
+              <tr>
+                <th scope="col">目录 / 路径</th>
+                <th scope="col" className="drive-status">状态</th>
+                <th scope="col" className="drive-count">影片数</th>
+                <th scope="col" className="drive-size">占用空间</th>
+                <th scope="col" className="drive-date">上次扫描</th>
+                <th scope="col" className="drive-option">自动监听</th>
+                <th scope="col" className="drive-option">本地 NFO</th>
+                <th scope="col" className="drive-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {drives.map((drive) => (
+                <tr key={drive.id}>
+                  <th scope="row">
                     {editingDriveId === drive.id ? (
                       <form
+                        className="drive-rename"
                         onSubmit={(e) => {
                           e.preventDefault();
                           void handleSaveRenameDrive(drive);
                         }}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
                       >
                         <input
                           className="input"
+                          aria-label="硬盘显示名称"
                           value={editingNameDraft}
                           onChange={(e) => setEditingNameDraft(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') cancelRenameDrive();
                           }}
-                          style={{ padding: '4px 10px', fontSize: 14, fontWeight: 600, width: 220 }}
                           autoFocus
                         />
-                        <button
-                          type="submit"
-                          className="btn btn-primary btn-sm"
-                          disabled={savingRename || !editingNameDraft.trim()}
-                        >
-                          <Check size={13} /> 保存
+                        <button type="submit" className="btn btn-primary btn-sm" title="保存" aria-label="保存" disabled={savingRename || !editingNameDraft.trim()}>
+                          <Check size={15} />
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={cancelRenameDrive}
-                        >
-                          <X size={13} /> 取消
+                        <button type="button" className="btn btn-ghost btn-sm" title="取消" aria-label="取消" onClick={cancelRenameDrive}>
+                          <X size={15} />
                         </button>
                       </form>
                     ) : (
-                      <>
-                        <span style={{ fontSize: 16, fontWeight: 600 }}>{drive.name}</span>
+                      <div className="drive-identity">
+                        <HardDrive size={16} color="var(--accent)" />
+                        <strong title={drive.volumeSerial ? `${drive.name} · 卷序列号 ${drive.volumeSerial}` : drive.name}>
+                          {drive.name}
+                        </strong>
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          style={{ padding: '3px 6px' }}
                           title="修改硬盘显示名称"
+                          aria-label={`修改硬盘显示名称：${drive.name}`}
                           onClick={() => startRenameDrive(drive)}
                         >
                           <Edit3 size={13} />
                         </button>
-                      </>
+                        {drive.volumeSerial && (
+                          <span className="drive-serial mono" title={`卷序列号 ${drive.volumeSerial}`}>#{drive.volumeSerial}</span>
+                        )}
+                      </div>
                     )}
-                    <span
-                      className="badge"
-                      style={{
-                        background: drive.isOnline ? 'var(--accent-emerald-soft)' : 'rgba(255,255,255,0.08)',
-                        color: drive.isOnline ? 'var(--accent-emerald)' : 'var(--text-muted)',
-                      }}
-                    >
+                    <div className="drive-path mono" title={drive.rootPath}>{drive.rootPath}</div>
+                  </th>
+                  <td>
+                    <span className="drive-state">
+                      <span className={`status-dot ${drive.isOnline ? 'online' : 'offline'}`} />
                       {drive.isOnline ? '在线' : '离线'}
                     </span>
-                  </div>
-                  <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                    {drive.rootPath}
-                    {drive.volumeSerial ? ` · 卷序列号 ${drive.volumeSerial}` : ''}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={progress?.running}
-                    onClick={() => openRelocateModal(drive)}
-                    title="更换硬盘或文件夹路径，完整保留所有已刮削封面、评分、标签与收藏"
-                  >
-                    <FolderSync size={13} color="var(--accent)" />
-                    迁移目录
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={!drive.isOnline || progress?.running}
-                    onClick={() => void handleScanOne(drive)}
-                  >
-                    {drive.isOnline ? <ScanLine size={13} /> : <Unplug size={13} />}
-                    立即扫描
-                  </button>
-                  <button className="btn btn-danger btn-sm" onClick={() => void handleDelete(drive)}>
-                    <Trash2 size={13} /> 移除索引
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 20, fontSize: 12.5, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
-                <span>影片数：<strong style={{ color: 'var(--text-primary)' }}>{drive.movieCount ?? 0}</strong></span>
-                <span>占用空间：<strong style={{ color: 'var(--text-primary)' }}>{formatBytes(drive.totalSizeBytes ?? 0)}</strong></span>
-                <span>上次扫描：{drive.lastScannedAt ? new Date(drive.lastScannedAt).toLocaleString() : '尚未扫描'}</span>
-              </div>
-
-              <div style={{ display: 'flex', gap: 18, fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={drive.autoWatch}
-                    onChange={() => void handleToggleOption(drive, 'autoWatch')}
-                  />
-                  自动监听新增
-                </label>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={drive.preferLocalNfo}
-                    onChange={() => void handleToggleOption(drive, 'preferLocalNfo')}
-                  />
-                  复用本地 .nfo
-                </label>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+                  </td>
+                  <td className="drive-count">{drive.movieCount}</td>
+                  <td className="drive-size">{formatBytes(drive.totalSizeBytes ?? 0)}</td>
+                  <td className="drive-date">
+                    {drive.lastScannedAt
+                      ? <time dateTime={drive.lastScannedAt}>{new Date(drive.lastScannedAt).toLocaleString()}</time>
+                      : '尚未扫描'}
+                  </td>
+                  <td className="drive-option">
+                    <input
+                      type="checkbox"
+                      aria-label={`自动监听新增：${drive.name}`}
+                      title="自动监听新增"
+                      checked={drive.autoWatch}
+                      onChange={() => void handleToggleOption(drive, 'autoWatch')}
+                    />
+                  </td>
+                  <td className="drive-option">
+                    <input
+                      type="checkbox"
+                      aria-label={`复用本地 .nfo：${drive.name}`}
+                      title="复用本地 .nfo 与封面"
+                      checked={drive.preferLocalNfo}
+                      onChange={() => void handleToggleOption(drive, 'preferLocalNfo')}
+                    />
+                  </td>
+                  <td className="drive-actions">
+                    <div>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        disabled={!drive.isOnline || progress?.running}
+                        title="立即扫描"
+                        aria-label="立即扫描"
+                        onClick={() => void handleScanOne(drive)}
+                      >
+                        {drive.isOnline ? <ScanLine size={14} color="var(--accent)" /> : <Unplug size={14} />}
+                        <span>立即扫描</span>
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        disabled={progress?.running}
+                        onClick={() => openRelocateModal(drive)}
+                        aria-label="迁移目录"
+                        title="迁移目录，保留封面、评分、标签与收藏"
+                      >
+                        <FolderSync size={14} />
+                        <span>迁移目录</span>
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm drive-remove"
+                        aria-label="移除索引"
+                        title="移除索引，不删除原文件"
+                        onClick={() => void handleDelete(drive)}
+                      >
+                        <Trash2 size={14} />
+                        <span>移除索引</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
         </>
       )}
 

@@ -35,7 +35,7 @@ describe('actor alias deduplication & merge', () => {
       expect(beforeActors).toHaveLength(2);
       const oldActor = beforeActors.find((a) => a.name === '河北彩花')!;
       const newActor = beforeActors.find((a) => a.name === '河北彩伽')!;
-      repo.updateActorProfile(oldActor.id, { heightCm: 169, birthplace: '千叶县' });
+      const saved = repo.updateActorProfile(oldActor.id, { heightCm: 169, birthplace: '千叶县', isFavorite: true })!;
 
       // Merge oldActor into newActor
       const merged = repo.mergeActors(newActor.id, [oldActor.id]);
@@ -43,6 +43,8 @@ describe('actor alias deduplication & merge', () => {
       expect(merged.target.name).toBe('河北彩伽');
       expect(merged.target.aliases).toContain('河北彩花');
       expect(merged.target.movieCount).toBe(2);
+      expect(merged.target.isFavorite).toBe(true);
+      expect(merged.target.favoritedAt).toBe(saved.favoritedAt);
       // Profile fields backfilled from source
       expect(merged.target.heightCm).toBe(169);
       expect(merged.target.birthplace).toBe('千叶县');
@@ -55,6 +57,7 @@ describe('actor alias deduplication & merge', () => {
       expect(afterActors).toHaveLength(1);
       expect(afterActors[0].id).toBe(newActor.id);
       expect(afterActors[0].movieCount).toBe(3);
+      expect(afterActors[0].isFavorite).toBe(true);
 
       // Conflict detection works when another actor tries to add an existing alias
       const m4 = repo.createMovie({ driveId: drive.id, code: 'IPX-100', title: 'Movie 4' });

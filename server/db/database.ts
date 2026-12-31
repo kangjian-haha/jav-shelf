@@ -104,6 +104,7 @@ function migrateSchema(db: DatabaseSync): void {
       last_played_at TEXT,
       has_subtitle INTEGER NOT NULL DEFAULT 0,
       is_uncensored INTEGER NOT NULL DEFAULT 0,
+      is_leaked INTEGER NOT NULL DEFAULT 0,
       is_4k INTEGER NOT NULL DEFAULT 0,
       is_ltx INTEGER NOT NULL DEFAULT 0,
       resolution TEXT,
@@ -196,6 +197,7 @@ function migrateSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_movies_code ON movies(code);
     CREATE INDEX IF NOT EXISTS idx_movies_drive ON movies(drive_id);
     CREATE INDEX IF NOT EXISTS idx_movies_release ON movies(release_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_movies_release_added ON movies(COALESCE(release_date, '') DESC, added_at DESC);
     CREATE INDEX IF NOT EXISTS idx_movies_added ON movies(added_at DESC);
     CREATE INDEX IF NOT EXISTS idx_movies_scrape_status ON movies(scrape_status);
     CREATE INDEX IF NOT EXISTS idx_movie_files_movie ON movie_files(movie_id);
@@ -207,6 +209,9 @@ function migrateSchema(db: DatabaseSync): void {
   const movieCols = db.prepare('PRAGMA table_info(movies)').all() as { name: string }[];
   if (!movieCols.some((c) => c.name === 'is_ltx')) {
     db.exec('ALTER TABLE movies ADD COLUMN is_ltx INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!movieCols.some((c) => c.name === 'is_leaked')) {
+    db.exec('ALTER TABLE movies ADD COLUMN is_leaked INTEGER NOT NULL DEFAULT 0;');
   }
   if (!movieCols.some((c) => c.name === 'manual_locked')) {
     db.exec('ALTER TABLE movies ADD COLUMN manual_locked INTEGER NOT NULL DEFAULT 0;');
@@ -236,6 +241,8 @@ function migrateSchema(db: DatabaseSync): void {
   );
   const actorMigrations: [string, string][] = [
     ['gender', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['is_favorite', 'INTEGER NOT NULL DEFAULT 0'],
+    ['favorited_at', 'TEXT'],
     ['birthday', 'TEXT'],
     ['height_cm', 'INTEGER'],
     ['cup', 'TEXT'],

@@ -36,6 +36,9 @@ export interface MovieFileRecord {
   id: string;
   movieId: string;
   driveId: string;
+  driveName: string;
+  driveRootPath: string;
+  driveOnline: boolean;
   relativePath: string;
   fileName: string;
   extension: string;
@@ -66,6 +69,8 @@ export interface ActorRecord {
   id: string;
   name: string;
   gender: ActorGender;
+  isFavorite: boolean;
+  favoritedAt: string | null;
   aliases: string[];
   avatarPath: string | null;
   movieCount: number;
@@ -148,6 +153,7 @@ export interface MovieSummary {
   lastPlayedAt: string | null;
   hasSubtitle: boolean;
   isUncensored: boolean;
+  isLeaked: boolean;
   is4k: boolean;
   isLtx: boolean;
   manualLocked?: boolean;

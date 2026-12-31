@@ -9,6 +9,7 @@ import {
   Edit3,
   Expand,
   ExternalLink,
+  FileVideo,
   FolderOpen,
   HardDrive,
   Unplug,
@@ -42,7 +43,7 @@ interface MovieDetailProps {
   originRect?: OriginRect | null;
   initialOpenWebPlayer?: boolean;
   onClose: () => void;
-  onUpdated: (movie: MovieSummary) => void;
+  onUpdated: (movie: MovieSummary, progressOnly?: boolean) => void;
   onFilterActor: (actor: { id: string; name: string; avatarPath: string | null }) => void;
   onFilterStudio?: (studioName: string) => void;
   onFilterTag: (tagId: string) => void;
@@ -141,6 +142,8 @@ export function MovieDetail({
 
   const isDesktop = isLocalDesktopClient();
   const activeFile = movie.files.find((f) => f.id === selectedFileId) ?? movie.files[0];
+  const { driveName, driveOnline } = activeFile ?? movie;
+  const sameDrive = movie.files.every((f) => f.driveId === activeFile.driveId);
 
   const coverUrl = mediaUrl(movie.posterPath || movie.fanartPath);
   const fanartUrl = mediaUrl(movie.fanartPath || movie.posterPath);
@@ -233,8 +236,8 @@ export function MovieDetail({
   }, [activeFile]);
 
   const handleDesktopPlay = async () => {
-    if (!movie.driveOnline) {
-      onNotify(`请先接入移动硬盘：${movie.driveName}`);
+    if (!driveOnline) {
+      onNotify(`请先接入移动硬盘：${driveName}`);
       return;
     }
     try {
@@ -255,8 +258,8 @@ export function MovieDetail({
   };
 
   const handleOpenWebPlayer = async () => {
-    if (!movie.driveOnline) {
-      onNotify(`请先接入移动硬盘：${movie.driveName}`);
+    if (!driveOnline) {
+      onNotify(`请先接入移动硬盘：${driveName}`);
       return;
     }
     setShowWebPlayer(true);
@@ -397,7 +400,6 @@ export function MovieDetail({
         </button>
 
         <div className="detail-split">
-          {/* LEFT PANE: Full Cover + Primary Playback + Quick Flags + File Info */}
           <aside className="detail-left">
             {fanartUrl && (
               <div className="detail-left-bg" style={{ backgroundImage: `url(${fanartUrl})` }} />
@@ -428,13 +430,64 @@ export function MovieDetail({
                 )}
               </div>
 
-              {/* Primary Play Controls */}
+              <section className="detail-files" aria-label="播放文件">
+                <div className="detail-files-heading">
+                  <strong>播放文件</strong>
+                  {movie.files.length > 1 && <span className="mono">{movie.files.length}</span>}
+                  {sameDrive && (
+                    <span className="detail-file-drive" title={driveName}>
+                      {driveOnline ? <HardDrive size={14} /> : <Unplug size={14} />}
+                      <span>{driveName}</span>
+                      <span className={driveOnline ? 'online' : 'offline'}>{driveOnline ? '在线' : '离线'}</span>
+                    </span>
+                  )}
+                </div>
+                <div className="detail-file-list">
+                  {movie.files.map((file) => {
+                    const folder = file.relativePath.slice(0, -file.fileName.length);
+                    const resolution = file.height ? `${file.height}P` : movie.files.length === 1 ? movie.resolution : null;
+                    return (
+                      <label className="detail-file-row" key={file.id} title={file.relativePath}>
+                        {movie.files.length > 1 ? (
+                          <input
+                            type="radio"
+                            name="playback-file"
+                            checked={file.id === activeFile.id}
+                            onChange={() => setSelectedFileId(file.id)}
+                          />
+                        ) : (
+                          <FileVideo size={16} />
+                        )}
+                        <span className="detail-file-info">
+                          <span><bdi dir="ltr">{file.fileName}</bdi></span>
+                          {(!sameDrive || folder) && (
+                            <small>
+                              {!sameDrive && (
+                                <span className={file.driveOnline ? 'online' : 'offline'}>
+                                  {file.driveName} · {file.driveOnline ? '在线' : '离线'}
+                                </span>
+                              )}
+                              {folder}
+                            </small>
+                          )}
+                        </span>
+                        <span className="detail-file-size mono">
+                          {resolution && <span>{resolution}</span>}
+                          {formatBytes(file.sizeBytes)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {!driveOnline && <div className="offline">请接入「{driveName}」后播放。</div>}
+              </section>
+
               <div className="detail-actions-stack">
                 {isDesktop ? (
                   <>
                     <button
                       className="btn btn-primary detail-play-primary"
-                      disabled={!movie.driveOnline}
+                      disabled={!driveOnline}
                       onClick={() => void handleDesktopPlay()}
                     >
                       <Play size={16} fill="currentColor" />
@@ -443,7 +496,7 @@ export function MovieDetail({
                     <div className="detail-actions-row">
                       <button
                         className="btn btn-secondary btn-sm"
-                        disabled={!movie.driveOnline}
+                        disabled={!driveOnline}
                         onClick={() => void handleOpenWebPlayer()}
                       >
                         <Tv size={14} />
@@ -451,7 +504,7 @@ export function MovieDetail({
                       </button>
                       <button
                         className="btn btn-secondary btn-sm"
-                        disabled={!movie.driveOnline}
+                        disabled={!driveOnline}
                         onClick={() => void handleRevealFolder()}
                       >
                         <FolderOpen size={14} />
@@ -463,7 +516,7 @@ export function MovieDetail({
                   <>
                     <button
                       className="btn btn-primary detail-play-primary"
-                      disabled={!movie.driveOnline}
+                      disabled={!driveOnline}
                       onClick={() => void handleOpenWebPlayer()}
                     >
                       <Play size={16} fill="currentColor" />
@@ -477,140 +530,56 @@ export function MovieDetail({
                 )}
               </div>
 
-              {/* Rating + Favorite + Watched + Rescrape */}
               <div className="detail-quick-card">
-                {movie.communityRating != null && movie.communityRating > 0 && (
-                  <div className="detail-javdb-score-row">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
-                      <SiteLogo site="javdb" height={13} />
-                      <span>评分</span>
-                    </span>
+                <div className="detail-ratings">
+                  <div className="detail-my-rating">
+                    我的评分
+                    <div>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          onClick={() => void handleRating(n)}
+                          title={`评 ${n} 星`}
+                          aria-pressed={movie.rating === n}
+                        >
+                          <Star
+                            size={17}
+                            color={n <= movie.rating ? 'var(--accent)' : 'currentColor'}
+                            fill={n <= movie.rating ? 'var(--accent)' : 'none'}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {movie.communityRating != null && movie.communityRating > 0 && (
                     <span className="detail-javdb-score-val mono">
-                      <Star size={13} fill="var(--accent-amber)" color="var(--accent-amber)" />
+                      <SiteLogo site="javdb" height={13} />
+                      <Star size={13} fill="var(--accent)" color="var(--accent)" />
                       <strong>{movie.communityRating.toFixed(2)}</strong>
                       {movie.communityRatingCount != null && movie.communityRatingCount > 0 && (
                         <span className="detail-javdb-score-cnt">({movie.communityRatingCount} 人)</span>
                       )}
                     </span>
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>我的评分</span>
-                  <div style={{ display: 'inline-flex', gap: 3 }}>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <button
-                        key={n}
-                        onClick={() => void handleRating(n)}
-                        title={`评 ${n} 星`}
-                        style={{ padding: 2 }}
-                      >
-                        <Star
-                          size={18}
-                          color={n <= movie.rating ? 'var(--accent)' : 'var(--text-muted)'}
-                          fill={n <= movie.rating ? 'var(--accent)' : 'none'}
-                        />
-                      </button>
-                    ))}
-                  </div>
+                  )}
                 </div>
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    className={`btn btn-sm ${movie.isFavorite ? 'btn-danger' : 'btn-secondary'}`}
-                    style={{ flex: 1 }}
-                    onClick={() => void handleToggleFavorite()}
-                  >
-                    <Heart size={13} fill={movie.isFavorite ? 'currentColor' : 'none'} />
+                <div className="detail-tools">
+                  <button aria-pressed={movie.isFavorite} onClick={() => void handleToggleFavorite()}>
+                    <Heart size={17} fill={movie.isFavorite ? 'currentColor' : 'none'} />
                     {movie.isFavorite ? '已收藏' : '收藏'}
                   </button>
-
-                  <button
-                    className={`btn btn-sm ${movie.isWatched ? 'btn-secondary' : 'btn-secondary'}`}
-                    style={{
-                      flex: 1,
-                      ...(movie.isWatched
-                        ? { borderColor: 'var(--accent-emerald)', color: 'var(--accent-emerald)' }
-                        : {}),
-                    }}
-                    onClick={() => void handleToggleWatched()}
-                  >
-                    <CheckCircle2 size={13} />
+                  <button className="detail-watched" aria-pressed={movie.isWatched} onClick={() => void handleToggleWatched()}>
+                    <CheckCircle2 size={17} />
                     {movie.isWatched ? `已看 (${movie.playCount})` : '标记已看'}
                   </button>
-                </div>
-
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    style={{ flex: 1, border: '1px dashed var(--border-default)' }}
-                    onClick={() => setShowEditModal(true)}
-                  >
-                    <Edit3 size={13} />
-                    编辑资料 / 封面
+                  <button title="编辑资料 / 封面" onClick={() => setShowEditModal(true)}>
+                    <Edit3 size={17} />
+                    编辑资料
                   </button>
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    style={{ flex: 1, border: '1px dashed var(--border-default)' }}
-                    onClick={() => setShowRescrapeModal(true)}
-                  >
-                    <RefreshCw size={13} />
+                  <button onClick={() => setShowRescrapeModal(true)}>
+                    <RefreshCw size={17} />
                     多源重刮
                   </button>
                 </div>
-              </div>
-
-              {/* Multi-Part & File Info Box */}
-              <div className="detail-file-card">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span
-                    className="badge"
-                    style={{
-                      background: movie.driveOnline ? 'var(--accent-emerald-soft)' : 'var(--accent-crimson-soft)',
-                      color: movie.driveOnline ? 'var(--accent-emerald)' : 'var(--accent-crimson)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                    }}
-                  >
-                    {movie.driveOnline ? <HardDrive size={11} /> : <Unplug size={11} />}
-                    {movie.driveName} · {movie.driveOnline ? '在线' : '离线'}
-                  </span>
-                  <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                    {movie.resolution || '未知'} · {formatBytes(movie.totalSizeBytes)}
-                  </span>
-                </div>
-
-                {movie.files.length > 1 && (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {movie.files.map((f, idx) => (
-                      <button
-                        key={f.id}
-                        className={`chip ${activeFile?.id === f.id ? 'active' : ''}`}
-                        onClick={() => setSelectedFileId(f.id)}
-                      >
-                        {f.partLabel || `Part ${idx + 1}`} ({formatBytes(f.sizeBytes)})
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>原文件名（严格只读）</div>
-                <div className="mono detail-filename">{activeFile?.fileName || '--'}</div>
-
-                {!movie.driveOnline && (
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--accent-crimson)',
-                      background: 'var(--accent-crimson-soft)',
-                      padding: '7px 10px',
-                      borderRadius: 7,
-                    }}
-                  >
-                    原视频位于移动硬盘「{movie.driveName}」（离线），接入后即可播放。
-                  </div>
-                )}
               </div>
             </div>
           </aside>
@@ -632,6 +601,7 @@ export function MovieDetail({
                 {movie.hasSubtitle && <span className="badge badge-sub">中文字幕</span>}
                 {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
                 {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
+                {movie.isLeaked && <span className="badge badge-leaked">流出</span>}
                 {movie.scrapeSource &&
                   (sourcePageUrl ? (
                     <button
@@ -658,7 +628,7 @@ export function MovieDetail({
             </div>
 
             {/* Upgraded HTML5 Mobile/LAN Video Player with Subtitles, Resume, Speed, Rotation, PiP */}
-            {showWebPlayer && activeFile && movie.driveOnline && (
+            {showWebPlayer && activeFile && driveOnline && (
               <InlineVideoPlayer
                 movie={movie}
                 activeFile={activeFile}

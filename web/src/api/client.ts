@@ -87,7 +87,14 @@ export const api = {
 
   getHomeFeed: () => request<HomeFeedResponse>('/api/home'),
 
-  getDuplicateMovies: () => request<DuplicateGroupsResponse>('/api/movies/duplicates'),
+  getHomeCinema: () => request<{
+    deck: MovieSummary[];
+    favoriteActors: Pick<ActorRecord, 'id' | 'name' | 'avatarPath'>[];
+    recentlyAdded: MovieSummary[];
+  }>('/api/home/cinema'),
+
+  getDuplicateMovies: (page: number, pageSize: number) =>
+    request<DuplicateGroupsResponse>(`/api/movies/duplicates?page=${page}&pageSize=${pageSize}`),
 
   getRandomMovie: (params: Record<string, string | number | boolean | undefined>) => {
     const qs = new URLSearchParams();
@@ -348,6 +355,18 @@ export const api = {
     return request<ActorRecord[]>(`/api/actors${q ? `?${q}` : ''}`);
   },
 
+  getActorPage: (search: string, gender: 'all' | ActorGender, page: number, pageSize: number, favoriteOnly: boolean) => {
+    const qs = new URLSearchParams({ search, gender, page: String(page), pageSize: String(pageSize) });
+    if (favoriteOnly) qs.set('favoriteOnly', 'true');
+    return request<{
+      items: ActorRecord[];
+      genderCounts: Record<'all' | ActorGender, number>;
+      favoriteCount: number;
+      withAvatarCount: number;
+      totalWithAvatarCount: number;
+    }>(`/api/actors?${qs}`);
+  },
+
   getActorDetail: (id: string) =>
     request<ActorDetailResponse>(`/api/actors/${id}`),
 
@@ -381,6 +400,7 @@ export const api = {
     patch: {
       name?: string;
       gender?: ActorGender;
+      isFavorite?: boolean;
       aliases?: string[];
       birthday?: string | null;
       heightCm?: number | null;

@@ -13,6 +13,9 @@ import {
 import { api, formatBytes, mediaUrl } from '../api/client';
 import type { DuplicateGroupsResponse, MovieSummary } from '../types';
 import { PosterImage } from './PosterImage';
+import { PageControls } from './PageControls';
+
+const PAGE_SIZE = 24;
 
 interface DuplicatesPanelProps {
   onOpenMovie: (movie: MovieSummary, originRect?: DOMRect) => void;
@@ -23,12 +26,14 @@ interface DuplicatesPanelProps {
 export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: DuplicatesPanelProps) {
   const [data, setData] = useState<DuplicateGroupsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (nextPage: number) => {
     setLoading(true);
     try {
-      const res = await api.getDuplicateMovies();
+      const res = await api.getDuplicateMovies(nextPage, PAGE_SIZE);
       setData(res);
+      setPage(nextPage);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '加载重复影片检测失败');
     } finally {
@@ -37,12 +42,12 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
   }, [onNotify]);
 
   useEffect(() => {
-    void load();
+    void load(1);
   }, [load]);
 
   const handleReveal = async (movie: MovieSummary) => {
     try {
-      await api.revealMovie(movie.id);
+      await api.revealMovie(movie.id, movie.files[0].id);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '打开原文件目录失败');
     }
@@ -69,7 +74,10 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
               发现 {data.totalGroups} 组重复 · 预计可释放 {formatBytes(data.reclaimableBytes)}
             </span>
           )}
-          <button className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void load()}>
+          {!loading && data && (
+            <PageControls page={page} total={data.totalGroups} pageSize={PAGE_SIZE} onChange={load} />
+          )}
+          <button className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void load(1)}>
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
             重新检测
           </button>
@@ -101,14 +109,14 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
               </div>
 
               <div className="dup-copies-grid">
-                {group.movies.map((m) => {
-                  const isRecommended = m.id === group.recommendedMovieId;
+                {group.movies.map((m, index) => {
+                  const isRecommended = index === 0;
                   const cover = mediaUrl(m.fanartPath || m.posterPath);
                   const firstFile = m.files[0];
 
                   return (
                     <div
-                      key={m.id}
+                      key={firstFile.id}
                       className={`dup-copy-card ${isRecommended ? 'recommended' : ''}`}
                     >
                       <div className="dup-copy-top">
@@ -152,6 +160,7 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
                             {m.hasSubtitle && <span className="badge badge-sub">中字</span>}
                             {m.isLtx && <span className="badge badge-ltx">LTX</span>}
                             {m.isUncensored && <span className="badge badge-uncensored">无码</span>}
+                            {m.isLeaked && <span className="badge badge-leaked">流出</span>}
                           </div>
 
                           <div className="mono" style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)' }}>

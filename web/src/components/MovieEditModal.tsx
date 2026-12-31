@@ -30,6 +30,7 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
   const [hasSubtitle, setHasSubtitle] = useState(movie.hasSubtitle);
   const [isLtx, setIsLtx] = useState(movie.isLtx);
   const [isUncensored, setIsUncensored] = useState(movie.isUncensored);
+  const [isLeaked, setIsLeaked] = useState(movie.isLeaked);
   const [manualLocked, setManualLocked] = useState(movie.manualLocked ?? true);
   const [saving, setSaving] = useState(false);
 
@@ -85,6 +86,7 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
         hasSubtitle,
         isLtx,
         isUncensored,
+        isLeaked,
         manualLocked,
         scrapeStatus: movie.scrapeStatus === 'failed' || movie.scrapeStatus === 'pending' ? 'manual' : undefined,
       });
@@ -267,6 +269,10 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input type="checkbox" checked={isUncensored} onChange={(e) => setIsUncensored(e.target.checked)} />
                   无码 / 破解
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={isLeaked} onChange={(e) => setIsLeaked(e.target.checked)} />
+                  流出
                 </label>
               </div>
             </div>

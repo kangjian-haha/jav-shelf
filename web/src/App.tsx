@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, Reorder } from 'motion/react';
 import {
@@ -43,12 +43,12 @@ import {
   type ThemeConfig,
   type ThemeTransitionOrigin,
 } from './themes/themes';
-import type { DriveRecord, LibraryStats, MovieSummary, TagRecord } from './types';
+import type { DriveRecord, LibraryStats, MovieSummary, ScanProgress, TagRecord } from './types';
 import { AppLogo } from './components/AppLogo';
 import { TitleBar } from './components/TitleBar';
 import { MovieCard } from './components/MovieCard';
 import { MovieDetail, type OriginRect } from './components/MovieDetail';
-import { ActorWall } from './components/ActorWall';
+import { ActorWall, type ActorWallFilters } from './components/ActorWall';
 import { ActorDetail } from './components/ActorDetail';
 import { DrivesPanel } from './components/DrivesPanel';
 import { ScrapeQueuePanel } from './components/ScrapeQueuePanel';
@@ -117,7 +117,11 @@ function getDefaultViewMode(): ViewMode {
 export function App() {
   const [tab, setTab] = useState<ActiveTab>('home');
   const [drivesSubTab, setDrivesSubTab] = useState<'drives' | 'duplicates'>('drives');
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [viewingActorId, setViewingActorId] = useState<string | null>(null);
+  const [actorWallFilters, setActorWallFilters] = useState<ActorWallFilters>({
+    query: '', genderFilter: 'female', favoriteOnly: false, page: 1,
+  });
   const [viewingStudioName, setViewingStudioName] = useState<string | null>(null);
   const [movieRefreshTick, setMovieRefreshTick] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>(getDefaultViewMode);
@@ -378,8 +382,8 @@ export function App() {
     }
   }, []);
 
-  const loadMovies = useCallback(async () => {
-    setLoading(true);
+  const loadMovies = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await api.getMovies({
         search: debouncedSearch,
@@ -406,7 +410,7 @@ export function App() {
     } catch (err) {
       notify(err instanceof Error ? err.message : '加载影片失败');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [
     debouncedSearch,
@@ -439,6 +443,35 @@ export function App() {
     }
   }, [tab, loadMovies]);
 
+  const handleScanProgress = useEffectEvent((next: ScanProgress) => {
+    setScanProgress(next);
+    if (next.lastFinishedAt && next.lastFinishedAt !== scanProgress?.lastFinishedAt) {
+      void loadMeta();
+      if (tab === 'library' && scanProgress?.running) void loadMovies(true);
+    }
+  });
+
+  useEffect(() => {
+    if (tab !== 'drives' && tab !== 'library') return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await api.getScanProgress();
+        if (!active) return;
+        handleScanProgress(next);
+        if (tab === 'drives' || next.running) timer = setTimeout(poll, 2000);
+      } catch (err) {
+        if (active) notify(err instanceof Error ? err.message : '获取扫描进度失败');
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [tab, notify]);
+
   const handleQuickPlay = async (movie: MovieSummary) => {
     if (!movie.driveOnline) {
       notify(`请接入移动硬盘：${movie.driveName}`);
@@ -446,7 +479,7 @@ export function App() {
     }
     if (isLocalDesktopClient()) {
       try {
-        const res = await api.playMovie(movie.id);
+        const res = await api.playMovie(movie.id, movie.files[0]?.id);
         setMovies((prev) => prev.map((m) => (m.id === movie.id ? res.movie : m)));
         notify(`已用外部播放器打开 ${movie.code}`);
       } catch (err) {
@@ -458,12 +491,13 @@ export function App() {
     }
   };
 
-  const handleMovieUpdated = (updated: MovieSummary) => {
+  const handleMovieUpdated = useCallback((updated: MovieSummary, progressOnly = false) => {
     setMovies((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
     setActiveMovie((prev) => (prev && prev.movie.id === updated.id ? { ...prev, movie: updated } : prev));
+    if (progressOnly) return;
     setMovieRefreshTick((v) => v + 1);
     void loadMeta();
-  };
+  }, [loadMeta]);
 
   const handleBatchTag = async () => {
     if (selectedIds.length === 0 || !batchTagName.trim()) return;
@@ -1140,18 +1174,16 @@ export function App() {
                 setViewingActorId(id);
                 setTab('actors');
               }}
-              onSearchLibrary={(q) => {
-                clearFilters();
-                setSearch(q);
-                setDebouncedSearch(q);
-                setTab('library');
+              onBrowseActors={(favoriteOnly) => {
+                setActorWallFilters({ query: '', genderFilter: 'all', favoriteOnly, page: 1 });
+                setViewingActorId(null);
+                setTab('actors');
               }}
-              onBrowseLibrary={(preset) => {
+              onBrowseRecent={() => {
                 clearFilters();
-                if (preset?.sortBy) setSortBy(preset.sortBy);
-                if (preset?.watched) setWatched(preset.watched);
-                if (preset?.favoriteOnly) setFavoriteOnly(true);
-                if (preset?.studio) setStudio(preset.studio);
+                setDebouncedSearch('');
+                setSortBy('added_desc');
+                if (viewMode === 'folder') setViewMode(getDefaultViewMode());
                 setTab('library');
               }}
               onOpenDrives={() => {
@@ -1159,7 +1191,7 @@ export function App() {
                 setTab('drives');
               }}
               onNotify={notify}
-              refreshTick={movieRefreshTick}
+              updatedMovie={activeMovie?.movie}
             />
           )}
 
@@ -1381,6 +1413,8 @@ export function App() {
               />
             ) : (
               <ActorWall
+                filters={actorWallFilters}
+                setFilters={setActorWallFilters}
                 onSelectActor={(actor) => {
                   setViewingActorId(actor.id);
                   setTab('actors');
@@ -1392,13 +1426,11 @@ export function App() {
           {tab === 'drives' && (
             <DrivesPanel
               drives={orderedDrives}
+              progress={scanProgress}
               initialSubTab={drivesSubTab}
               onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
               onQuickPlay={(m) => void handleQuickPlay(m)}
-              onChanged={() => {
-                void loadMeta();
-                void loadMovies();
-              }}
+              onChanged={loadMeta}
               onNotify={notify}
             />
           )}
