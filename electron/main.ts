@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import type { InstallConfirmation } from './pluginRegistry';
 import { PluginCenter } from './pluginCenter';
 import type { MediaTools, PluginAction } from '../shared/plugins';
 
@@ -28,6 +29,7 @@ interface RunningServer {
   repo: {
     getSettings: () => AppSettingsSummary;
     pluginTools?: MediaTools;
+    readonly runtimeUsers: string[];
     getMovieFileById: (id: string) => { driveRootPath: string; relativePath: string; driveOnline: boolean } | null;
   };
   start: () => Promise<number>;
@@ -188,7 +190,7 @@ function setupTray(activePort: number): void {
   }
 }
 
-function registerPlugins(server: RunningServer, uiUrl: string): void {
+async function registerPlugins(server: RunningServer, uiUrl: string) {
   const sibling = path.resolve(__dirname, '../../jav-shelf-plugins/plugins.json');
   const network = session.fromPartition('plugin-downloads');
   plugins = new PluginCenter(
@@ -205,7 +207,9 @@ function registerPlugins(server: RunningServer, uiUrl: string): void {
       return network.fetch(url, { signal, credentials: 'omit' });
     },
     !app.isPackaged && fs.existsSync(sibling) ? sibling : undefined,
+    () => server.repo.runtimeUsers,
   );
+  await plugins.initialize();
   server.repo.pluginTools = plugins.tools;
 
   // Only the local desktop page can install tools or start processes.
@@ -215,6 +219,21 @@ function registerPlugins(server: RunningServer, uiUrl: string): void {
       throw new Error('仅允许桌面主窗口管理插件');
     }
   }
+  const confirmInstall: InstallConfirmation = async (pack, source, updating) => {
+    const modes = { h264: 'H.264', hevc: 'H.265', copy: '转封装', audio: '提取音频', subtitle: '提取字幕' };
+    const action = updating ? '更新' : '安装';
+    const result = await dialog.showMessageBox(mainWindow!, {
+      type: 'question', buttons: ['取消', action], defaultId: 1, cancelId: 0,
+      message: `${action}「${pack.name}」 ${pack.version}？`,
+      detail: [
+        `${source === 'official' ? '官方目录' : '本地导入'} · ${pack.id}`,
+        pack.page.modes.map(mode => modes[mode]).join('、'),
+        pack.contributes ? '在影片详情的「播放文件 → 插件」菜单中添加入口。' : '从插件中心打开。',
+        '仅读取选中的视频，经确认后在原目录或指定目录新建文件，不覆盖原片。',
+      ].join('\n'),
+    });
+    return result.response === 1;
+  };
   ipcMain.handle('plugins:state', (event) => {
     requireDesktop(event);
     return plugins.state();
@@ -223,11 +242,21 @@ function registerPlugins(server: RunningServer, uiUrl: string): void {
     requireDesktop(event);
     switch (action.type) {
       case 'check': await plugins.check(); break;
-      case 'install': await plugins.install(); break;
+      case 'installPlugin': return plugins.installPlugin({ id: action.pluginId }, confirmInstall);
+      case 'importPlugin': {
+        const choice = await dialog.showOpenDialog(mainWindow!, {
+          title: '选择插件包', properties: ['openFile'], filters: [{ name: 'JAV Shelf 插件', extensions: ['json'] }],
+        });
+        if (choice.canceled) return false;
+        return plugins.installPlugin({ file: choice.filePaths[0] }, confirmInstall);
+      }
+      case 'enablePlugin': await plugins.enablePlugin(action.pluginId, action.enabled); break;
+      case 'uninstallPlugin': await plugins.uninstallPlugin(action.pluginId); break;
+      case 'installRuntime': await plugins.installRuntime(); break;
       case 'cancelInstall': plugins.cancelInstall(); break;
-      case 'import':
-      case 'link': {
-        const zip = action.type === 'import';
+      case 'importRuntime':
+      case 'linkRuntime': {
+        const zip = action.type === 'importRuntime';
         const configured = server.repo.getSettings().ffmpegPath;
         const choice = await dialog.showOpenDialog(mainWindow!, {
           title: zip ? '选择插件中心指定的原版 ZIP' : '选择已有的 ffmpeg.exe（同目录需有 ffprobe.exe）',
@@ -236,12 +265,12 @@ function registerPlugins(server: RunningServer, uiUrl: string): void {
           filters: [{ name: zip ? 'FFmpeg ZIP' : 'FFmpeg', extensions: [zip ? 'zip' : 'exe'] }],
         });
         if (choice.canceled) return false;
-        if (zip) await plugins.install(choice.filePaths[0]);
-        else await plugins.link(choice.filePaths[0]);
+        if (zip) await plugins.installRuntime(choice.filePaths[0]);
+        else await plugins.linkRuntime(choice.filePaths[0]);
         break;
       }
-      case 'enable': await plugins.enable(action.enabled); break;
-      case 'uninstall': await plugins.uninstall(); break;
+      case 'enableRuntime': await plugins.enableRuntime(); break;
+      case 'removeRuntime': await plugins.removeRuntime(); break;
       case 'cancel': plugins.queue.cancel(action.id); break;
       case 'clear': plugins.queue.clear(); break;
       case 'reveal': {
@@ -251,12 +280,8 @@ function registerPlugins(server: RunningServer, uiUrl: string): void {
         break;
       }
       case 'convert': {
-        let inputs: string[];
-        if (action.fileId) {
-          const file = server.repo.getMovieFileById(action.fileId);
-          if (!file?.driveOnline) throw new Error('文件不存在或所在硬盘离线');
-          inputs = [path.join(file.driveRootPath, file.relativePath)];
-        } else {
+        let inputs: string[] = [];
+        if (action.fileId === undefined) {
           const selection = await dialog.showOpenDialog(mainWindow!, {
             title: '选择视频（可多选）', properties: ['openFile', 'multiSelections'],
             filters: [{ name: '视频', extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'm4v', 'flv', 'mpg', 'mpeg'] }],
@@ -264,13 +289,22 @@ function registerPlugins(server: RunningServer, uiUrl: string): void {
           if (selection.canceled) return false;
           inputs = selection.filePaths;
         }
-        const directory = await dialog.showOpenDialog(mainWindow!, {
-          title: '选择输出文件夹（不会覆盖已有文件）', properties: ['openDirectory', 'createDirectory'],
-        });
-        if (directory.canceled) return false;
-        const tools = plugins.tools;
-        if (!tools || plugins.state().operation) throw new Error('请先启用 FFmpeg 视频工具');
-        plugins.queue.enqueue(tools, inputs, directory.filePaths[0], action.options);
+        let outputDir: string | null = null;
+        if (!action.besideSource) {
+          const directory = await dialog.showOpenDialog(mainWindow!, {
+            title: '选择输出文件夹（不会覆盖已有文件）', properties: ['openDirectory', 'createDirectory'],
+          });
+          if (directory.canceled) return false;
+          outputDir = directory.filePaths[0];
+        }
+        if (action.fileId !== undefined) {
+          const file = server.repo.getMovieFileById(action.fileId);
+          if (!file?.driveOnline) throw new Error('文件不存在或所在硬盘离线');
+          const input = path.join(file.driveRootPath, file.relativePath);
+          if (!fs.existsSync(input)) throw new Error('原视频文件不存在');
+          inputs = [input];
+        }
+        plugins.enqueue(action.pluginId, inputs, outputDir, action.options, action.fileId !== undefined);
         break;
       }
       default: throw new Error('未知的插件操作');
@@ -358,7 +392,7 @@ if (!gotLock) {
     registerIpcHandlers();
     const activePort = await startEmbeddedServer();
     const uiUrl = isDev ? process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173' : `http://127.0.0.1:${activePort}`;
-    registerPlugins(serverInstance!, uiUrl);
+    await registerPlugins(serverInstance!, uiUrl);
     createWindow(uiUrl);
     setupTray(activePort);
   });

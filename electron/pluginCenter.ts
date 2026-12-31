@@ -3,15 +3,16 @@ import { createHash } from 'node:crypto';
 import fs, { promises as files } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { MediaTools, PluginPackage, PluginState } from '../shared/plugins';
+import type { MediaTools, RuntimePackage, PluginState, VideoOptions } from '../shared/plugins';
+import { PluginRegistry, readCatalog, type InstallConfirmation } from './pluginRegistry';
 import bundled from './plugins.json';
 import { VideoQueue } from './videoQueue';
 
 const run = promisify(execFile);
-const catalogUrl = 'https://raw.githubusercontent.com/kangjian-haha/jav-shelf-plugins/main/plugins.json';
-type Installation = NonNullable<PluginState['installed']> & { digest?: string };
+const repositoryUrl = 'https://raw.githubusercontent.com/kangjian-haha/jav-shelf-plugins/main/';
+type RuntimeInstallation = NonNullable<PluginState['runtime']> & { digest?: string; format?: 1 };
 
-function readPackage(catalog: typeof bundled): PluginPackage {
+function readPackage(catalog: typeof bundled): RuntimePackage {
   const pkg = catalog.plugins.find((item) => item.id === 'ffmpeg' && item.platform === 'win32-x64');
   if (!pkg || !/^\d+(?:\.\d+)+-\d+$/.test(pkg.version) || !Number.isSafeInteger(pkg.size) || pkg.size <= 0 ||
       !/^[a-f0-9]{64}$/.test(pkg.sha256) ||
@@ -38,27 +39,49 @@ async function verifyTools(ffmpegPath: string) {
 
 export class PluginCenter {
   readonly queue = new VideoQueue(() => this.notify());
-  private catalog = readPackage(bundled);
-  private installed: Installation | null = null;
+  private runtimePackage = readPackage(bundled);
+  private runtime: RuntimeInstallation | null = null;
   private operation: PluginState['operation'] = null;
   private controller?: AbortController;
-  private pending?: Promise<void>;
+  private pending?: Promise<unknown>;
   private readonly statePath: string;
+  private readonly registry: PluginRegistry;
+  private migratedRuntime = false;
+  private runtimeError?: string;
 
   constructor(
     private readonly root: string,
     private readonly notify: () => void,
     private readonly request: (url: string, signal: AbortSignal) => Promise<Response>,
     private readonly localCatalog?: string,
+    private readonly runtimeUsers: () => string[] = () => [],
   ) {
+    this.registry = new PluginRegistry(root);
     this.statePath = path.join(root, 'ffmpeg.json');
-    if (fs.existsSync(this.statePath)) {
-      this.installed = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+  }
+
+  async initialize() {
+    if (!fs.existsSync(this.statePath)) return;
+    try {
+      const record: RuntimeInstallation = JSON.parse(await files.readFile(this.statePath, 'utf8'));
+      if (typeof record.enabled !== 'boolean' || typeof record.managed !== 'boolean' ||
+          typeof record.version !== 'string' || !path.isAbsolute(record.ffmpegPath) ||
+          path.basename(record.ffmpegPath).toLowerCase() !== 'ffmpeg.exe') {
+        throw new Error('ffmpeg.json 中的运行库记录无效');
+      }
+      this.runtime = record;
+      if (this.runtime.enabled) await verifyTools(this.runtime.ffmpegPath);
+      if (!this.runtime.format) {
+        await this.save(this.runtime);
+        this.migratedRuntime = true;
+      }
+    } catch (err) {
+      this.runtimeError = `无法加载 FFmpeg 运行库：${(err as Error).message}`;
     }
   }
 
   get tools() {
-    return this.installed?.enabled ? toolPaths(this.installed.ffmpegPath) : undefined;
+    return this.runtime?.enabled && !this.runtimeError ? toolPaths(this.runtime.ffmpegPath) : undefined;
   }
 
   get busy() {
@@ -67,16 +90,17 @@ export class PluginCenter {
 
   async stop() {
     this.cancelInstall();
-    // The original invocation reports the install error. Wait for its file cleanup on exit.
     await Promise.allSettled([this.pending, this.queue.stop()]);
   }
 
   state(): PluginState {
     return {
-      catalog: this.catalog, installed: this.installed, operation: this.operation, jobs: this.queue.jobs,
+      ...this.registry.state(),
+      runtimePackage: this.runtimePackage, runtime: this.runtime, runtimeError: this.runtimeError,
+      migratedRuntime: this.migratedRuntime, operation: this.operation, jobs: this.queue.jobs,
       localCatalog: Boolean(this.localCatalog),
-      updateAvailable: Boolean(this.installed?.managed && this.catalog.sha256 !== this.installed.digest &&
-        this.catalog.version.localeCompare(this.installed.version, 'en', { numeric: true }) > 0),
+      runtimeUpdateAvailable: Boolean(this.runtime?.managed && this.runtimePackage.sha256 !== this.runtime.digest &&
+        this.runtimePackage.version.localeCompare(this.runtime.version, 'en', { numeric: true }) > 0),
     };
   }
 
@@ -85,13 +109,14 @@ export class PluginCenter {
     this.notify();
   }
 
-  private async manage(label: string, work: (signal: AbortSignal) => Promise<void>) {
-    if (this.busy) throw new Error('请先等待当前操作结束，或取消正在进行的任务');
+  private async manage<T>(label: string, work: (signal: AbortSignal) => Promise<T>) {
+    if (this.operation) throw new Error('请先等待当前插件操作结束');
     this.controller = new AbortController();
     this.progress(label);
     try {
-      this.pending = work(this.controller.signal);
-      await this.pending;
+      const pending = work(this.controller.signal);
+      this.pending = pending;
+      return await pending;
     } finally {
       this.pending = undefined;
       this.controller = undefined;
@@ -104,18 +129,69 @@ export class PluginCenter {
     this.controller?.abort(new Error('已取消安装'));
   }
 
+  private async readRepository(relative: string, signal: AbortSignal) {
+    if (this.localCatalog) return files.readFile(path.join(path.dirname(this.localCatalog), relative), { signal });
+    const response = await this.request(repositoryUrl + relative, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+    if (!response.ok) throw new Error(`读取 ${relative} 失败（HTTP ${response.status}）`);
+    return Buffer.from(await response.arrayBuffer());
+  }
+
   async check() {
     await this.manage('正在检查更新', async (signal) => {
-      let data;
-      if (this.localCatalog) {
-        data = JSON.parse(await files.readFile(this.localCatalog, 'utf8'));
-      } else {
-        const response = await this.request(catalogUrl, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
-        if (!response.ok) throw new Error(`读取插件清单失败（HTTP ${response.status}）`);
-        data = await response.json();
-      }
-      this.catalog = readPackage(data);
+      const runtime = readPackage(JSON.parse((await this.readRepository('plugins.json', signal)).toString('utf8')));
+      const catalog = readCatalog(JSON.parse((await this.readRepository('catalog-v1.json', signal)).toString('utf8')));
+      this.registry.catalog = catalog;
+      this.runtimePackage = runtime;
     });
+  }
+
+  private requireIdle(id: string) {
+    if (this.queue.jobs.some(job => job.pluginId === id && (job.status === 'queued' || job.status === 'running'))) {
+      throw new Error('请先取消该插件的任务或等待处理完成');
+    }
+  }
+
+  async installPlugin(input: { id: string } | { file: string }, confirm: InstallConfirmation) {
+    return this.manage('正在检查插件包', async (signal) => {
+      const listing = 'id' in input ? this.registry.catalog.find(item => item.id === input.id) : undefined;
+      if ('id' in input && !listing) throw new Error('插件目录中没有此插件');
+      const bytes = 'file' in input ? await files.readFile(input.file) : await this.readRepository(listing!.path, signal);
+      const done = await this.registry.install(bytes, (pack, source, updating) => {
+        this.requireIdle(pack.id);
+        return confirm(pack, source, updating);
+      }, listing);
+      if (done) this.migratedRuntime = false;
+      return done;
+    });
+  }
+
+  async enablePlugin(id: string, enabled: boolean) {
+    await this.manage(enabled ? '正在启用插件' : '正在停用插件', async () => {
+      this.requireIdle(id);
+      this.registry.enable(id, enabled);
+    });
+  }
+
+  async uninstallPlugin(id: string) {
+    await this.manage('正在卸载插件', async () => {
+      this.requireIdle(id);
+      this.registry.uninstall(id);
+      this.migratedRuntime = false;
+    });
+  }
+
+  enqueue(id: string, inputs: string[], directory: string | null, options: VideoOptions, fromMovie: boolean) {
+    const plugin = this.registry.authorize(id, options.mode, fromMovie);
+    if (this.operation) throw new Error('请等待当前插件操作完成');
+    const tools = this.tools;
+    if (!tools) throw new Error('请先配置 FFmpeg 运行库');
+    this.queue.enqueue(plugin, tools, inputs, directory, options);
+  }
+
+  private requireRuntimeIdle() {
+    if (this.queue.busy) throw new Error('请先取消或完成运行库正在处理的任务');
+    const users = this.runtimeUsers();
+    if (users.length) throw new Error(`运行库正在使用中（${users.join('、')}）`);
   }
 
   private packageDir(digest: string) {
@@ -123,23 +199,30 @@ export class PluginCenter {
     return path.join(this.root, `ffmpeg-${digest}`);
   }
 
-  private async save(next: Installation | null) {
-    const old = this.installed;
+  private async save(next: RuntimeInstallation | null) {
+    const old = this.runtime;
     if (next) {
       await files.mkdir(this.root, { recursive: true });
+      next = { ...next, format: 1 };
       await files.writeFile(this.statePath + '.tmp', JSON.stringify(next), 'utf8');
-      await files.rename(this.statePath + '.tmp', this.statePath);
+      this.requireRuntimeIdle();
+      fs.renameSync(this.statePath + '.tmp', this.statePath);
     } else {
-      await files.unlink(this.statePath);
+      this.requireRuntimeIdle();
+      fs.unlinkSync(this.statePath);
     }
-    this.installed = next;
+    this.runtime = next;
+    this.runtimeError = undefined;
+    this.migratedRuntime = false;
+    this.notify();
     // Never remove a user-selected program or its parent directory.
     if (old?.managed && old.digest && old.digest !== next?.digest) {
       await files.rm(this.packageDir(old.digest), { recursive: true, force: true });
     }
   }
 
-  async link(ffmpegPath: string) {
+  async linkRuntime(ffmpegPath: string) {
+    this.requireRuntimeIdle();
     await this.manage('检测本机程序', async () => {
       if (path.basename(ffmpegPath).toLowerCase() !== 'ffmpeg.exe') throw new Error('请选择 ffmpeg.exe');
       const version = await verifyTools(ffmpegPath);
@@ -147,21 +230,22 @@ export class PluginCenter {
     });
   }
 
-  async enable(enabled: boolean) {
-    await this.manage(enabled ? '正在启用' : '正在停用', async () => {
-      if (!this.installed) throw new Error('请先安装 FFmpeg');
-      if (enabled) await verifyTools(this.installed.ffmpegPath);
-      await this.save({ ...this.installed, enabled });
+  async enableRuntime() {
+    await this.manage('正在检测运行库', async () => {
+      if (!this.runtime) throw new Error('请先安装 FFmpeg');
+      await verifyTools(this.runtime.ffmpegPath);
+      await this.save({ ...this.runtime, enabled: true });
     });
   }
 
-  async uninstall() {
-    await this.manage('正在移除', () => this.save(null));
+  async removeRuntime() {
+    await this.manage('正在移除运行库', () => this.save(null));
   }
 
-  async install(archive?: string) {
+  async installRuntime(archive?: string) {
+    this.requireRuntimeIdle();
     await this.manage('准备安装', async (signal) => {
-      const pkg = this.catalog;
+      const pkg = this.runtimePackage;
       if (`${process.platform}-${process.arch}` !== pkg.platform) throw new Error('当前安装包仅支持 Windows x64');
       await files.mkdir(this.root, { recursive: true });
       const stage = await files.mkdtemp(path.join(this.root, '.install-'));
@@ -210,10 +294,10 @@ export class PluginCenter {
           signal.throwIfAborted();
           await this.save({
             digest: pkg.sha256, managed: true, version: pkg.version,
-            ffmpegPath, enabled: this.installed?.enabled ?? true,
+            ffmpegPath, enabled: this.runtime?.enabled ?? true,
           });
         } finally {
-          if (this.installed?.digest !== pkg.sha256) await files.rm(target, { recursive: true, force: true });
+          if (this.runtime?.digest !== pkg.sha256) await files.rm(target, { recursive: true, force: true });
         }
       } finally {
         await files.rm(stage, { recursive: true, force: true });

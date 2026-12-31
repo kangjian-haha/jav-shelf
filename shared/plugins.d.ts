@@ -3,7 +3,7 @@ export interface MediaTools {
   ffprobePath: string;
 }
 
-export interface PluginPackage {
+export interface RuntimePackage {
   id: string;
   name: string;
   version: string;
@@ -16,12 +16,52 @@ export interface PluginPackage {
 export interface VideoOptions {
   mode: 'h264' | 'hevc' | 'copy' | 'audio' | 'subtitle';
   container: 'mp4' | 'mkv';
-  height: 0 | 1080 | 720 | 480;
+  height: 0 | 2160 | 1080 | 720 | 480;
+  fps: 0 | 15 | 23.976 | 24 | 25 | 29.97 | 30 | 48 | 50 | 59.94 | 60 | 120;
   quality: 18 | 23 | 28;
   hardware: 'cpu' | 'nvenc' | 'qsv' | 'amf';
 }
 
+export interface PluginIdentity {
+  id: string;
+  name: string;
+  version: string;
+  apiVersion: number;
+}
+
+export interface PluginListing extends PluginIdentity {
+  description: string;
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface PluginManifest extends PluginIdentity {
+  contributes?: { 'movie.file.actions': { command: 'open'; label: string }[] };
+  page: {
+    type: 'media.export';
+    modes: VideoOptions['mode'][];
+    defaultMode: VideoOptions['mode'];
+  };
+}
+
+export interface InstalledPlugin extends PluginManifest {
+  source: 'official' | 'local';
+  enabled: boolean;
+  removing?: boolean;
+  update?: string;
+}
+
+export interface FileAction {
+  pluginId: string;
+  label: string;
+  name: string;
+  source: InstalledPlugin['source'];
+}
+
 export interface VideoJob {
+  pluginId: string;
+  pluginName: string;
   id: string;
   input: string;
   output: string;
@@ -31,10 +71,16 @@ export interface VideoJob {
 }
 
 export interface PluginState {
-  catalog: PluginPackage;
+  catalog: PluginListing[];
+  installed: InstalledPlugin[];
+  fileActions: FileAction[];
+  pluginErrors: string[];
   localCatalog: boolean;
-  updateAvailable: boolean;
-  installed: {
+  runtimePackage: RuntimePackage;
+  runtimeUpdateAvailable: boolean;
+  runtimeError?: string;
+  migratedRuntime: boolean;
+  runtime: {
     version: string;
     managed: boolean;
     enabled: boolean;
@@ -45,9 +91,11 @@ export interface PluginState {
 }
 
 export type PluginAction =
-  | { type: 'install' | 'import' | 'link' | 'uninstall' | 'check' | 'cancelInstall' | 'clear' }
-  | { type: 'enable'; enabled: boolean }
-  | { type: 'convert'; options: VideoOptions; fileId?: string }
+  | { type: 'installRuntime' | 'importRuntime' | 'linkRuntime' | 'removeRuntime' | 'enableRuntime' }
+  | { type: 'check' | 'cancelInstall' | 'clear' | 'importPlugin' }
+  | { type: 'installPlugin' | 'uninstallPlugin'; pluginId: string }
+  | { type: 'enablePlugin'; pluginId: string; enabled: boolean }
+  | { type: 'convert'; pluginId: string; options: VideoOptions; fileId?: string; besideSource: boolean }
   | { type: 'cancel' | 'reveal'; id: string };
 
 export interface PluginBridge {

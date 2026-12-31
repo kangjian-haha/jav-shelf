@@ -629,7 +629,8 @@ export class ScrapeQueue {
     if (!fs.existsSync(absPath)) return false;
 
     const thumbName = `${sanitizeFilename(movieId)}.jpg`;
-    const ok = await captureVideoThumbnail(absPath, path.join(this.paths.thumbsDir, thumbName), settings.ffmpegPath);
+    const ok = await captureVideoThumbnail(absPath, path.join(this.paths.thumbsDir, thumbName), settings.ffmpegPath)
+      .finally(this.repo.trackMediaTool(settings.ffmpegPath, '截帧'));
     if (ok) {
       this.repo.updateMovieMetadata(movieId, {
         posterPath: `thumbs/${thumbName}`,

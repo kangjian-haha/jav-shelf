@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   CheckCircle2,
+  Puzzle,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -21,11 +22,12 @@ import {
   Tag as TagIcon,
   Tv,
   User,
-  Video,
   X,
 } from 'lucide-react';
 import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl } from '../api/client';
 import type { MovieFileRecord, MovieSummary } from '../types';
+import type { FileAction } from '../../../shared/plugins';
+import { CustomSelect } from './CustomSelect';
 import { InlineVideoPlayer } from './InlineVideoPlayer';
 import { MovieEditModal } from './MovieEditModal';
 import { PosterImage } from './PosterImage';
@@ -41,7 +43,8 @@ export interface OriginRect {
 
 interface MovieDetailProps {
   movie: MovieSummary;
-  onConvert?: (file: MovieFileRecord) => void;
+  fileActions: FileAction[];
+  onOpenPlugin: (pluginId: string, file: MovieFileRecord) => void;
   originRect?: OriginRect | null;
   initialOpenWebPlayer?: boolean;
   onClose: () => void;
@@ -54,7 +57,8 @@ interface MovieDetailProps {
 
 export function MovieDetail({
   movie,
-  onConvert,
+  fileActions,
+  onOpenPlugin,
   originRect,
   initialOpenWebPlayer = false,
   onClose,
@@ -98,7 +102,7 @@ export function MovieDetail({
   useEffect(() => {
     if (lightboxIndex !== null || showRescrapeModal || showEditModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !document.querySelector('.cselect-menu')) {
         e.preventDefault();
         onClose();
       }
@@ -444,6 +448,29 @@ export function MovieDetail({
                       <span className={driveOnline ? 'online' : 'offline'}>{driveOnline ? '在线' : '离线'}</span>
                     </span>
                   )}
+                  {activeFile && fileActions.length > 0 && (
+                    <CustomSelect
+                      key={activeFile.id}
+                      className="detail-file-plugin"
+                      value=""
+                      placeholder="插件"
+                      icon={<Puzzle size={14} />}
+                      disabled={!driveOnline}
+                      menuMinWidth={280}
+                      menuAlign="end"
+                      menuHeader={
+                        <div className="detail-plugin-input" title={`${driveName} · ${activeFile.relativePath}`}>
+                          <span>当前文件 · {driveName}</span>
+                          <strong><bdi>{activeFile.fileName}</bdi></strong>
+                        </div>
+                      }
+                      options={fileActions.map(action => ({
+                        value: action.pluginId, label: action.name, keywords: action.label,
+                        tag: action.source === 'official' ? '官方' : '本地导入',
+                      }))}
+                      onChange={id => onOpenPlugin(id, activeFile)}
+                    />
+                  )}
                 </div>
                 <div className="detail-file-list">
                   {movie.files.map((file) => {
@@ -496,7 +523,7 @@ export function MovieDetail({
                       <Play size={16} fill="currentColor" />
                       用 PotPlayer 播放
                     </button>
-                    <div className={`detail-actions-row${onConvert ? ' has-video-tools' : ''}`}>
+                    <div className="detail-actions-row">
                       <button
                         className="btn btn-secondary btn-sm"
                         disabled={!driveOnline}
@@ -513,12 +540,6 @@ export function MovieDetail({
                         <FolderOpen size={14} />
                         打开文件位置
                       </button>
-                      {onConvert && (
-                        <button className="btn btn-secondary btn-sm" disabled={!activeFile || !driveOnline}
-                          onClick={() => onConvert(activeFile)}>
-                          <Video size={14} /> 视频工具
-                        </button>
-                      )}
                     </div>
                   </>
                 ) : (

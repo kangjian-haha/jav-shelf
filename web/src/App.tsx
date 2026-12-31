@@ -44,7 +44,7 @@ import {
   type ThemeConfig,
   type ThemeTransitionOrigin,
 } from './themes/themes';
-import type { DriveRecord, LibraryStats, MovieFileRecord, MovieSummary, ScanProgress, TagRecord } from './types';
+import type { DriveRecord, LibraryStats, MovieSummary, ScanProgress, TagRecord } from './types';
 import { AppLogo } from './components/AppLogo';
 import { TitleBar } from './components/TitleBar';
 import { MovieCard } from './components/MovieCard';
@@ -62,8 +62,8 @@ import { StudiosPanel } from './components/StudiosPanel';
 import { StudioDetail } from './components/StudioDetail';
 import { DashboardPanel } from './components/DashboardPanel';
 import { HomePanel } from './components/HomePanel';
-import { PluginCenterPanel, VideoToolsDialog } from './components/PluginCenterPanel';
-import type { PluginState } from '../../shared/plugins';
+import { PluginCenterPanel, type PluginView } from './components/PluginCenterPanel';
+import type { FileAction, PluginState } from '../../shared/plugins';
 
 type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'studios' | 'taxonomy' | 'drives' | 'scraper' | 'plugins' | 'settings';
 type ViewMode = 'poster' | 'landscape' | 'list' | 'folder';
@@ -193,9 +193,9 @@ export function App() {
     originRect?: OriginRect | null;
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [toolsEnabled, setToolsEnabled] = useState(false);
+  const [fileActions, setFileActions] = useState<FileAction[]>([]);
   const [jobCount, setJobCount] = useState(0);
-  const [convertFile, setConvertFile] = useState<MovieFileRecord | 'local' | null>(null);
+  const [pluginView, setPluginView] = useState<PluginView>('list');
   const themeConfigRef = useRef<ThemeConfig>(themeConfig);
   themeConfigRef.current = themeConfig;
 
@@ -207,7 +207,7 @@ export function App() {
     const bridge = window.javShelfDesktop?.plugins;
     if (!bridge) return;
     const sync = (state: PluginState) => {
-      setToolsEnabled(Boolean(state.installed?.enabled));
+      setFileActions(previous => JSON.stringify(previous) === JSON.stringify(state.fileActions) ? previous : state.fileActions);
       setJobCount(state.jobs.filter((j) => j.status === 'queued' || j.status === 'running').length);
     };
     const unsubscribe = bridge.subscribe(sync);
@@ -708,7 +708,10 @@ export function App() {
                 icon: <Puzzle size={17} />,
                 badge: jobCount || undefined,
                 active: tab === 'plugins',
-                onSelect: () => setTab('plugins'),
+                onSelect: () => {
+                  setPluginView('list');
+                  setTab('plugins');
+                },
               },
               settings: {
                 label: '设置',
@@ -1480,7 +1483,7 @@ export function App() {
           )}
 
           {tab === 'plugins' && (
-            <PluginCenterPanel onConvert={() => setConvertFile('local')} onNotify={notify} />
+            <PluginCenterPanel view={pluginView} onView={setPluginView} onNotify={notify} />
           )}
 
           {tab === 'settings' && (
@@ -1535,7 +1538,12 @@ export function App() {
             movie={activeMovie.movie}
             originRect={activeMovie.originRect}
             initialOpenWebPlayer={activeMovie.openWebPlayer}
-            onConvert={toolsEnabled ? setConvertFile : undefined}
+            fileActions={fileActions}
+            onOpenPlugin={(pluginId, file) => {
+              setActiveMovie(null);
+              setPluginView({ pluginId, file });
+              setTab('plugins');
+            }}
             onClose={() => setActiveMovie(null)}
             onUpdated={handleMovieUpdated}
             onFilterActor={(actor) => {
@@ -1558,17 +1566,6 @@ export function App() {
 
       {showLanModal && <LanConnectModal onClose={() => setShowLanModal(false)} onNotify={notify} />}
 
-      {convertFile && (
-        <VideoToolsDialog
-          file={convertFile === 'local' ? undefined : convertFile}
-          onClose={() => setConvertFile(null)}
-          onQueued={() => {
-            setConvertFile(null);
-            setActiveMovie(null);
-            setTab('plugins');
-          }}
-        />
-      )}
       {toast && <div className="toast">{toast}</div>}
       </div>
     </div>

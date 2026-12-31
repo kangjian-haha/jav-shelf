@@ -168,6 +168,7 @@ export function registerStreamAndMediaRoutes(
       const child = spawn(settings.ffmpegPath || 'ffmpeg', args, {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+      child.once('close', repo.trackMediaTool(settings.ffmpegPath, '兼容播放'));
 
       request.raw.on('close', () => {
         if (!child.killed) {

@@ -225,7 +225,8 @@ export class LibraryScanner {
     const settings = this.repo.getMediaSettings();
 
     // Probe media streams if ffprobe is installed
-    const mediaInfo = await probeVideoFile(fullPath, settings.ffprobePath);
+    const mediaInfo = await probeVideoFile(fullPath, settings.ffprobePath)
+      .finally(this.repo.trackMediaTool(settings.ffprobePath, '扫描'));
 
     let movieId: string;
     let isNewMovie = false;
@@ -297,7 +298,9 @@ export class LibraryScanner {
       if (movie && !movie.posterPath) {
         const thumbName = `${sanitizeFilename(movieId)}.jpg`;
         const thumbAbs = path.join(this.paths.thumbsDir, thumbName);
-        const ok = await captureVideoThumbnail(fullPath, thumbAbs, settings.ffmpegPath);
+        const { ffmpegPath } = this.repo.getMediaSettings();
+        const ok = await captureVideoThumbnail(fullPath, thumbAbs, ffmpegPath)
+          .finally(this.repo.trackMediaTool(ffmpegPath, '截帧'));
         if (ok) {
           this.repo.updateMovieMetadata(movieId, {
             posterPath: `thumbs/${thumbName}`,

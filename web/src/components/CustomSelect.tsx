@@ -29,6 +29,8 @@ interface CustomSelectProps<T extends string = string> {
   className?: string;
   style?: CSSProperties;
   menuMinWidth?: number;
+  menuAlign?: 'start' | 'end';
+  menuHeader?: ReactNode;
   searchable?: boolean;
   searchPlaceholder?: string;
   highlightWhenSet?: boolean;
@@ -44,6 +46,8 @@ export function CustomSelect<T extends string = string>({
   className = '',
   style,
   menuMinWidth,
+  menuAlign = 'start',
+  menuHeader,
   searchable,
   searchPlaceholder = '搜索选项...',
   highlightWhenSet = false,
@@ -58,6 +62,7 @@ export function CustomSelect<T extends string = string>({
     left: number;
     width: number;
     placement: 'bottom' | 'top';
+    maxHeight: number;
     maxListHeight: number;
   } | null>(null);
 
@@ -96,7 +101,8 @@ export function CustomSelect<T extends string = string>({
     const placement: 'bottom' | 'top' = spaceBelow < 220 && spaceAbove > spaceBelow ? 'top' : 'bottom';
     const availHeight = placement === 'bottom' ? spaceBelow : spaceAbove;
     const maxListHeight = Math.max(140, Math.min(310, availHeight - (showSearch ? 56 : 16)));
-    const clampedLeft = Math.max(10, Math.min(rect.left, vw - width - 10));
+    const left = menuAlign === 'end' ? rect.right - width : rect.left;
+    const clampedLeft = Math.max(10, Math.min(left, vw - width - 10));
 
     setCoords({
       top: placement === 'bottom' ? rect.bottom + 6 : undefined,
@@ -104,9 +110,10 @@ export function CustomSelect<T extends string = string>({
       left: clampedLeft,
       width,
       placement,
+      maxHeight: availHeight,
       maxListHeight,
     });
-  }, [menuMinWidth, showSearch]);
+  }, [menuAlign, menuMinWidth, showSearch]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -241,6 +248,7 @@ export function CustomSelect<T extends string = string>({
                   bottom: coords.bottom,
                   left: coords.left,
                   width: coords.width,
+                  maxHeight: menuHeader ? coords.maxHeight : undefined,
                   transformOrigin: coords.placement === 'bottom' ? 'top center' : 'bottom center',
                 }}
                 initial={{
@@ -256,6 +264,7 @@ export function CustomSelect<T extends string = string>({
                 }}
                 transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
+                {menuHeader}
                 {showSearch && (
                   <div className="cselect-search-wrap">
                     <Search size={13} className="cselect-search-icon" />

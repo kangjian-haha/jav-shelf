@@ -280,6 +280,20 @@ const preferredDriveSql = `SELECT f.drive_id FROM movie_files f JOIN drives d ON
 
 export class LibraryRepository {
   pluginTools?: MediaTools;
+  private readonly mediaActivity = new Set<{ tool: string; label: string }>();
+
+  get runtimeUsers() {
+    const tools = this.pluginTools;
+    if (!tools) return [];
+    const active = [...this.mediaActivity].filter(({ tool }) => tool === tools.ffmpegPath || tool === tools.ffprobePath);
+    return [...new Set(active.map(item => item.label))];
+  }
+
+  trackMediaTool(tool: string, label: string) {
+    const activity = { tool, label };
+    this.mediaActivity.add(activity);
+    return () => { this.mediaActivity.delete(activity); };
+  }
 
   constructor(private readonly db: DatabaseSync) {
     this.mergeExistingCopies();

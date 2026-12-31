@@ -7,8 +7,8 @@
 }
 
 .plugins-page h1 { font-size: 22px; margin: 0; }
-.plugins-page h2, .video-options h2 { font-size: 17px; margin: 0; }
-.plugins-page p, .video-options p {
+.plugins-page h2 { font-size: 17px; margin: 0; }
+.plugins-page p {
   margin: 4px 0 0;
   color: var(--text-secondary);
   font-size: 13px;
@@ -28,10 +28,40 @@
 
 .plugin-row, .plugin-title, .plugin-actions { flex-wrap: wrap; }
 .plugin-row { justify-content: space-between; gap: 12px; }
-.plugin-id { min-width: 0; gap: 16px; }
+.plugin-summary, .plugin-summary span, .plugin-official, .plugin-runtime > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.plugin-summary { gap: 18px; flex-wrap: wrap; }
+.plugin-summary span::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.plugin-summary .enabled::before { background: var(--accent-emerald); }
+.plugin-summary .pending::before { background: var(--accent-sky); }
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 475px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.plugin-id { min-width: 0; gap: 14px; flex: 1; }
 .plugin-id > div { min-width: 0; overflow-wrap: anywhere; }
-.plugin-package { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.plugin-package .plugin-description { margin: 0; max-width: 56em; }
+.plugin-package, .plugin-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.plugin-package > p { margin: 0; }
+.plugin-shared .plugin-runtime { border: none; padding-top: 0; }
+.plugins-page .plugin-empty .btn { margin-top: 10px; }
+.plugin-official { color: var(--accent-sky); gap: 4px; }
+.plugin-runtime { padding-top: 15px; border-top: 1px solid var(--border-subtle); }
+.plugin-runtime > span { overflow-wrap: anywhere; }
+.plugin-runtime > span svg { flex: none; }
+.plugin-runtime [aria-expanded="true"] svg { transform: rotate(180deg); }
 
 .plugin-logo {
   display: grid;
@@ -55,7 +85,8 @@
   white-space: nowrap;
 }
 
-.plugin-status.completed { color: var(--accent-emerald); background: var(--accent-emerald-soft); }
+.plugin-status.enabled, .plugin-status.completed { color: var(--accent-emerald); background: var(--accent-emerald-soft); }
+.plugin-status.pending { color: var(--accent-sky); background: var(--accent-sky-soft); }
 .plugin-status.running { color: var(--accent); background: var(--accent-soft); }
 .plugin-status.failed, .plugin-error { color: var(--accent-crimson); background: var(--accent-crimson-soft); }
 .plugin-error, .plugin-path {
@@ -88,27 +119,31 @@
 }
 .plugin-empty strong { color: var(--text-primary); font-size: 15px; }
 
-.detail-actions-row.has-video-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.detail-actions-row.has-video-tools .btn { padding-inline: 4px; gap: 4px; }
-.plugin-backdrop { z-index: 80; }
-.video-options {
-  width: min(100%, 540px);
-  max-height: 88vh;
-  overflow-y: auto;
-  padding: 24px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-modal);
-}
-.video-options .plugin-path, .video-options .plugin-error { margin-top: 16px; }
+.video-input { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; }
+.video-input .plugin-id svg { flex: none; color: var(--accent-emerald); }
+.video-options .plugin-error { margin-top: 16px; }
 .video-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   margin: 18px 0;
 }
 .video-fields > div { display: grid; gap: 6px; font-size: 12px; color: var(--text-secondary); }
 .video-fields .cselect-trigger { justify-content: space-between; }
+.video-output {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  padding-block: 12px;
+  margin-bottom: 12px;
+  border-block: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.video-output label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.video-output input { margin: 0; accent-color: var(--accent); }
 .video-safe svg { flex: none; color: var(--accent-emerald); }
 .video-options .plugin-actions { margin-top: 22px; justify-content: flex-end; }
+@media (max-width: 1050px) {
+  .video-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
