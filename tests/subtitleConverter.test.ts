@@ -18,6 +18,17 @@ describe('subtitleConverter', () => {
     dirs.length = 0;
   });
 
+  it('assigns language and preview subtitles to the longest matching video name', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-versions-'));
+    dirs.push(tmp);
+    for (const name of ['IPX-127.mp4', 'IPX-127-LTX.mp4', 'IPX-127.ja.srt', 'IPX-127-LTX.zh-CN.srt', 'IPX-127-LTX.preview.en.srt']) {
+      fs.writeFileSync(path.join(tmp, name), '');
+    }
+    const matches = (name: string) => findSubtitlesForVideo(path.join(tmp, name), 'IPX-127').map(t => t.fileName);
+    expect(matches('IPX-127.mp4')).toEqual(['IPX-127.ja.srt']);
+    expect(matches('IPX-127-LTX.mp4')).toEqual(['IPX-127-LTX.zh-CN.srt', 'IPX-127-LTX.preview.en.srt']);
+  });
+
   it('converts SRT timestamps and strips ASS inline tags into valid WebVTT', () => {
     const srt = `1
 00:00:01,500 --> 00:00:04,250

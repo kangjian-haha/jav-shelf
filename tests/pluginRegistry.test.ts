@@ -74,6 +74,27 @@ describe('declarative plugins', () => {
     expect(new PluginRegistry(root).state().installed).toEqual([]);
   });
 
+  it('only lets an installed and enabled AI subtitle plugin manage speech models', async () => {
+    const id = 'javshelf.subtitle';
+    publish({ id, name: 'AI 字幕', version: '1.0.0', apiVersion: 2, page: { type: 'ai.subtitle' },
+      contributes: { 'movie.file.actions': [{ command: 'open', label: 'AI 字幕' }] } });
+    const center = new PluginCenter(root, () => {}, offline, path.join(root, 'plugins.json'));
+    await center.check();
+    await expect(center.manageModel('tiny', false)).rejects.toThrow('未安装');
+    await center.installPlugin({ id }, accept);
+    const file = path.join(root, 'speech', 'tiny.bin');
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, 'fixture');
+    await center.enablePlugin(id, false);
+    await expect(center.manageModel('tiny', true)).rejects.toThrow('启用');
+    expect(fs.existsSync(file)).toBe(true);
+    await center.enablePlugin(id, true);
+    await center.manageModel('tiny', true);
+    expect(fs.existsSync(file)).toBe(false);
+    await center.uninstallPlugin(id);
+    await expect(center.manageModel('tiny', true)).rejects.toThrow('未安装');
+  });
+
   it('isolates plugin modes and removes stale file commands while leaving the other plugin intact', async () => {
     const registry = new PluginRegistry(root);
     registry.catalog = [publish(video)];

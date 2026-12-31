@@ -207,6 +207,8 @@ function migrateSchema(db: DatabaseSync): void {
 
   // Incremental schema migrations for existing databases
   const movieCols = db.prepare('PRAGMA table_info(movies)').all() as { name: string }[];
+  if (!movieCols.some(c => c.name === 'title_zh')) db.exec('ALTER TABLE movies ADD COLUMN title_zh TEXT');
+  if (!movieCols.some(c => c.name === 'plot_zh')) db.exec('ALTER TABLE movies ADD COLUMN plot_zh TEXT');
   if (!movieCols.some((c) => c.name === 'is_ltx')) {
     db.exec('ALTER TABLE movies ADD COLUMN is_ltx INTEGER NOT NULL DEFAULT 0;');
   }

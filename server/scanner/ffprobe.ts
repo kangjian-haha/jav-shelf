@@ -18,6 +18,7 @@ export async function probeVideoFile(
   filePath: string,
   ffprobePath = 'ffprobe',
 ): Promise<VideoMediaInfo | null> {
+  if (!ffprobePath) return null;
   try {
     const { stdout } = await execFileAsync(
       ffprobePath,
@@ -78,6 +79,7 @@ export async function captureVideoThumbnail(
   ffmpegPath = 'ffmpeg',
   seekSeconds = 180,
 ): Promise<boolean> {
+  if (!ffmpegPath) return false;
   try {
     await execFileAsync(
       ffmpegPath,

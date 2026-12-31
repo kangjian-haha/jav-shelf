@@ -53,15 +53,13 @@
 }
 .plugin-id { min-width: 0; gap: 14px; flex: 1; }
 .plugin-id > div { min-width: 0; overflow-wrap: anywhere; }
-.plugin-package, .plugin-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.plugin-package { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .plugin-package > p { margin: 0; }
-.plugin-shared .plugin-runtime { border: none; padding-top: 0; }
 .plugins-page .plugin-empty .btn { margin-top: 10px; }
 .plugin-official { color: var(--accent-sky); gap: 4px; }
 .plugin-runtime { padding-top: 15px; border-top: 1px solid var(--border-subtle); }
 .plugin-runtime > span { overflow-wrap: anywhere; }
 .plugin-runtime > span svg { flex: none; }
-.plugin-runtime [aria-expanded="true"] svg { transform: rotate(180deg); }
 
 .plugin-logo {
   display: grid;

@@ -1,3 +1,4 @@
+import { movieTitle } from './movieTitle';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { ChevronRight, Dices, Film, HardDrive, Heart, Play, Undo2, UserRound } from 'lucide-react';
@@ -164,8 +165,8 @@ export function HomePanel({
             <button
               type="button"
               className="home-deck-open"
-              title={current.title}
-              aria-label={`查看影片详情：${current.title}`}
+              title={movieTitle(current)}
+              aria-label={`查看影片详情：${movieTitle(current)}`}
               disabled={busy}
               onClick={(event) => onOpenMovie(current, event.currentTarget.getBoundingClientRect())}
             >
@@ -175,7 +176,7 @@ export function HomePanel({
                 <span className="home-deck-placeholder"><Film size={44} /></span>
               )}
               <span className="home-deck-label"><Dices size={14} />随机放映室</span>
-              <span className="home-min-title" aria-live="polite">{current.title}</span>
+              <span className="home-min-title" aria-live="polite">{movieTitle(current)}</span>
             </button>
             <button
               className="home-favorite"
@@ -274,7 +275,7 @@ export function HomePanel({
               <button
                 key={movie.id}
                 className="home-recent-film"
-                title={movie.title}
+                title={movieTitle(movie)}
                 onClick={(event) => onOpenMovie(movie, event.currentTarget.getBoundingClientRect())}
               >
                 <span className="home-thumb">
@@ -283,7 +284,7 @@ export function HomePanel({
                   {movie.isFavorite && <Heart size={14} fill="currentColor" className="home-thumb-heart" />}
                 </span>
                 <strong className="home-ellipsis mono">{movie.code}</strong>
-                {movie.title !== movie.code && <span className="home-ellipsis">{movie.title}</span>}
+                {movieTitle(movie) !== movie.code && <span className="home-ellipsis">{movieTitle(movie)}</span>}
               </button>
             );
           })}

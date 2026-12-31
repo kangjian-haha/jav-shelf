@@ -1095,11 +1095,15 @@ export function registerApiRoutes(
 
   // ---------- Settings & Player Detection ----------
 
-  app.get('/api/settings', async () => repo.getSettings());
+  app.get('/api/settings', async () => ({ ...repo.getSettings(), desktopMedia: repo.desktopTools !== undefined }));
 
-  app.patch<{ Body: Partial<AppSettings> }>('/api/settings', async (request) =>
-    repo.updateSettings(request.body ?? {}),
-  );
+  app.patch<{ Body: Partial<AppSettings> }>('/api/settings', async (request, reply) => {
+    const patch = request.body ?? {};
+    if (repo.desktopTools !== undefined && (patch.ffmpegPath !== undefined || patch.ffprobePath !== undefined)) {
+      return reply.code(403).send({ error: '请在桌面客户端的「播放与媒体」中配置运行库' });
+    }
+    return { ...repo.updateSettings(patch), desktopMedia: repo.desktopTools !== undefined };
+  });
 
   app.get('/api/player/detect', async () => detectLocalPlayers());
 

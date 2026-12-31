@@ -1,3 +1,4 @@
+import { movieTitle } from './movieTitle';
 import { CheckSquare, Unplug, Heart, Play, Square, Star } from 'lucide-react';
 import { formatBytes, formatDuration, mediaUrl } from '../api/client';
 import type { MovieSummary } from '../types';
@@ -83,7 +84,7 @@ export function MovieCard({
 
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {movie.title}
+            {movieTitle(movie)}
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', gap: 8, marginTop: 2 }}>
             <span>{actorText}</span>
@@ -134,7 +135,7 @@ export function MovieCard({
         {coverSrc ? (
           <PosterImage
             src={coverSrc}
-            alt={movie.title}
+            alt={movieTitle(movie)}
             framing={viewMode === 'landscape' ? 'landscape' : 'portrait'}
             loading="lazy"
           />
@@ -245,8 +246,8 @@ export function MovieCard({
             )}
           </div>
         </div>
-        <div className="card-title" title={movie.title}>
-          {movie.title}
+        <div className="card-title" title={movieTitle(movie)}>
+          {movieTitle(movie)}
         </div>
         <div className="card-footer">
           <span className="card-actors" title={actorText}>

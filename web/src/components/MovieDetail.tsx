@@ -13,6 +13,7 @@ import {
   FileVideo,
   FolderOpen,
   HardDrive,
+  Languages,
   Unplug,
   Heart,
   Play,
@@ -44,6 +45,7 @@ export interface OriginRect {
 interface MovieDetailProps {
   movie: MovieSummary;
   fileActions: FileAction[];
+  onTranslate?: () => void;
   onOpenPlugin: (pluginId: string, file: MovieFileRecord) => void;
   originRect?: OriginRect | null;
   initialOpenWebPlayer?: boolean;
@@ -58,6 +60,7 @@ interface MovieDetailProps {
 export function MovieDetail({
   movie,
   fileActions,
+  onTranslate,
   onOpenPlugin,
   originRect,
   initialOpenWebPlayer = false,
@@ -74,6 +77,7 @@ export function MovieDetail({
   const [showRescrapeModal, setShowRescrapeModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [notes, setNotes] = useState(movie.notes || '');
+  const [display, setDisplay] = useState(() => localStorage.getItem('shelf.translationDisplay') || 'zh');
   const [codeCopied, setCodeCopied] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [siteBaseUrls, setSiteBaseUrls] = useState<{ javbus: string; javdb: string }>({
@@ -632,6 +636,16 @@ export function MovieDetail({
                 {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
                 {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
                 {movie.isLeaked && <span className="badge badge-leaked">流出</span>}
+                {onTranslate && (
+                  <button className="btn btn-secondary btn-sm" onClick={onTranslate}>
+                    <Languages size={14} /> {movie.titleZh || movie.plotZh ? '编辑译文' : '翻译资料'}
+                  </button>
+                )}
+                {(movie.titleZh || movie.plotZh) && (
+                  <CustomSelect value={display} onChange={setDisplay} options={[
+                    { value: 'zh', label: '中文优先' }, { value: 'original', label: '显示原文' }, { value: 'both', label: '双语显示' },
+                  ]} />
+                )}
                 {movie.scrapeSource &&
                   (sourcePageUrl ? (
                     <button
@@ -653,8 +667,9 @@ export function MovieDetail({
                   ))}
               </div>
               <h1 style={{ margin: 0, fontSize: 20, lineHeight: 1.4, fontWeight: 700, paddingRight: 28 }}>
-                {movie.title}
+                {display === 'original' ? movie.title : movie.titleZh || movie.title}
               </h1>
+              {display === 'both' && movie.titleZh && <div className="ai-note">{movie.title}</div>}
             </div>
 
             {/* Upgraded HTML5 Mobile/LAN Video Player with Subtitles, Resume, Speed, Rotation, PiP */}
@@ -859,10 +874,13 @@ export function MovieDetail({
             )}
 
             {/* Plot & Personal Notes */}
-            {movie.plot && (
+            {(movie.plot || (display !== 'original' && movie.plotZh)) && (
               <div>
                 <div className="detail-section-title">简介</div>
-                <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.65 }}>{movie.plot}</p>
+                <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+                  {display === 'original' ? movie.plot : movie.plotZh || movie.plot}
+                </p>
+                {display === 'both' && movie.plotZh && <p className="ai-note">{movie.plot}</p>}
               </div>
             )}
 

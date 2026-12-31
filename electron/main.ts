@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import os from 'node:os';
+import { AiService } from './aiService';
+import { subtitleJob } from './subtitles';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, safeStorage } from 'electron';
 import type { InstallConfirmation } from './pluginRegistry';
 import { PluginCenter } from './pluginCenter';
-import type { MediaTools, PluginAction } from '../shared/plugins';
+import type { MediaTools, PluginAction, ProviderInput, ServiceChoice } from '../shared/plugins';
 
 interface AppSettingsSummary {
   proxyEnabled: boolean;
@@ -28,7 +31,11 @@ interface RunningServer {
   port: number;
   repo: {
     getSettings: () => AppSettingsSummary;
-    pluginTools?: MediaTools;
+    desktopTools?: MediaTools | null;
+    getCustomMediaPaths(): MediaTools | null;
+    saveCustomMediaPaths(paths: MediaTools | null): void;
+    getMovie(id: string): { title: string; plot: string | null; plotZh: string | null } | null;
+    saveTranslation(id: string, title: string, plot: string): void;
     readonly runtimeUsers: string[];
     getMovieFileById: (id: string) => { driveRootPath: string; relativePath: string; driveOnline: boolean } | null;
   };
@@ -102,6 +109,7 @@ async function startEmbeddedServer(): Promise<number> {
     portableDir,
     webDistDir,
   });
+  serverInstance.repo.desktopTools = null;
   return serverInstance.start();
 }
 
@@ -193,14 +201,23 @@ function setupTray(activePort: number): void {
 async function registerPlugins(server: RunningServer, uiUrl: string) {
   const sibling = path.resolve(__dirname, '../../jav-shelf-plugins/plugins.json');
   const network = session.fromPartition('plugin-downloads');
+  const ai = new AiService(app.getPath('userData'), safeStorage);
+  const cores = os.cpus();
+  const cpu = cores[0].model;
+  const ram = os.totalmem();
+  const suggestedModel = ram >= 8 * 1024 ** 3 && cores.length >= 8 ? 'small' : 'base';
+  const snapshot = () => ({
+    ...plugins.state(), ai: { ...ai.info(), ...plugins.speech.info(), cpu, ram, suggestedModel },
+  });
+  const notify = () => {
+    server.repo.desktopTools = plugins.tools ?? null;
+    if (mainWindow && new URL(mainWindow.webContents.getURL()).origin === new URL(uiUrl).origin) {
+      mainWindow.webContents.send('plugins:changed', snapshot());
+    }
+  };
   plugins = new PluginCenter(
     path.join(app.getPath('userData'), 'plugins'),
-    () => {
-      server.repo.pluginTools = plugins.tools;
-      if (mainWindow && new URL(mainWindow.webContents.getURL()).origin === new URL(uiUrl).origin) {
-        mainWindow.webContents.send('plugins:changed', plugins.state());
-      }
-    },
+    notify,
     async (url, signal) => {
       const settings = server.repo.getSettings();
       await network.setProxy(settings.proxyEnabled ? { proxyRules: settings.proxyUrl } : { mode: 'system' });
@@ -209,8 +226,8 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
     !app.isPackaged && fs.existsSync(sibling) ? sibling : undefined,
     () => server.repo.runtimeUsers,
   );
-  await plugins.initialize();
-  server.repo.pluginTools = plugins.tools;
+  await plugins.initialize(server.repo.getCustomMediaPaths());
+  server.repo.desktopTools = plugins.tools ?? null;
 
   // Only the local desktop page can install tools or start processes.
   function requireDesktop(event: Electron.IpcMainInvokeEvent) {
@@ -227,21 +244,85 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
       message: `${action}「${pack.name}」 ${pack.version}？`,
       detail: [
         `${source === 'official' ? '官方目录' : '本地导入'} · ${pack.id}`,
-        pack.page.modes.map(mode => modes[mode]).join('、'),
+        pack.page.type === 'media.export' ? pack.page.modes.map(mode => modes[mode]).join('、')
+          : pack.page.type === 'ai.subtitle' ? '通过本机 FFmpeg 与 Whisper 识别所选视频，生成外挂字幕。'
+          : '翻译标题、简介和 SRT。经你确认后将所选文本发送至指定服务，可能产生费用。',
         pack.contributes ? '在影片详情的「播放文件 → 插件」菜单中添加入口。' : '从插件中心打开。',
-        '仅读取选中的视频，经确认后在原目录或指定目录新建文件，不覆盖原片。',
+        '保留原视频和已有字幕。',
       ].join('\n'),
     });
     return result.response === 1;
   };
   ipcMain.handle('plugins:state', (event) => {
     requireDesktop(event);
-    return plugins.state();
+    return snapshot();
+  });
+  ipcMain.handle('plugins:storage-info', event => {
+    requireDesktop(event);
+    return plugins.storage.info();
+  });
+  ipcMain.handle('plugins:move-storage', (event, directory: string | null) => {
+    requireDesktop(event);
+    return plugins.moveStorage(directory);
+  });
+  ipcMain.handle('ai:list-models', (event, input: ProviderInput) => {
+    requireDesktop(event);
+    return ai.listModels(input);
+  });
+  ipcMain.handle('ai:gpu', event => {
+    requireDesktop(event);
+    if (plugins.state().operation?.moving) throw new Error('请等待资源迁移完成');
+    plugins.authorizeAi('ai.subtitle');
+    return plugins.speech.hardware();
+  });
+  ipcMain.handle('ai:translate', async (event, movieId: string, service: ServiceChoice, includePlot: boolean) => {
+    requireDesktop(event);
+    plugins.authorizeAi('ai.translate');
+    const movie = server.repo.getMovie(movieId);
+    if (!movie) throw new Error('影片不存在');
+    const texts = [movie.title];
+    if (includePlot && movie.plot) texts.push(movie.plot);
+    const [titleZh, plot] = await ai.translator(service)(texts);
+    return { titleZh, plotZh: plot ?? movie.plotZh ?? '' };
   });
   ipcMain.handle('plugins:run', async (event, action: PluginAction) => {
     requireDesktop(event);
     switch (action.type) {
+      case 'openPluginStorage': {
+        const { directory, defaultDirectory } = plugins.storage;
+        if (directory === defaultDirectory) await fs.promises.mkdir(directory, { recursive: true });
+        const error = await shell.openPath(directory);
+        if (error) throw new Error(error);
+        break;
+      }
+      case 'saveProvider':
+        ai.save(action.input, action.models, action.preferred);
+        notify();
+        break;
+      case 'deleteProvider':
+        ai.remove(action.provider);
+        notify();
+        break;
+      case 'downloadModel':
+      case 'removeModel':
+        await plugins.manageModel(action.model, action.type === 'removeModel');
+        break;
+      case 'saveTranslation':
+        plugins.authorizeAi('ai.translate');
+        server.repo.saveTranslation(action.movieId, action.translation.titleZh, action.translation.plotZh);
+        break;
       case 'check': await plugins.check(); break;
+      case 'checkRuntime': await plugins.checkRuntime(); break;
+      case 'setRuntimePaths':
+        await plugins.setRuntimePaths(action.paths, paths => server.repo.saveCustomMediaPaths(paths));
+        break;
+      case 'openRuntime': {
+        const tools = plugins.tools;
+        if (!tools) throw new Error('FFmpeg 运行库未就绪');
+        const error = await shell.openPath(path.dirname(tools.ffmpegPath));
+        if (error) throw new Error(error);
+        break;
+      }
       case 'installPlugin': return plugins.installPlugin({ id: action.pluginId }, confirmInstall);
       case 'importPlugin': {
         const choice = await dialog.showOpenDialog(mainWindow!, {
@@ -279,12 +360,15 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
         shell.showItemInFolder(job.output);
         break;
       }
+      case 'subtitles':
       case 'convert': {
+        const subtitleFile = action.type === 'subtitles' && !action.speech;
+        if (subtitleFile && action.fileId !== undefined) throw new Error('请选择一个 SRT 文件');
         let inputs: string[] = [];
         if (action.fileId === undefined) {
           const selection = await dialog.showOpenDialog(mainWindow!, {
-            title: '选择视频（可多选）', properties: ['openFile', 'multiSelections'],
-            filters: [{ name: '视频', extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'm4v', 'flv', 'mpg', 'mpeg'] }],
+            title: subtitleFile ? '选择 UTF-8 SRT 字幕' : '选择视频（可多选）', properties: ['openFile', 'multiSelections'],
+            filters: subtitleFile ? [{ name: '字幕', extensions: ['srt'] }] : [{ name: '视频', extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'm4v', 'flv', 'mpg', 'mpeg'] }],
           });
           if (selection.canceled) return false;
           inputs = selection.filePaths;
@@ -304,7 +388,28 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
           if (!fs.existsSync(input)) throw new Error('原视频文件不存在');
           inputs = [input];
         }
-        plugins.enqueue(action.pluginId, inputs, outputDir, action.options, action.fileId !== undefined);
+        if (action.type === 'convert') {
+          plugins.enqueue(action.pluginId, inputs, outputDir, action.options, action.fileId !== undefined);
+          break;
+        }
+        if (plugins.state().operation) throw new Error('请等待插件操作结束');
+        const owner = plugins.authorizeAi(action.speech ? 'ai.subtitle' : 'ai.translate');
+        const requires: string[] = [];
+        if (action.output !== 'original') requires.push(plugins.authorizeAi('ai.translate').id);
+        if (requires.length && !action.service) throw new Error('请选择翻译服务');
+        const translate = requires.length ? ai.translator(action.service!) : undefined;
+        let speech;
+        if (action.speech) {
+          if (!plugins.tools) throw new Error('请先配置 FFmpeg 运行库');
+          if (!['ja', 'zh', 'en', 'auto'].includes(action.speech.language)) throw new Error('不支持的识别语言');
+          const runtime = await plugins.speech.resolve(action.speech.model, action.speech.device);
+          if (plugins.state().operation?.moving) throw new Error('请等待资源迁移完成');
+          speech = { ...action.speech, ...runtime, tools: plugins.tools };
+        }
+        for (const input of inputs) {
+          const job = subtitleJob(input, outputDir ?? path.dirname(input), action.output, speech, translate);
+          plugins.queue.add(owner, input, job.target, job.execute, requires);
+        }
         break;
       }
       default: throw new Error('未知的插件操作');
@@ -316,8 +421,8 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
 function registerIpcHandlers(): void {
   ipcMain.handle('jav-shelf:pick-folder', async () => {
     const result = await dialog.showOpenDialog({
-      title: '选择影片所在文件夹 / 移动硬盘目录',
-      properties: ['openDirectory'],
+      title: '选择文件夹',
+      properties: ['openDirectory', 'createDirectory'],
     });
     return result.canceled ? null : result.filePaths[0] ?? null;
   });

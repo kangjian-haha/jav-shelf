@@ -5,6 +5,11 @@ contextBridge.exposeInMainWorld('javShelfDesktop', {
   isElectron: true,
   plugins: {
     state: () => ipcRenderer.invoke('plugins:state'),
+    storageInfo: () => ipcRenderer.invoke('plugins:storage-info'),
+    moveStorage: (directory) => ipcRenderer.invoke('plugins:move-storage', directory),
+    listModels: (input) => ipcRenderer.invoke('ai:list-models', input),
+    gpuInfo: () => ipcRenderer.invoke('ai:gpu'),
+    translate: (movieId, service, includePlot) => ipcRenderer.invoke('ai:translate', movieId, service, includePlot),
     run: (action) => ipcRenderer.invoke('plugins:run', action),
     subscribe: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, state: PluginState) => callback(state);

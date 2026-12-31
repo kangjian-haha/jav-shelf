@@ -55,6 +55,7 @@ import { DrivesPanel } from './components/DrivesPanel';
 import { ScrapeQueuePanel } from './components/ScrapeQueuePanel';
 import { LanConnectModal } from './components/LanConnectModal';
 import { SettingsPanel } from './components/SettingsPanel';
+import { TranslationDialog } from './components/TranslationDialog';
 import { CustomSelect } from './components/CustomSelect';
 import { FolderBrowser } from './components/FolderBrowser';
 import { TaxonomyPanel } from './components/TaxonomyPanel';
@@ -194,8 +195,11 @@ export function App() {
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [fileActions, setFileActions] = useState<FileAction[]>([]);
+  const [canTranslate, setCanTranslate] = useState(false);
+  const [translateIds, setTranslateIds] = useState<string[]>([]);
   const [jobCount, setJobCount] = useState(0);
   const [pluginView, setPluginView] = useState<PluginView>('list');
+  const [settingsSection, setSettingsSection] = useState<string>();
   const themeConfigRef = useRef<ThemeConfig>(themeConfig);
   themeConfigRef.current = themeConfig;
 
@@ -207,6 +211,7 @@ export function App() {
     const bridge = window.javShelfDesktop?.plugins;
     if (!bridge) return;
     const sync = (state: PluginState) => {
+      setCanTranslate(state.installed.some(item => item.page.type === 'ai.translate' && item.enabled && !item.removing));
       setFileActions(previous => JSON.stringify(previous) === JSON.stringify(state.fileActions) ? previous : state.fileActions);
       setJobCount(state.jobs.filter((j) => j.status === 'queued' || j.status === 'running').length);
     };
@@ -717,7 +722,10 @@ export function App() {
                 label: '设置',
                 icon: <Settings size={17} />,
                 active: tab === 'settings',
-                onSelect: () => setTab('settings'),
+                onSelect: () => {
+                  setSettingsSection(undefined);
+                  setTab('settings');
+                },
               },
             };
 
@@ -1013,7 +1021,7 @@ export function App() {
                     }}
                   >
                     <CheckSquare size={14} />
-                    {selectMode ? `已选 ${selectedIds.length}` : '批量打标签'}
+                    {selectMode ? `已选 ${selectedIds.length}` : canTranslate ? '批量操作' : '批量打标签'}
                   </button>
                 )}
 
@@ -1182,6 +1190,11 @@ export function App() {
                 >
                   全选本页
                 </button>
+                {canTranslate && (
+                  <button className="btn btn-secondary btn-sm" disabled={!selectedIds.length} onClick={() => setTranslateIds(selectedIds)}>
+                    批量翻译
+                  </button>
+                )}
               </div>
             )}
             </motion.div>
@@ -1483,11 +1496,17 @@ export function App() {
           )}
 
           {tab === 'plugins' && (
-            <PluginCenterPanel view={pluginView} onView={setPluginView} onNotify={notify} />
+            <PluginCenterPanel view={pluginView} onView={setPluginView} onNotify={notify}
+              onSettings={id => { setSettingsSection(id); setTab('settings'); }} />
           )}
 
           {tab === 'settings' && (
             <SettingsPanel
+              initialSection={settingsSection}
+              onPlugins={() => {
+                if (!settingsSection) setPluginView('list');
+                setTab('plugins');
+              }}
               themeConfig={themeConfig}
               onChangeTheme={handleChangeTheme}
               onToggleDayNight={handleToggleDayNight}
@@ -1524,7 +1543,7 @@ export function App() {
           <HardDrive size={20} />
           <span>硬盘</span>
         </button>
-        <button className={`mobile-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+        <button className={`mobile-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => { setSettingsSection(undefined); setTab('settings'); }}>
           <Settings size={20} />
           <span>设置</span>
         </button>
@@ -1539,6 +1558,7 @@ export function App() {
             originRect={activeMovie.originRect}
             initialOpenWebPlayer={activeMovie.openWebPlayer}
             fileActions={fileActions}
+            onTranslate={canTranslate ? () => setTranslateIds([activeMovie.movie.id]) : undefined}
             onOpenPlugin={(pluginId, file) => {
               setActiveMovie(null);
               setPluginView({ pluginId, file });
@@ -1564,6 +1584,17 @@ export function App() {
         )}
       </AnimatePresence>
 
+      {canTranslate && translateIds.length > 0 && (
+        <TranslationDialog ids={translateIds} onClose={() => setTranslateIds([])} onSaved={count => {
+          setTranslateIds([]);
+          notify(`已保存 ${count} 部影片的译文`);
+          if (activeMovie) {
+            void api.getMovie(activeMovie.movie.id).then(movie => handleMovieUpdated(movie)).catch(err => notify(err.message));
+          } else {
+            void loadMovies();
+          }
+        }} />
+      )}
       {showLanModal && <LanConnectModal onClose={() => setShowLanModal(false)} onNotify={notify} />}
 
       {toast && <div className="toast">{toast}</div>}

@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
-  Archive, ArrowLeft, BadgeCheck, CheckCircle2, ChevronDown, Clapperboard, Compass, Download, ExternalLink, FileVideo,
-  FolderOpen, HardDrive, ListVideo, Package, Plus, Puzzle, RefreshCw, Trash2,
+  ArrowLeft, BadgeCheck, CheckCircle2, Clapperboard, Compass, Download, FileVideo,
+  FolderOpen, HardDrive, ListVideo, Plus, Puzzle, RefreshCw, Settings2, Trash2,
 } from 'lucide-react';
 import type { InstalledPlugin, PluginIdentity, PluginAction, PluginState, VideoJob, VideoOptions } from '../../../shared/plugins';
 import { formatBytes } from '../api/client';
 import type { MovieFileRecord } from '../types';
+import { AiPluginPanel } from './AiPluginPanel';
+import { exportDefaults, modeLabels } from './PluginSettings';
 import { CustomSelect } from './CustomSelect';
 import '../styles/plugins.css';
 
 const bridge = window.javShelfDesktop?.plugins;
 const pluginStatuses = { enabled: '已启用', pending: '待配置', disabled: '已停用', incompatible: '接口不兼容', removing: '待清理' };
-const modeLabels: Record<VideoOptions['mode'], string> = {
-  h264: 'H.264 转码', hevc: 'H.265 转码', copy: '仅转封装', audio: '提取音频 · M4A', subtitle: '提取字幕 · SRT',
-};
 const statusLabels: Record<VideoJob['status'], string> = {
   queued: '等待中', running: '处理中', completed: '已完成', failed: '失败', cancelled: '已取消',
 };
@@ -27,10 +26,11 @@ export type PluginView = 'list' | 'discover' | 'queue' | { pluginId: string; fil
 interface PluginCenterProps {
   view: PluginView;
   onView: (view: PluginView) => void;
+  onSettings: (pluginId: string) => void;
   onNotify: (msg: string) => void;
 }
 
-export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps) {
+export function PluginCenterPanel({ view, onView, onSettings, onNotify }: PluginCenterProps) {
   const [state, setState] = useState<PluginState>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -42,7 +42,7 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
 
   useEffect(() => {
     if (state && typeof view === 'object' && !state.installed.some(plugin =>
-      plugin.id === view.pluginId && plugin.enabled && !plugin.removing && plugin.apiVersion === 1)) {
+      plugin.id === view.pluginId && plugin.enabled && !plugin.removing && [1, 2].includes(plugin.apiVersion))) {
       onView('list');
     }
   }, [state, view, onView]);
@@ -58,12 +58,13 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
 
   const { catalog, installed, jobs, operation } = state;
   const active = jobs.filter((job) => job.status === 'running' || job.status === 'queued').length;
-  const locked = Boolean(operation || active);
-  const ready = Boolean(state.runtime?.enabled && !state.runtimeError);
+  const ready = Boolean(state.activeRuntime);
   const statusOf = (item: InstalledPlugin) => {
     if (item.removing) return 'removing';
-    if (item.apiVersion !== 1) return 'incompatible';
+    if (![1, 2].includes(item.apiVersion)) return 'incompatible';
     if (!item.enabled) return 'disabled';
+    if (item.page.type === 'ai.translate') return state.ai?.providers.length ? 'enabled' : 'pending';
+    if (item.page.type === 'ai.subtitle' && (!state.ai?.engine || !state.ai.models.some(m => m.installed))) return 'pending';
     return ready ? 'enabled' : 'pending';
   };
   const run = async (action: PluginAction) => {
@@ -73,15 +74,19 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
       if (!done) return;
       if (action.type === 'check') {
         const result = await bridge.state();
-        const updates = result.installed.filter(item => item.update).length + Number(result.runtimeUpdateAvailable);
-        onNotify(updates ? `有 ${updates} 个可用更新` : '已检查插件和运行库，暂无可用更新');
+        const updates = result.installed.filter(item => item.update).length;
+        onNotify(updates ? `有 ${updates} 个可用更新` : '已检查插件，暂无可用更新');
       }
       if (action.type === 'installPlugin' || action.type === 'importPlugin') {
         onView('list');
         onNotify('插件安装完成');
       }
-      if (action.type === 'uninstallPlugin') onNotify('已卸载插件，保留共享运行库');
-      if (['installRuntime', 'importRuntime', 'linkRuntime'].includes(action.type)) onNotify('已检测到 FFmpeg 和 FFprobe');
+      if (action.type === 'uninstallPlugin') {
+        localStorage.removeItem(`shelf.${action.pluginId}.device`);
+        localStorage.removeItem(`shelf.${action.pluginId}.mode`);
+        localStorage.removeItem(`shelf.${action.pluginId}.output`);
+        onNotify('已卸载插件，保留共享运行库');
+      }
     } catch (err) {
       setError(message(err));
     }
@@ -94,7 +99,7 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
           <div className="plugin-row">
             <span>{operation.label} {operation.progress !== null && `${operation.progress}%`}</span>
             {operation.progress !== null && (
-              <button className="btn btn-ghost btn-sm" onClick={() => void run({ type: 'cancelInstall' })}>取消下载</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => void run({ type: 'cancelInstall' })}>{operation.moving ? '取消迁移' : '取消下载'}</button>
             )}
           </div>
           <progress max="100" value={operation.progress ?? undefined} />
@@ -107,7 +112,7 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
   if (typeof view === 'object') {
     const { file, pluginId } = view;
     const plugin = installed.find(item => item.id === pluginId);
-    if (!plugin || !plugin.enabled || plugin.removing || plugin.apiVersion !== 1) return null;
+    if (!plugin || !plugin.enabled || plugin.removing || ![1, 2].includes(plugin.apiVersion)) return null;
     return (
       <div className="plugins-page">
         <header className="plugin-row">
@@ -118,11 +123,16 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
             <Clapperboard size={22} color="var(--accent-emerald)" />
             <h1>{plugin.name}</h1>
           </div>
-          <button className="btn btn-secondary btn-sm" onClick={() => onView('queue')}>
-            <ListVideo size={16} /> 任务队列 {jobs.length}
-          </button>
+          <div className="plugin-actions">
+            <button className="btn btn-secondary btn-sm" onClick={() => onSettings(pluginId)}>
+              <Settings2 size={15} /> {plugin.page.type === 'ai.subtitle' ? '管理模型' : '插件设置'}
+            </button>
+            <button className="btn btn-secondary btn-sm" onClick={() => onView('queue')}>
+              <ListVideo size={16} /> 任务队列 {jobs.length}
+            </button>
+          </div>
         </header>
-        <section className="panel-card video-input">
+        {plugin.page.type !== 'ai.translate' && <section className="panel-card video-input">
           <h2>输入文件</h2>
           {file ? (
             <div className="plugin-id">
@@ -133,10 +143,22 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
               </div>
             </div>
           ) : <p>设置好参数后，可一次选择多个本地视频。</p>}
-          {!ready && <RuntimeControls state={state} locked={locked} run={run} />}
+          {!ready && (
+            <div className="plugin-row plugin-runtime">
+              <span>此插件需要 FFmpeg 运行库，请在「播放与媒体」中配置。</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSettings('player')}>
+                <Settings2 size={14} /> 前往配置
+              </button>
+            </div>
+          )}
           {feedback}
-        </section>
-        <VideoOptionsForm key={plugin.id} plugin={plugin} file={file} disabled={!ready || Boolean(operation)} onQueued={() => onView('queue')} />
+        </section>}
+        {plugin.page.type === 'ai.translate' && feedback}
+        {plugin.page.type === 'media.export' ? (
+          <VideoOptionsForm key={plugin.id} page={plugin.page} file={file} pluginId={plugin.id} disabled={!ready || Boolean(operation)} onQueued={() => onView('queue')} />
+        ) : (
+          <AiPluginPanel key={plugin.id} state={state} file={file} run={run} recognize={plugin.page.type === 'ai.subtitle'} onQueued={() => onView('queue')} />
+        )}
       </div>
     );
   }
@@ -148,14 +170,13 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
     { key: 'queue', label: '任务队列', icon: ListVideo, count: jobs.length },
   ] as const;
   const open = (pluginId: string) => onView({ pluginId });
-  const enabled = installed.filter(item => item.enabled && item.apiVersion === 1 && !item.removing);
-  const runtime = <RuntimeControls state={state} locked={locked} run={run} />;
+  const enabled = installed.filter(item => item.enabled && [1, 2].includes(item.apiVersion) && !item.removing);
   return (
     <div className="plugins-page">
       <header className="plugin-row">
         <div>
           <h1>插件中心</h1>
-          <p>管理本机插件、共享运行库和处理任务。</p>
+          <p>管理本机插件和后台任务。</p>
         </div>
         <div className="plugin-actions">
           <button className="btn btn-secondary btn-sm" disabled={Boolean(operation)} onClick={() => void run({ type: 'importPlugin' })}>
@@ -209,7 +230,8 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
                     <PluginTitle plugin={item} official={item.source === 'official'} />
                     <span className={`plugin-status ${status}`}>{pluginStatuses[status]}</span>
                   </div>
-                  <p>{item.page.modes.map(mode => modeLabels[mode]).join(' · ')}</p>
+                  <p>{item.page.type === 'media.export' ? item.page.modes.map(mode => modeLabels[mode]).join(' · ')
+                    : item.page.type === 'ai.subtitle' ? '本机识别对白 · 三分钟试生成 · 外挂字幕' : '影片标题与简介 · 批量翻译 · 双语字幕'}</p>
                   {busy && <p>请先取消任务或等待完成，再管理此插件。</p>}
                   <div className="plugin-row plugin-source">
                     <div className="plugin-actions">
@@ -233,7 +255,12 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
                           onClick={() => void run({ type: 'installPlugin', pluginId: item.id })}>更新至 {item.update}</button>
                       )}
                       {(status === 'enabled' || status === 'pending') && (
-                        <button className="btn btn-primary btn-sm" onClick={() => open(item.id)}>打开插件</button>
+                        <>
+                          <button className="btn btn-ghost btn-sm" title="插件设置" aria-label={`${item.name} 设置`} onClick={() => onSettings(item.id)}>
+                            <Settings2 size={16} />
+                          </button>
+                          <button className="btn btn-primary btn-sm" onClick={() => open(item.id)}>打开插件</button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -252,7 +279,7 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
               <section className="panel-card plugin-package" key={item.id}>
                 <div className="plugin-row">
                   <PluginTitle plugin={item} official />
-                  {item.apiVersion !== 1 ? <span className="plugin-status">需要接口 v{item.apiVersion}</span>
+                  {![1, 2].includes(item.apiVersion) ? <span className="plugin-status">需要接口 v{item.apiVersion}</span>
                     : current && !current.update ? <span className="plugin-status completed">已安装</span>
                     : <button className="btn btn-primary btn-sm" disabled={Boolean(operation)}
                         onClick={() => void run({ type: 'installPlugin', pluginId: item.id })}>
@@ -265,10 +292,6 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
           })}
         </div>
       )}
-      {!showQueue && <section className="panel-card plugin-package plugin-shared">
-        <h2>共享运行库</h2>
-        {runtime}
-      </section>}
       {showQueue && (
         <section className="panel-card">
           <div className="plugin-row">
@@ -302,11 +325,15 @@ export function PluginCenterPanel({ view, onView, onNotify }: PluginCenterProps)
                   <div className="plugin-job-info">
                     <strong title={job.input}>{job.input.split(/[\\/]/).pop()}</strong>
                     <p title={job.output}>{job.pluginName} · {job.output}</p>
+                    {job.device && <p>识别设备 · {job.device}</p>}
+                    {job.status === 'completed' && job.estimateSec && (
+                      <p>按前 3 分钟试算，全片识别约需 {Math.ceil(job.estimateSec / 60)} 分钟。实际耗时随对白密度变化。</p>
+                    )}
                     {job.status === 'running' && <progress max="100" value={job.progress ?? undefined} />}
                     {job.error && <div className="plugin-error">{job.error}</div>}
                   </div>
                   <span className={`plugin-status ${job.status}`}>
-                    {statusLabels[job.status]} {job.status === 'running' && job.progress !== null && `${job.progress}%`}
+                    {job.stage || statusLabels[job.status]}{job.elapsedSec && ` · ${job.elapsedSec} 秒`} {job.status === 'running' && job.progress !== null && `${job.progress}%`}
                   </span>
                   {job.status === 'completed' && (
                     <button className="btn btn-secondary btn-sm" onClick={() => void run({ type: 'reveal', id: job.id })}>打开位置</button>
@@ -340,96 +367,20 @@ function PluginTitle({ plugin, official }: { plugin: PluginIdentity; official: b
   );
 }
 
-interface RuntimeControlsProps {
-  state: PluginState;
-  locked: boolean;
-  run: (action: PluginAction) => Promise<void>;
-}
-
-function RuntimeControls({ state, locked, run }: RuntimeControlsProps) {
-  const [expanded, setExpanded] = useState(false);
-  const { runtimePackage: catalog, runtime: installed, runtimeUpdateAvailable: updateAvailable, runtimeError } = state;
-  const source = !installed ? '未安装' : runtimeError ? '不可用' : !installed.enabled ? '未启用' : installed.managed ? '已安装' : '已关联本机';
-
-  return (
-    <>
-      {runtimeError && <div role="alert" className="plugin-error">{runtimeError}</div>}
-      <div className="plugin-row plugin-runtime">
-        <span><Package size={15} /> FFmpeg + FFprobe · {source} · {installed ? installed.version : formatBytes(catalog.size)}</span>
-        <div className="plugin-actions">
-          {updateAvailable && (
-            <button className="btn btn-secondary btn-sm" disabled={locked} onClick={() => void run({ type: 'installRuntime' })}>
-              <Download size={14} /> 更新至 {catalog.version}
-            </button>
-          )}
-          {!installed ? (
-            <button className="btn btn-primary btn-sm" disabled={locked} onClick={() => void run({ type: 'installRuntime' })}>
-              <Download size={15} /> 安装运行库
-            </button>
-          ) : (!installed.enabled || runtimeError) && (
-            <button className="btn btn-primary btn-sm" disabled={locked} onClick={() => void run({ type: 'enableRuntime' })}>
-              {runtimeError ? '重新检测' : '启用运行库'}
-            </button>
-          )}
-          <button className="btn btn-secondary btn-sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            管理 <ChevronDown size={14} />
-          </button>
-        </div>
-      </div>
-      {expanded && (
-        <div className="plugin-settings">
-          {installed ? (
-            <>
-              <div className="plugin-path mono">{installed.ffmpegPath}</div>
-              <div className="plugin-actions">
-                {runtimeError && !installed.managed && (
-                  <button className="btn btn-secondary btn-sm" disabled={locked} onClick={() => void run({ type: 'linkRuntime' })}>
-                    重新关联
-                  </button>
-                )}
-                <button className="btn btn-ghost btn-sm" disabled={locked} onClick={() => {
-                  const prompt = installed.managed ? '移除 FFmpeg 和 FFprobe 后，依赖该运行库的插件将需要重新配置。不会删除插件、影片或导出文件。' : '解除关联后，依赖该运行库的插件将需要重新配置。原程序将保留。';
-                  if (window.confirm(prompt)) void run({ type: 'removeRuntime' });
-                }}>
-                  <Trash2 size={14} /> {installed.managed ? '移除托管运行库' : '解除关联'}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="plugin-actions">
-              <button className="btn btn-secondary btn-sm" disabled={locked} onClick={() => void run({ type: 'importRuntime' })}>
-                <Archive size={14} /> 导入离线 ZIP
-              </button>
-              <button className="btn btn-secondary btn-sm" disabled={locked} onClick={() => void run({ type: 'linkRuntime' })}>
-                <FolderOpen size={14} /> 关联本机 FFmpeg
-              </button>
-            </div>
-          )}
-          <div className="plugin-row plugin-source">
-            <span>更新源 · {state.localCatalog ? '本地插件仓库' : 'GitHub / jav-shelf-plugins'}</span>
-            <button className="btn btn-ghost btn-sm" title={catalog.url}
-              onClick={() => void window.javShelfDesktop!.openExternal!(catalog.url)}>
-              下载指定 ZIP · {catalog.version} · Windows x64 <ExternalLink size={12} />
-            </button>
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
 interface VideoOptionsFormProps {
-  plugin: InstalledPlugin;
+  pluginId: string;
+  page: Extract<InstalledPlugin['page'], { type: 'media.export' }>;
   file?: MovieFileRecord;
   disabled: boolean;
   onQueued: () => void;
 }
 
-function VideoOptionsForm({ plugin, file, disabled, onQueued }: VideoOptionsFormProps) {
+function VideoOptionsForm({ pluginId, page, file, disabled, onQueued }: VideoOptionsFormProps) {
+  const [defaults] = useState(() => exportDefaults(pluginId, page));
   const [options, setOptions] = useState<VideoOptions>({
-    mode: plugin.page.defaultMode, container: 'mp4', height: 0, fps: 0, quality: 23, hardware: 'cpu',
+    mode: defaults.mode, container: 'mp4', height: 0, fps: 0, quality: 23, hardware: 'cpu',
   });
-  const [besideSource, setBesideSource] = useState(true);
+  const [besideSource, setBesideSource] = useState(defaults.besideSource);
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState('');
   const encode = options.mode === 'h264' || options.mode === 'hevc';
@@ -438,7 +389,7 @@ function VideoOptionsForm({ plugin, file, disabled, onQueued }: VideoOptionsForm
     setChoosing(true);
     setError('');
     try {
-      const queued = await bridge!.run({ type: 'convert', pluginId: plugin.id, options, fileId: file?.id, besideSource });
+      const queued = await bridge!.run({ type: 'convert', pluginId, options, fileId: file?.id, besideSource });
       if (queued) onQueued();
     } catch (err) {
       setError(message(err));
@@ -454,7 +405,7 @@ function VideoOptionsForm({ plugin, file, disabled, onQueued }: VideoOptionsForm
         <div>处理方式
           <CustomSelect<VideoOptions['mode']> value={options.mode}
             onChange={(mode) => setOptions({ ...options, mode, container: mode === 'hevc' ? 'mp4' : options.container })}
-            options={plugin.page.modes.map(value => ({ value, label: modeLabels[value] }))} />
+            options={page.modes.map(value => ({ value, label: modeLabels[value] }))} />
         </div>
         {(encode || options.mode === 'copy') && (
           <div>输出格式

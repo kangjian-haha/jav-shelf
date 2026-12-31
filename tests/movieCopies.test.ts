@@ -32,6 +32,20 @@ describe('Movie copies across library directories', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  it('stores searchable Chinese metadata independently of original and scraped fields', async () => {
+    addDirectory('test', subtitled);
+    await srv.scanner.scanAllOnlineDrives();
+    const [movie] = srv.repo.queryMovies().items;
+    srv.repo.updateMovieMetadata(movie.id, { title: 'Title', plot: 'Plot' });
+    srv.repo.saveTranslation(movie.id, '中文标题', '中文简介');
+    expect(srv.repo.getMovie(movie.id)).toMatchObject({ title: 'Title', plot: 'Plot' });
+    srv.repo.updateMovieMetadata(movie.id, { title: 'Edited' });
+    expect(srv.repo.queryMovies({ search: '中文标题' }).items[0]).toMatchObject({
+      id: movie.id, title: 'Edited', titleZh: '中文标题', plotZh: '中文简介',
+    });
+    expect(JSON.stringify(srv.repo.getSettings())).not.toContain('中文标题');
+  });
+
   it('keeps both files, filters by either drive, and survives removing the first drive', async () => {
     const a = addDirectory('original', restored);
     const b = addDirectory('sub', subtitled);

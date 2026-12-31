@@ -136,6 +136,8 @@ export interface MovieSummary {
   rawCode: string | null;
   title: string;
   originalTitle: string | null;
+  titleZh: string | null;
+  plotZh: string | null;
   plot: string | null;
   studio: string | null;
   label: string | null;
@@ -334,6 +336,7 @@ export interface HomeFeedResponse {
 }
 
 export interface AppSettings {
+  desktopMedia: boolean;
   playerMode: 'potplayer' | 'mpv' | 'vlc' | 'system' | 'browser';
   potplayerPath: string;
   customPlayerPath: string;

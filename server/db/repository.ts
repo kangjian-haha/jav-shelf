@@ -193,6 +193,8 @@ export interface MovieSummary {
   rawCode: string | null;
   title: string;
   originalTitle: string | null;
+  titleZh: string | null;
+  plotZh: string | null;
   plot: string | null;
   studio: string | null;
   label: string | null;
@@ -279,11 +281,12 @@ const preferredDriveSql = `SELECT f.drive_id FROM movie_files f JOIN drives d ON
   WHERE f.movie_id = movies.id ORDER BY d.is_online DESC, f.part_number, f.file_name, f.id LIMIT 1`;
 
 export class LibraryRepository {
-  pluginTools?: MediaTools;
+  // Electron supplies the validated pair. A standalone server uses its own settings.
+  desktopTools?: MediaTools | null;
   private readonly mediaActivity = new Set<{ tool: string; label: string }>();
 
   get runtimeUsers() {
-    const tools = this.pluginTools;
+    const tools = this.desktopTools;
     if (!tools) return [];
     const active = [...this.mediaActivity].filter(({ tool }) => tool === tools.ffmpegPath || tool === tools.ffprobePath);
     return [...new Set(active.map(item => item.label))];
@@ -329,11 +332,24 @@ export class LibraryRepository {
 
   getMediaSettings(): AppSettings {
     const settings = this.getSettings();
-    if (this.pluginTools) {
-      if (settings.ffmpegPath === DEFAULT_SETTINGS.ffmpegPath) settings.ffmpegPath = this.pluginTools.ffmpegPath;
-      if (settings.ffprobePath === DEFAULT_SETTINGS.ffprobePath) settings.ffprobePath = this.pluginTools.ffprobePath;
+    if (this.desktopTools !== undefined) {
+      settings.ffmpegPath = this.desktopTools?.ffmpegPath ?? '';
+      settings.ffprobePath = this.desktopTools?.ffprobePath ?? '';
     }
     return settings;
+  }
+
+  getCustomMediaPaths(): MediaTools | null {
+    const { ffmpegPath, ffprobePath } = this.getSettings();
+    const ffmpeg = ffmpegPath === DEFAULT_SETTINGS.ffmpegPath ? '' : ffmpegPath;
+    const ffprobe = ffprobePath === DEFAULT_SETTINGS.ffprobePath ? '' : ffprobePath;
+    return ffmpeg || ffprobe ? { ffmpegPath: ffmpeg, ffprobePath: ffprobe } : null;
+  }
+
+  saveCustomMediaPaths(paths: MediaTools | null) {
+    const { ffmpegPath, ffprobePath } = paths ?? DEFAULT_SETTINGS;
+    this.db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('ffmpegPath', ?), ('ffprobePath', ?)`)
+      .run(JSON.stringify(ffmpegPath), JSON.stringify(ffprobePath));
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
@@ -555,6 +571,7 @@ export class LibraryRepository {
           rating = MAX(m.rating, src.rating), play_count = m.play_count + src.play_count,
           last_played_at = COALESCE(MAX(m.last_played_at, src.last_played_at), m.last_played_at, src.last_played_at),
           original_title = COALESCE(m.original_title, src.original_title), plot = COALESCE(m.plot, src.plot),
+          title_zh = COALESCE(m.title_zh, src.title_zh), plot_zh = COALESCE(m.plot_zh, src.plot_zh),
           studio = COALESCE(m.studio, src.studio), label = COALESCE(m.label, src.label),
           series = COALESCE(m.series, src.series), director = COALESCE(m.director, src.director),
           release_date = COALESCE(m.release_date, src.release_date), year = COALESCE(m.year, src.year),
@@ -1625,13 +1642,13 @@ export class LibraryRepository {
     if (opts.search?.trim()) {
       const q = `%${opts.search.trim()}%`;
       conditions.push(`(
-        m.code LIKE ? OR m.title LIKE ? OR m.original_title LIKE ? OR m.studio LIKE ? OR m.series LIKE ?
+        m.code LIKE ? OR m.title LIKE ? OR m.title_zh LIKE ? OR m.original_title LIKE ? OR m.studio LIKE ? OR m.series LIKE ?
         OR m.id IN (SELECT movie_id FROM movie_actors WHERE actor_id IN
           (SELECT id FROM actors WHERE name LIKE ? OR aliases_json LIKE ?))
         OR m.id IN (SELECT movie_id FROM movie_tags WHERE tag_id IN
           (SELECT id FROM tags WHERE name LIKE ?))
       )`);
-      params.push(q, q, q, q, q, q, q, q);
+      params.push(q, q, q, q, q, q, q, q, q);
     }
 
     if (opts.driveId) {
@@ -1739,6 +1756,12 @@ export class LibraryRepository {
 
     const items = this.hydrateMovies(rows, opts.driveId);
     return { items, total, page, pageSize };
+  }
+
+  saveTranslation(movieId: string, title: string, plot: string) {
+    const result = this.db.prepare('UPDATE movies SET title_zh = ?, plot_zh = ? WHERE id = ?')
+      .run(title.trim() || null, plot.trim() || null, movieId);
+    if (!result.changes) throw new Error('影片不存在');
   }
 
   getMovie(movieId: string, preferredDriveId?: string): MovieSummary | null {
@@ -2892,6 +2915,8 @@ export class LibraryRepository {
       rawCode: row.raw_code ? String(row.raw_code) : null,
       title: String(row.title),
       originalTitle: row.original_title ? String(row.original_title) : null,
+      titleZh: row.title_zh ? String(row.title_zh) : null,
+      plotZh: row.plot_zh ? String(row.plot_zh) : null,
       plot: row.plot ? String(row.plot) : null,
       studio: row.studio ? String(row.studio) : null,
       label: row.label ? String(row.label) : null,

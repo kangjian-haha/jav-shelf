@@ -1,0 +1,70 @@
+{
+  "models": [
+    {
+      "name": "tiny",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin",
+      "size": 77691713,
+      "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+      "hint": "入门 CPU · 快速试跑，识别精度有限"
+    },
+    {
+      "name": "base",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+      "size": 147951465,
+      "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+      "hint": "普通 CPU · 内存较小的电脑"
+    },
+    {
+      "name": "small",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+      "size": 487601967,
+      "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+      "hint": "多核 CPU · 日常识别"
+    },
+    {
+      "name": "large-v3-turbo-q5_0",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+      "size": 574041195,
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+      "hint": "多核 CPU · 量化版，节省模型空间"
+    },
+    {
+      "name": "large-v3-turbo",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
+      "size": 1624555275,
+      "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+      "hint": "高性能 CPU · 建议先测试速度"
+    },
+    {
+      "name": "large-v3",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3.bin",
+      "size": 3095033483,
+      "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+      "hint": "高性能 CPU 与充足内存 · 耗时较长"
+    }
+  ],
+  "vad": {
+    "name": "silero",
+    "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin",
+    "size": 885098,
+    "sha256": "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf"
+  },
+  "cli": {
+    "name": "whisper.cpp-1.8.3",
+    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.3/whisper-bin-x64.zip",
+    "size": 3968674,
+    "sha256": "d824b1e37599f882b396e73f1ee0bfd5d0529f700314c48311dcbd00b803321d"
+  },
+  "cuda": {
+    "name": "whisper.cpp-cuda-1.8.3",
+    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.3/whisper-cublas-12.4.0-bin-x64.zip",
+    "size": 459854042,
+    "sha256": "c12a563333d3c3707be70754dc0e87c1cb58aa6333a87055bbcf9b524488dfb0"
+  },
+  "vulkan": {
+    "name": "whisper.cpp-vulkan-1.9.5",
+    "url": "https://github.com/Mark-Ohler/whisper-vulkan-windows/releases/download/whisper-vulkan-v1.9.5/whisper-vulkan-win-x64.zip",
+    "size": 15309331,
+    "sha256": "865249589c0db8ac302682debfd67cae4cf022c6215fe68d2e15e85fe3080101"
+  }
+}

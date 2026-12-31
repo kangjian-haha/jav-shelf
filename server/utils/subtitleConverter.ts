@@ -48,22 +48,22 @@ export function findSubtitlesForVideo(videoAbsPath: string, movieCode?: string):
     .filter((e) => e.isFile() && SUB_EXTS.has(path.extname(e.name).toLowerCase()))
     .map((e) => e.name);
 
-  const videoFilesCount = entries.filter((e) =>
+  const videoStems = entries.filter((e) =>
     e.isFile() && /\.(mp4|mkv|avi|wmv|mov|ts|m2ts|flv|m4v|webm|mpg|mpeg)$/i.test(e.name),
-  ).length;
+  ).map(e => path.parse(e.name).name.toLowerCase()).sort((a, b) => b.length - a.length);
 
   const matched = allSubFiles.filter((name) => {
     const stem = path.basename(name, path.extname(name));
     const stemLower = stem.toLowerCase();
-    if (stemLower === videoStemLower) return true;
-    if (stemLower.startsWith(`${videoStemLower}.`) || stemLower.startsWith(`${videoStemLower}_`) || stemLower.startsWith(`${videoStemLower}-`)) {
-      return true;
-    }
+    // A version such as IPX-127-LTX owns its subtitles before the shorter IPX-127 prefix.
+    const owner = videoStems.find(video => stemLower === video ||
+      (stemLower.startsWith(video) && ['.', '_', '-'].includes(stemLower[video.length])));
+    if (owner) return owner === videoStemLower;
     if (codeToken && codeToken.length >= 4 && normalizeMatchToken(stem).includes(codeToken)) {
       return true;
     }
     // If the folder only holds this single video, include subtitle files in the same folder
-    if (videoFilesCount <= 1) return true;
+    if (videoStems.length <= 1) return true;
     return false;
   });
 

@@ -57,14 +57,21 @@ export function readCatalog(data: { plugins: PluginListing[] }) {
 function checkManifest(pack: PluginManifest) {
   fields(pack, '插件包', [...identityKeys, 'page', 'contributes']);
   checkIdentity(pack);
-  fields(pack.page, 'page', ['type', 'modes', 'defaultMode']);
-  if (pack.page.type !== 'media.export') throw new Error('不支持的 page.type');
-  const { modes, defaultMode } = pack.page;
-  if (!Array.isArray(modes) || !modes.length || new Set(modes).size !== modes.length ||
-      modes.some(mode => !['h264', 'hevc', 'copy', 'audio', 'subtitle'].includes(mode))) {
-    throw new Error('page.modes 为空、重复或包含未知处理方式');
+  if (pack.apiVersion === 2) {
+    fields(pack.page, 'page', ['type']);
+    const subtitle = pack.id === 'javshelf.subtitle' && pack.page.type === 'ai.subtitle';
+    const translate = pack.id === 'javshelf.translate' && pack.page.type === 'ai.translate';
+    if ((!subtitle && !translate) || subtitle !== Boolean(pack.contributes)) throw new Error('未授权的 AI 插件或入口');
+  } else {
+    fields(pack.page, 'page', ['type', 'modes', 'defaultMode']);
+    if (pack.page.type !== 'media.export') throw new Error('不支持的 page.type');
+    const { modes, defaultMode } = pack.page;
+    if (!Array.isArray(modes) || !modes.length || new Set(modes).size !== modes.length ||
+        modes.some(mode => !['h264', 'hevc', 'copy', 'audio', 'subtitle'].includes(mode))) {
+      throw new Error('page.modes 为空、重复或包含未知处理方式');
+    }
+    if (!modes.includes(defaultMode)) throw new Error('page.defaultMode 必须在 modes 中');
   }
-  if (!modes.includes(defaultMode)) throw new Error('page.defaultMode 必须在 modes 中');
   if (pack.contributes !== undefined) {
     fields(pack.contributes, 'contributes', ['movie.file.actions']);
     const actions = pack.contributes['movie.file.actions'];
@@ -82,7 +89,7 @@ function newer(candidate: string, current: string) {
 export class PluginRegistry {
   catalog = readCatalog(snapshot);
   private readonly records = new Map<string, RecordOnDisk>();
-  private readonly directory: string;
+  private directory: string;
   readonly errors: string[] = [];
 
   constructor(root: string) {
@@ -108,6 +115,10 @@ export class PluginRegistry {
     }
   }
 
+  relocate(root: string) {
+    this.directory = path.join(root, 'installed');
+  }
+
   private get(id: string) {
     const record = this.records.get(id);
     if (!record) throw new Error('该插件未安装');
@@ -117,13 +128,13 @@ export class PluginRegistry {
   state() {
     const installed: InstalledPlugin[] = Array.from(this.records.values(), ({ manifest, source, enabled, removing }) => {
       const listing = this.catalog.find(item => item.id === manifest.id);
-      const update = source === 'official' && listing?.apiVersion === 1 && newer(listing.version, manifest.version)
+      const update = source === 'official' && listing && [1, 2].includes(listing.apiVersion) && newer(listing.version, manifest.version)
         ? listing.version : undefined;
       return { ...manifest, enabled, source, removing, update };
     });
     const fileActions = installed.flatMap(plugin => {
       const action = plugin.contributes?.['movie.file.actions'][0];
-      if (!action || !plugin.enabled || plugin.removing || plugin.apiVersion !== 1) return [];
+      if (!action || !plugin.enabled || plugin.removing || ![1, 2].includes(plugin.apiVersion)) return [];
       return [{ pluginId: plugin.id, name: plugin.name, label: action.label, source: plugin.source }];
     });
     return { installed, fileActions, catalog: this.catalog, pluginErrors: this.errors };
@@ -133,8 +144,15 @@ export class PluginRegistry {
     const { manifest, enabled, removing } = this.get(id);
     if (!enabled || removing || manifest.apiVersion !== 1) throw new Error('该插件当前不可用');
     if (fromMovie && !manifest.contributes) throw new Error('该插件未注册影片文件动作');
-    if (!manifest.page.modes.includes(mode)) throw new Error('该插件未声明此处理方式');
+    if (manifest.page.type !== 'media.export' || !manifest.page.modes.includes(mode)) throw new Error('该插件未声明此处理方式');
     return manifest;
+  }
+
+  authorizeAi(type: 'ai.translate' | 'ai.subtitle') {
+    const record = this.get(type === 'ai.translate' ? 'javshelf.translate' : 'javshelf.subtitle');
+    if (record.source !== 'official' || record.manifest.apiVersion !== 2 || record.manifest.page.type !== type ||
+        !record.enabled || record.removing) throw new Error('请先安装并启用对应的 AI 插件');
+    return record.manifest;
   }
 
   private save(record: RecordOnDisk) {
@@ -154,7 +172,7 @@ export class PluginRegistry {
     }
     const manifest: PluginManifest = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
     checkManifest(manifest);
-    if (manifest.apiVersion !== 1) throw new Error(`不支持插件接口 v${manifest.apiVersion}`);
+    if (![1, 2].includes(manifest.apiVersion)) throw new Error(`不支持插件接口 v${manifest.apiVersion}`);
     if (official && (official.id !== manifest.id || official.version !== manifest.version ||
         official.apiVersion !== manifest.apiVersion || official.name !== manifest.name)) {
       throw new Error('插件身份或版本与目录不符');
@@ -176,7 +194,7 @@ export class PluginRegistry {
 
   enable(id: string, enabled: boolean) {
     const record = this.get(id);
-    if (record.removing || record.manifest.apiVersion !== 1) throw new Error('该插件当前不可用');
+    if (record.removing || ![1, 2].includes(record.manifest.apiVersion)) throw new Error('该插件当前不可用');
     this.save({ ...record, enabled });
   }
 

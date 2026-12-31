@@ -8,6 +8,7 @@ import catalog from '../electron/plugins.json';
 import snapshot from '../electron/catalog-v1.json';
 import { openDatabase } from '../server/db/database.js';
 import { LibraryRepository } from '../server/db/repository.js';
+import { createAppServer } from '../server/app.js';
 import type { VideoOptions } from '../shared/plugins';
 
 describe('desktop plugin center', () => {
@@ -30,10 +31,11 @@ describe('desktop plugin center', () => {
     const pkg = catalog.plugins[0];
     fs.writeFileSync(local, JSON.stringify(catalog));
     fs.writeFileSync(path.join(root, 'catalog-v1.json'), JSON.stringify(snapshot));
-    await center.check();
+    await center.checkRuntime();
     expect(center.state().runtimePackage).toEqual(pkg);
     fs.writeFileSync(local, JSON.stringify({ plugins: [{ ...pkg, url: 'https://example.org/file.zip' }] }));
-    await expect(center.check()).rejects.toThrow('插件清单');
+    await center.check();
+    await expect(center.checkRuntime()).rejects.toThrow('插件清单');
     expect(center.state().runtimePackage).toEqual(pkg);
     expect(center.state().operation).toBeNull();
   });
@@ -126,11 +128,12 @@ describe('desktop plugin center', () => {
     }
   });
 
-  it('resolves plugin tools without changing explicit user settings', () => {
+  it('uses one validated desktop pair for all media operations and preserves standalone settings', () => {
     const db = openDatabase(':memory:');
     try {
       const repo = new LibraryRepository(db);
-      repo.pluginTools = { ffmpegPath: 'installed/ffmpeg', ffprobePath: 'installed/ffprobe' };
+      expect(repo.getCustomMediaPaths()).toBeNull();
+      repo.desktopTools = { ffmpegPath: 'installed/ffmpeg', ffprobePath: 'installed/ffprobe' };
       const scan = repo.trackMediaTool('installed/ffprobe', '扫描');
       const playback = repo.trackMediaTool('installed/ffmpeg', '兼容播放');
       expect(repo.runtimeUsers).toEqual(['扫描', '兼容播放']);
@@ -141,11 +144,70 @@ describe('desktop plugin center', () => {
       expect(repo.getMediaSettings().ffmpegPath).toBe('installed/ffmpeg');
       expect(repo.getSettings().ffmpegPath).toBe('ffmpeg');
       repo.updateSettings({ ffmpegPath: 'user/ffmpeg' });
+      expect(repo.getCustomMediaPaths()).toEqual({ ffmpegPath: 'user/ffmpeg', ffprobePath: '' });
+      expect(repo.getMediaSettings().ffmpegPath).toBe('installed/ffmpeg');
+      repo.desktopTools = undefined;
       expect(repo.getMediaSettings().ffmpegPath).toBe('user/ffmpeg');
-      repo.pluginTools = undefined;
       expect(repo.getMediaSettings().ffprobePath).toBe('ffprobe');
+      const pair = { ffmpegPath: 'tools/ffmpeg', ffprobePath: 'probe/ffprobe' };
+      repo.saveCustomMediaPaths(pair);
+      expect(repo.getCustomMediaPaths()).toEqual(pair);
+      repo.saveCustomMediaPaths(null);
+      expect(repo.getCustomMediaPaths()).toBeNull();
     } finally {
       db.close();
     }
+  });
+
+  it('does not save invalid advanced paths or replace a configuration in use', async () => {
+    const persist = vi.fn();
+    const center = new PluginCenter(root, () => {}, offline);
+    const wrong = { ffmpegPath: path.join(root, 'other.exe'), ffprobePath: '' };
+    await expect(center.setRuntimePaths(wrong, persist)).rejects.toThrow('ffmpeg.exe');
+    await expect(center.setRuntimePaths({ ...wrong, ffmpegPath: path.join(root, 'ffmpeg.exe') }, persist)).rejects.toThrow();
+    expect(center.state().customPaths).toBeNull();
+    const busy = new PluginCenter(root, () => {}, offline, undefined, () => ['兼容播放']);
+    await expect(busy.setRuntimePaths(null, persist)).rejects.toThrow('兼容播放');
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it('keeps broken legacy paths visible and prevents desktop path changes over HTTP', async () => {
+    const server = createAppServer({ dataDir: root, customProviders: [] });
+    try {
+      const { repo, app } = server;
+      repo.updateSettings({ ffmpegPath: path.join(root, 'absent', 'ffmpeg.exe') });
+      repo.desktopTools = null;
+      const center = new PluginCenter(root, () => {}, offline);
+      await center.initialize(repo.getCustomMediaPaths());
+      expect(center.state().runtimeError).toBeTruthy();
+      expect(center.state().customPaths?.ffmpegPath).toBe(repo.getSettings().ffmpegPath);
+      expect(center.tools).toBeUndefined();
+      expect(repo.getMediaSettings().ffmpegPath).toBe('');
+      for (const key of ['ffmpegPath', 'ffprobePath']) {
+        const res = await app.inject({ method: 'PATCH', url: '/api/settings', payload: { [key]: 'override' } });
+        expect(res.statusCode).toBe(403);
+      }
+      const result = await app.inject({ method: 'PATCH', url: '/api/settings', payload: { autoScrapeOnScan: false } });
+      expect(result.statusCode).toBe(200);
+      expect(result.json().desktopMedia).toBe(true);
+      expect(repo.getCustomMediaPaths()).toEqual(center.state().customPaths);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('can clear an override even when the old linked runtime has gone offline', async () => {
+    fs.writeFileSync(path.join(root, 'ffmpeg.json'), JSON.stringify({
+      format: 1, enabled: true, managed: false, version: 'local', ffmpegPath: path.join(root, 'offline', 'ffmpeg.exe'),
+    }));
+    const center = new PluginCenter(root, () => {}, offline);
+    const save = vi.fn();
+    await center.initialize({ ffmpegPath: path.join(root, 'custom', 'ffmpeg.exe'), ffprobePath: '' });
+    await expect(center.setRuntimePaths(null, save)).rejects.toThrow('offline');
+    expect(save).toHaveBeenCalledWith(null);
+    expect(center.state().customPaths).toBeNull();
+    expect(center.state().runtimeError).toContain('offline');
+    await center.removeRuntime();
+    expect(center.state().runtime).toBeNull();
   });
 });

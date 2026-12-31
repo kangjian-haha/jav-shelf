@@ -134,6 +134,9 @@ export function registerStreamAndMediaRoutes(
       }
 
       const settings = repo.getMediaSettings();
+      if (!settings.ffmpegPath) {
+        return reply.code(503).send({ error: 'FFmpeg 未就绪，请在桌面端「设置 → 播放与媒体」中配置运行库' });
+      }
       const startSec = Number.parseFloat(request.query.start || '0') || 0;
       const forceTranscode = request.query.transcode === '1';
 
@@ -165,7 +168,7 @@ export function registerStreamAndMediaRoutes(
 
       args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
 
-      const child = spawn(settings.ffmpegPath || 'ffmpeg', args, {
+      const child = spawn(settings.ffmpegPath, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       child.once('close', repo.trackMediaTool(settings.ffmpegPath, '兼容播放'));
