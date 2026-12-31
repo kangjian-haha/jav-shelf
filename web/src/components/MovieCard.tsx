@@ -160,7 +160,12 @@ export function MovieCard({
             {movie.hasSubtitle && <span className="badge badge-sub">中字</span>}
             {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
             {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
-            {movie.files.length > 1 && <span className="badge badge-part">{movie.files.length}P</span>}
+            {movie.isLeaked && <span className="badge badge-leaked">流出</span>}
+            {movie.files.length > 1 && (
+              <span className="badge badge-part">
+                {movie.files.length}{movie.files.every((f) => f.partLabel) ? 'P' : ' 个文件'}
+              </span>
+            )}
           </div>
 
           <div className="badge-group">

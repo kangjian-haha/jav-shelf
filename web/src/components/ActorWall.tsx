@@ -1,37 +1,62 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, RefreshCw, Search, User } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Download, Heart, RefreshCw, Search, User } from 'lucide-react';
 import { api, mediaUrl } from '../api/client';
 import type { ActorAvatarSyncStatus, ActorRecord } from '../types';
+import { ActorFavoriteButton } from './ActorFavoriteButton';
+import { PageControls } from './PageControls';
 
-type ActorGenderFilter = 'female' | 'male' | 'all';
+const PAGE_SIZE = 48;
 
-interface ActorWallProps {
-  onSelectActor: (actor: { id: string; name: string; avatarPath: string | null }) => void;
-  onNotify?: (msg: string) => void;
+export interface ActorWallFilters {
+  query: string;
+  genderFilter: 'female' | 'male' | 'all';
+  favoriteOnly: boolean;
+  page: number;
 }
 
-export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
-  const [actors, setActors] = useState<ActorRecord[]>([]);
-  const [search, setSearch] = useState('');
-  const [genderFilter, setGenderFilter] = useState<ActorGenderFilter>('female');
+interface ActorWallProps {
+  filters: ActorWallFilters;
+  setFilters: (filters: ActorWallFilters) => void;
+  onSelectActor: (actor: { id: string; name: string; avatarPath: string | null }) => void;
+  onNotify: (msg: string) => void;
+}
+
+export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: ActorWallProps) {
+  const { query, genderFilter, favoriteOnly, page } = filters;
+  const [result, setResult] = useState<Awaited<ReturnType<typeof api.getActorPage>>>();
+  const [search, setSearch] = useState(query);
+  const [favoriteRefresh, setFavoriteRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [syncStatus, setSyncStatus] = useState<ActorAvatarSyncStatus | null>(null);
   const [avatarBust, setAvatarBust] = useState(0);
   const wasRunningRef = useRef(false);
 
-  const fetchActors = useCallback(async (q: string) => {
-    setLoading(true);
-    try {
-      const list = await api.listActors(q);
-      setActors(list);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  useEffect(() => {
+    if (search.trim() === filters.query) return;
+    const timer = setTimeout(() => {
+      setFilters({ ...filters, query: search.trim(), page: 1 });
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [search, filters, setFilters]);
 
   useEffect(() => {
-    void fetchActors(search);
-  }, [search, fetchActors]);
+    let active = true;
+    setLoading(true);
+    api.getActorPage(query, genderFilter, page, PAGE_SIZE, favoriteOnly)
+      .then((data) => {
+        if (!active) return;
+        const lastPage = Math.max(1, Math.ceil(data.genderCounts[genderFilter] / PAGE_SIZE));
+        if (page > lastPage) setFilters({ ...filters, page: lastPage });
+        else setResult(data);
+      })
+      .catch((err) => {
+        if (active) onNotify(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [filters, setFilters, favoriteRefresh, avatarBust, onNotify]);
 
   // Check initial sync status on mount
   useEffect(() => {
@@ -60,7 +85,6 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
           if (!next.running && wasRunningRef.current) {
             wasRunningRef.current = false;
             setAvatarBust((v) => v + 1);
-            void fetchActors(search);
             if (next.lastError) {
               onNotify?.(`获取演员头像失败：${next.lastError}`);
             } else {
@@ -73,7 +97,7 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
         .catch(() => {});
     }, 800);
     return () => clearInterval(timer);
-  }, [syncStatus?.running, search, fetchActors, onNotify]);
+  }, [syncStatus?.running, onNotify]);
 
   const handleSyncAvatars = async (force = false) => {
     try {
@@ -88,24 +112,22 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
     }
   };
 
-  const genderCounts = useMemo(() => {
-    let female = 0;
-    let male = 0;
-    for (const a of actors) {
-      if (a.gender === 'female') female++;
-      else if (a.gender === 'male') male++;
-    }
-    return { all: actors.length, female, male };
-  }, [actors]);
-
-  const visibleActors = useMemo(() => {
-    if (genderFilter === 'all') return actors;
-    return actors.filter((a) => a.gender === genderFilter);
-  }, [actors, genderFilter]);
-
-  const withAvatarCount = visibleActors.filter((a) => Boolean(a.avatarPath)).length;
-  const totalWithAvatarCount = actors.filter((a) => Boolean(a.avatarPath)).length;
+  if (!result) return <div>{loading ? '加载演员列表中...' : '加载演员列表失败'}</div>;
+  const { items, genderCounts, favoriteCount, withAvatarCount, totalWithAvatarCount } = result;
   const isSyncing = Boolean(syncStatus?.running);
+
+  const handleFavorite = (updated: ActorRecord) => {
+    if (favoriteOnly) {
+      if (items.length === 1 && page > 1) setFilters({ ...filters, page: page - 1 });
+      else setFavoriteRefresh((n) => n + 1);
+      return;
+    }
+    setResult((prev) => prev && {
+      ...prev,
+      favoriteCount: prev.favoriteCount + (updated.isFavorite ? 1 : -1),
+      items: prev.items.map((a) => (a.id === updated.id ? updated : a)),
+    });
+  };
 
   const filterLabel =
     genderFilter === 'female' ? '女演员' : genderFilter === 'male' ? '男演员' : '全部演员';
@@ -125,14 +147,14 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>演员墙</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-            当前显示 {visibleActors.length} 位{filterLabel}（已有头像 {withAvatarCount} 位，共收录 {actors.length} 位演员），点击任意演员查看名下影片
+            {favoriteOnly ? '已收藏 ' : '共 '}{genderCounts[genderFilter]} 位{genderFilter === 'all' ? '演员' : filterLabel}，其中 {withAvatarCount} 位已有头像
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             className="btn btn-primary btn-sm"
-            disabled={isSyncing || actors.length === 0}
+            disabled={isSyncing || genderCounts.all === 0}
             onClick={() => void handleSyncAvatars(false)}
             title="从 GitHub gfriends/gfriends 开源头像库自动匹配缺失的女优头像"
           >
@@ -183,13 +205,29 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
               role="tab"
               aria-selected={genderFilter === tab.id}
               className={`actor-gender-tab ${genderFilter === tab.id ? 'active' : ''}`}
-              onClick={() => setGenderFilter(tab.id)}
+              onClick={() => setFilters({ ...filters, genderFilter: tab.id, page: 1 })}
             >
               <span>{tab.label}</span>
               <span className="actor-gender-tab-count mono">{tab.count}</span>
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm actor-favorite-button"
+          aria-pressed={favoriteOnly}
+          onClick={() => setFilters({ ...filters, favoriteOnly: !favoriteOnly, page: 1 })}
+        >
+          <Heart size={15} fill={favoriteOnly ? 'currentColor' : 'none'} />
+          我的收藏
+          <span className="actor-gender-tab-count mono">{favoriteCount}</span>
+        </button>
+        <PageControls
+          page={page}
+          total={genderCounts[genderFilter]}
+          pageSize={PAGE_SIZE}
+          onChange={(page) => setFilters({ ...filters, page })}
+        />
       </div>
 
       {syncStatus?.lastError && !isSyncing && (
@@ -209,29 +247,38 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
 
       {loading ? (
         <div style={{ color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>加载演员列表中...</div>
-      ) : visibleActors.length === 0 ? (
+      ) : favoriteOnly && items.length === 0 ? (
+        <div className="empty-state">
+          <Heart size={34} color="var(--accent)" />
+          <h2>当前筛选下没有收藏的演员</h2>
+          <p>点击演员头像左上角的爱心即可收藏。</p>
+          <button className="btn btn-secondary btn-sm" onClick={() => setFilters({ ...filters, favoriteOnly: false, page: 1 })}>
+            关闭收藏筛选
+          </button>
+        </div>
+      ) : items.length === 0 ? (
         <div className="empty-state">
           <User size={34} color="var(--text-muted)" />
-          <h2>{actors.length === 0 ? '还没有演员记录' : `当前没有匹配的${filterLabel}`}</h2>
+          <h2>{genderCounts.all === 0 ? '还没有演员记录' : `当前没有匹配的${filterLabel}`}</h2>
           <p>
-            {actors.length === 0
+            {genderCounts.all === 0
               ? '扫描影片并完成在线刮削（或导入本地 .nfo）后，演员会自动汇总到这里。'
-              : `已收录的 ${actors.length} 位演员中暂无归类为「${filterLabel}」的记录，可切换到「全部演员」查看或在演员详情页调整性别分类。`}
+              : `已收录的 ${genderCounts.all} 位演员中暂无归类为「${filterLabel}」的记录，可切换到「全部演员」查看或在演员详情页调整性别分类。`}
           </p>
-          {actors.length > 0 && genderFilter !== 'all' && (
+          {genderCounts.all > 0 && genderFilter !== 'all' && (
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               style={{ marginTop: 10 }}
-              onClick={() => setGenderFilter('all')}
+              onClick={() => setFilters({ ...filters, genderFilter: 'all', page: 1 })}
             >
-              查看全部演员 ({actors.length})
+              查看全部演员 ({genderCounts.all})
             </button>
           )}
         </div>
       ) : (
         <div className="actor-grid">
-          {visibleActors.map((actor) => {
+          {items.map((actor) => {
             const avatarUrl = mediaUrl(actor.avatarPath);
             const displayAvatar = avatarUrl ? (avatarBust > 0 ? `${avatarUrl}?v=${avatarBust}` : avatarUrl) : null;
             const genderClass =
@@ -259,6 +306,7 @@ export function ActorWall({ onSelectActor, onNotify }: ActorWallProps) {
                     </div>
                   )}
 
+                  <ActorFavoriteButton actor={actor} compact onUpdated={handleFavorite} onNotify={onNotify} />
                   {genderFilter === 'all' && actor.gender !== 'unknown' && (
                     <span
                       className={`actor-gender-badge ${genderClass}`}

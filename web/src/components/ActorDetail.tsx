@@ -21,6 +21,7 @@ import {
 import { api, formatBytes, mediaUrl } from '../api/client';
 import type { ActorDetailResponse, ActorGender, ActorRecord, MovieSummary } from '../types';
 import { ActorAvatarPickerModal } from './ActorAvatarPickerModal';
+import { ActorFavoriteButton } from './ActorFavoriteButton';
 import { ActorMergeModal } from './ActorMergeModal';
 import { CustomSelect } from './CustomSelect';
 import { MovieCard } from './MovieCard';
@@ -461,6 +462,11 @@ export function ActorDetail({
               >
                 {actor.gender === 'female' ? '♀ 女演员' : actor.gender === 'male' ? '♂ 男演员' : '未分类性别'}
               </button>
+              <ActorFavoriteButton
+                actor={actor}
+                onUpdated={(updated) => setDetail((prev) => prev && { ...prev, actor: updated })}
+                onNotify={onNotify}
+              />
               {actor.cup && <span className="badge badge-4k">{actor.cup} Cup</span>}
             </div>
 
@@ -594,7 +600,7 @@ export function ActorDetail({
               <span className="actor-stat-sep" />
               <div className="actor-stat-cell">
                 <Heart size={12} color="var(--accent-crimson)" />
-                <span>收藏</span>
+                <span>收藏影片</span>
                 <strong className="mono">{stats.favoriteMovies}</strong>
               </div>
               <span className="actor-stat-sep" />
@@ -664,7 +670,7 @@ export function ActorDetail({
               className={`chip ${favoriteOnly ? 'active' : ''}`}
               onClick={() => setFavoriteOnly((v) => !v)}
             >
-              <Heart size={12} /> 收藏
+              <Heart size={12} /> 收藏影片
             </button>
             <button
               className={`chip ${subtitleOnly ? 'active' : ''}`}

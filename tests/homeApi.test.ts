@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAppServer } from '../server/app.js';
 
 describe('Home cinema feed and duration-filtered random APIs', () => {
@@ -12,6 +12,47 @@ describe('Home cinema feed and duration-filtered random APIs', () => {
       fs.rmSync(d, { recursive: true, force: true });
     }
     dirs.length = 0;
+  });
+
+  it('deals distinct online movies and lists actor favorites and new arrivals by their own dates', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-cinema-'));
+    dirs.push(tmp);
+    const srv = createAppServer({ dataDir: tmp });
+    const { repo } = srv;
+    try {
+      expect(repo.getHomeCinema()).toEqual({ deck: [], favoriteActors: [], recentlyAdded: [] });
+      const a = repo.createDrive({ name: 'A', rootPath: path.join(tmp, 'A'), autoWatch: false });
+      const b = repo.createDrive({ name: 'B', rootPath: path.join(tmp, 'B'), autoWatch: false });
+      const ids: string[] = [];
+      const actors: string[] = [];
+      for (let i = 0; i < 14; i++) {
+        vi.setSystemTime(new Date(Date.UTC(2025, 1, i + 1)));
+        const code = `TEST-${101 + i}`;
+        const id = repo.createMovie({ code, title: code, driveId: i < 12 ? a.id : b.id });
+        ids.push(id);
+        const name = `演员${i}`;
+        repo.setMovieActors(id, [name], { [name]: i % 2 ? 'female' : 'male' });
+        if (i < 10) {
+          repo.updateActorProfile(repo.findActorIdByNameOrAlias(name)!, { isFavorite: true });
+          actors.push(name);
+        }
+      }
+      vi.useRealTimers();
+      const response = await srv.app.inject('/api/home/cinema');
+      expect(response.statusCode).toBe(200);
+      const page = response.json<ReturnType<typeof repo.getHomeCinema>>();
+      expect(page.deck).toHaveLength(12);
+      expect(new Set(page.deck.map((m) => m.id)).size).toBe(12);
+      expect(page.favoriteActors.map((a) => a.name)).toEqual(actors.reverse().slice(0, 8));
+      expect(page.recentlyAdded.map((m) => m.id)).toEqual(ids.slice(-6).reverse());
+      repo.updateDrive(a.id, { isOnline: false });
+      expect(repo.getHomeCinema().deck.map((m) => m.id).sort()).toEqual(ids.slice(-2).sort());
+      repo.updateDrive(b.id, { isOnline: false });
+      expect(repo.getHomeCinema().deck).toHaveLength(12);
+    } finally {
+      vi.useRealTimers();
+      await srv.stop();
+    }
   });
 
   it('aggregates spotlight, continue watching, unwatched gems, top actors, personalized shelf, and short random pick', async () => {

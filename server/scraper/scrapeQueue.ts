@@ -23,7 +23,7 @@ import type {
 
 export class ScrapeQueue {
   private readonly providers = new Map<string, ScraperProvider>();
-  private queue: string[] = [];
+  private readonly queue = new Set<string>();
   private running = false;
   private stopRequested = false;
   private currentMovieId: string | null = null;
@@ -53,7 +53,7 @@ export class ScrapeQueue {
       running: this.running,
       currentMovieId: this.currentMovieId,
       currentCode: this.currentCode,
-      queuedCount: this.queue.length,
+      queuedCount: this.queue.size,
       completedCount: this.completedCount,
       failedCount: this.failedCount,
       recentLogs: [...this.recentLogs],
@@ -61,17 +61,12 @@ export class ScrapeQueue {
   }
 
   enqueue(movieIds: string[]): number {
-    let added = 0;
-    for (const id of movieIds) {
-      if (id === this.currentMovieId || this.queue.includes(id)) continue;
-      this.queue.push(id);
-      this.repo.updateMovieMetadata(id, { scrapeStatus: 'queued', scrapeError: null });
-      added++;
-    }
-    if (!this.running && this.queue.length > 0) {
-      void this.processLoop();
-    }
-    return added;
+    const ids = [...new Set(movieIds)].filter((id) => id !== this.currentMovieId && !this.queue.has(id));
+    if (!ids.length) return 0;
+    const added = this.repo.markMoviesQueued(ids);
+    for (const id of added) this.queue.add(id);
+    if (!this.running && this.queue.size) void this.processLoop();
+    return added.length;
   }
 
   enqueuePending(includeFailed = false): number {
@@ -81,7 +76,7 @@ export class ScrapeQueue {
 
   stop(): void {
     this.stopRequested = true;
-    this.queue = [];
+    this.queue.clear();
   }
 
   private buildContext(): ScraperContext {
@@ -404,8 +399,9 @@ export class ScrapeQueue {
     this.stopRequested = false;
 
     try {
-      while (this.queue.length > 0 && !this.stopRequested) {
-        const movieId = this.queue.shift()!;
+      while (this.queue.size > 0 && !this.stopRequested) {
+        const movieId = this.queue.values().next().value!;
+        this.queue.delete(movieId);
         const movie = this.repo.getMovie(movieId);
         if (!movie) continue;
 
@@ -420,7 +416,7 @@ export class ScrapeQueue {
         }
 
         const settings = this.repo.getSettings();
-        if (this.queue.length > 0 && !this.stopRequested) {
+        if (this.queue.size > 0 && !this.stopRequested) {
           await sleep(Math.max(300, settings.scraperDelayMs));
         }
       }
@@ -629,7 +625,7 @@ export class ScrapeQueue {
     if (!movie || !movie.driveOnline || movie.posterPath || movie.files.length === 0) return false;
 
     const firstFile = movie.files[0];
-    const absPath = path.join(movie.driveRootPath, firstFile.relativePath);
+    const absPath = path.join(firstFile.driveRootPath, firstFile.relativePath);
     if (!fs.existsSync(absPath)) return false;
 
     const thumbName = `${sanitizeFilename(movieId)}.jpg`;

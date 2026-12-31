@@ -33,6 +33,14 @@ import { getSiteLogo } from '../scraper/brandLogos.js';
 import { getStudioLogo } from '../scraper/studioLogos.js';
 import { generateUserscript } from '../utils/userscriptGenerator.js';
 
+const pageQuery = {
+  type: 'object',
+  properties: {
+    page: { type: 'integer', minimum: 1 },
+    pageSize: { type: 'integer', minimum: 1, maximum: 200 },
+  },
+};
+
 export function registerApiRoutes(
   app: FastifyInstance,
   repo: LibraryRepository,
@@ -50,6 +58,7 @@ export function registerApiRoutes(
   app.get('/api/stats/analytics', async () => repo.getAnalytics());
 
   app.get('/api/home', async () => repo.getHomeFeed());
+  app.get('/api/home/cinema', async () => repo.getHomeCinema());
 
   app.get('/api/facets', async () => ({
     studios: repo.listStudios(),
@@ -315,7 +324,11 @@ export function registerApiRoutes(
     });
   });
 
-  app.get('/api/movies/duplicates', async () => repo.getDuplicateMovieGroups());
+  app.get<{ Querystring: { page?: number; pageSize?: number } }>(
+    '/api/movies/duplicates',
+    { schema: { querystring: pageQuery } },
+    async ({ query }) => repo.getDuplicateMovieGroups(query.page, query.pageSize),
+  );
 
   app.get<{
     Querystring: {
@@ -486,6 +499,7 @@ export function registerApiRoutes(
       isFavorite?: boolean;
       hasSubtitle?: boolean;
       isUncensored?: boolean;
+      isLeaked?: boolean;
       is4k?: boolean;
       isLtx?: boolean;
       manualLocked?: boolean;
@@ -615,7 +629,7 @@ export function registerApiRoutes(
         return reply.code(404).send({ error: '该影片没有关联的视频文件' });
       }
 
-      const absPath = path.join(movie.driveRootPath, targetFile.relativePath);
+      const absPath = path.join(targetFile.driveRootPath, targetFile.relativePath);
       const settings = repo.getSettings();
       const result = launchExternalPlayer(absPath, settings);
       if (!result.launched) {
@@ -638,7 +652,7 @@ export function registerApiRoutes(
         : movie.files[0];
       if (!targetFile) return reply.code(404).send({ error: '未找到视频文件' });
 
-      const absPath = path.join(movie.driveRootPath, targetFile.relativePath);
+      const absPath = path.join(targetFile.driveRootPath, targetFile.relativePath);
       const res = revealInFileExplorer(absPath);
       if (!res.ok) return reply.code(409).send({ error: res.error });
       return { ok: true };
@@ -721,14 +735,17 @@ export function registerApiRoutes(
 
   // ---------- Actors & Tags ----------
 
-  app.get<{ Querystring: { search?: string; gender?: string } }>('/api/actors', async (request) => {
-    const rawGender = request.query.gender?.trim().toLowerCase();
-    const gender: 'all' | ActorGender | undefined =
-      rawGender === 'female' || rawGender === 'male' || rawGender === 'unknown' || rawGender === 'all'
-        ? rawGender
-        : undefined;
-    return repo.listActors(request.query.search, gender);
-  });
+  app.get<{ Querystring: { search?: string; gender?: string; favoriteOnly?: string; page?: number; pageSize?: number } }>(
+    '/api/actors',
+    { schema: { querystring: pageQuery } },
+    async ({ query }) => {
+      const rawGender = query.gender?.trim().toLowerCase();
+      const gender = rawGender === 'female' || rawGender === 'male' || rawGender === 'unknown' ? rawGender : 'all';
+      const favoriteOnly = query.favoriteOnly === 'true' || query.favoriteOnly === '1';
+      if (query.page !== undefined) return repo.getActorPage(query.search, gender, query.page, query.pageSize ?? 48, favoriteOnly);
+      return repo.listActors(query.search, gender, -1, 0, favoriteOnly);
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/api/actors/:id', async (request, reply) => {
     const actor = repo.getActor(request.params.id);
@@ -824,6 +841,7 @@ export function registerApiRoutes(
     Body: {
       name?: string;
       gender?: ActorGender;
+      isFavorite?: boolean;
       aliases?: string[];
       birthday?: string | null;
       heightCm?: number | null;
@@ -843,6 +861,9 @@ export function registerApiRoutes(
     if (!actor) return reply.code(404).send({ error: '演员不存在' });
 
     const body = request.body ?? {};
+    if (body.isFavorite !== undefined && typeof body.isFavorite !== 'boolean') {
+      return reply.code(400).send({ error: '演员收藏状态必须是布尔值' });
+    }
     const namesToCheck: string[] = [];
     if (typeof body.name === 'string' && body.name.trim()) {
       namesToCheck.push(body.name.trim());

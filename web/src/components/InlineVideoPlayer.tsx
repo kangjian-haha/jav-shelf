@@ -17,7 +17,7 @@ interface InlineVideoPlayerProps {
   activeFile: MovieFileRecord;
   absoluteStreamUrl: string;
   onCopyStreamUrl: () => void;
-  onUpdated: (movie: MovieSummary) => void;
+  onUpdated: (movie: MovieSummary, progressOnly?: boolean) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -126,8 +126,7 @@ export function InlineVideoPlayer({
   }, [playbackRate]);
 
   const reportProgress = useCallback(
-    (force = false) => {
-      const video = videoRef.current;
+    (force = false, video = videoRef.current) => {
       if (!video) return;
       const now = Date.now();
       if (!force && now - lastReportAtRef.current < 5000) return;
@@ -137,18 +136,20 @@ export function InlineVideoPlayer({
       lastReportAtRef.current = now;
       api
         .updateMovieProgress(movie.id, { fileId: activeFile.id, positionSec: pos, durationSec: dur })
-        .then((res) => onUpdated(res.movie))
+        .then((res) => onUpdated(res.movie, !force))
         .catch(() => {});
     },
     [movie.id, activeFile.id, activeFile.durationSec, onUpdated],
   );
 
-  // Flush final resume position on unmount
+  // Keep the outgoing element: on file change the ref already points at the next video.
   useEffect(() => {
+    const video = videoRef.current;
+    lastReportAtRef.current = 0;
     return () => {
-      reportProgress(true);
+      reportProgress(true, video);
     };
-  }, [reportProgress]);
+  }, [reportProgress, streamUrl]);
 
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
@@ -217,7 +218,7 @@ export function InlineVideoPlayer({
           crossOrigin="anonymous"
           onLoadedMetadata={handleLoadedMetadata}
           onTimeUpdate={() => reportProgress(false)}
-          onPause={() => reportProgress(true)}
+          onPause={(e) => { if (!e.currentTarget.ended) reportProgress(true); }}
           onEnded={() => reportProgress(true)}
           style={{
             transform: rotation !== 0 ? `rotate(${rotation}deg) scale(${isRotatedVertical ? 0.62 : 1})` : undefined,

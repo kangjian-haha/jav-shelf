@@ -111,6 +111,14 @@ function extractPartInfo(name: string): {
   return { partNumber: 1, partLabel: null, stripped: name };
 }
 
+// Unlike filenames, stored identifiers must match as a whole before grouping across drives.
+export function movieCodeKey(value: string): string | null {
+  const code = value.trim();
+  if (/^[nk]\d{4}$/i.test(code)) return code.toLowerCase();
+  if (!/^(?:[a-z0-9]+|fc2[-_ ]?ppv)[-_ ]?\d+$/i.test(code)) return null;
+  return extractCode(code);
+}
+
 export function extractCode(input: string): string | null {
   const cleaned = input
     .replace(NOISE_DOMAINS, ' ')

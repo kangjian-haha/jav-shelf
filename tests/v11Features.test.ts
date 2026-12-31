@@ -90,11 +90,19 @@ describe('v1.1.0 features end-to-end APIs', () => {
           releaseDate: '2025-03-01',
           year: 2025,
           actors: ['石川澪'],
+          isLeaked: true,
           manualLocked: true,
         },
       });
       expect(editRes.statusCode).toBe(200);
       expect(editRes.json().manualLocked).toBe(true);
+      expect(editRes.json()).toMatchObject({ isLeaked: true, isUncensored: false });
+      const clearBadge = await srv.app.inject({
+        method: 'PATCH',
+        url: `/api/movies/${m1}`,
+        payload: { isLeaked: false },
+      });
+      expect(clearBadge.json()).toMatchObject({ isLeaked: false, isUncensored: false });
       expect(srv.repo.getPendingScrapeMovieIds(true)).not.toContain(m1);
 
       // 1b. Custom cover artwork upload (minimal valid PNG dataUrl > 128 bytes)

@@ -4,9 +4,9 @@ import chokidar, { type FSWatcher } from 'chokidar';
 import type { LibraryRepository, DriveRecord } from '../db/repository.js';
 import type { AppPaths } from '../utils/paths.js';
 import { sanitizeFilename } from '../utils/paths.js';
-import { parseVideoFilename } from './codeParser.js';
+import { movieCodeKey, parseVideoFilename } from './codeParser.js';
 import { checkDriveAvailability } from './driveDetector.js';
-import { findLocalArtwork, findLocalNfo } from './nfoParser.js';
+import { findLocalArtwork, findLocalNfo, indexLocalFiles, type LocalNfoMetadata, type LocalArtworkFiles } from './nfoParser.js';
 import { captureVideoThumbnail, probeVideoFile } from './ffprobe.js';
 
 export const VIDEO_EXTENSIONS = new Set([
@@ -95,8 +95,7 @@ export class LibraryScanner {
   }
 
   async scanAllOnlineDrives(): Promise<ScanProgress> {
-    await this.refreshAllDriveStatuses();
-    const drives = this.repo.listDrives().filter((d) => d.isOnline);
+    const drives = (await this.refreshAllDriveStatuses()).filter((d) => d.isOnline);
     for (const drive of drives) {
       await this.scanDrive(drive.id);
     }
@@ -150,29 +149,27 @@ export class LibraryScanner {
     };
 
     const newlyAddedForScrape: string[] = [];
-    const seenRelativePaths = new Set<string>();
 
     try {
-      const videoFiles = this.collectVideoFiles(rootPath);
-
-      for (const fullPath of videoFiles) {
+      const missing = this.repo.getScanIndex(drive.id);
+      for await (const { fullPath, stat, local } of this.videoFiles(rootPath, drive.preferLocalNfo)) {
         const relativePath = path.relative(rootPath, fullPath);
-        seenRelativePaths.add(relativePath);
+        const mtime = missing.get(relativePath);
+        missing.delete(relativePath);
         this.progress.scannedFiles++;
+        if (mtime !== undefined && Math.abs(mtime - stat.mtimeMs) < 1000) continue;
 
-        const result = await this.ingestSingleFile(drive, rootPath, fullPath, relativePath);
+        const result = await this.ingestSingleFile(drive, fullPath, relativePath, stat, local);
         if (result.addedMovieId) {
           this.progress.addedMovies++;
-          if (result.needsScrape) {
-            newlyAddedForScrape.push(result.addedMovieId);
-          }
+          if (result.needsScrape) newlyAddedForScrape.push(result.addedMovieId);
         } else if (result.updated) {
           this.progress.updatedFiles++;
         }
       }
 
-      // Prune files deleted from this online drive (never touches offline drives!)
-      this.progress.removedFiles = this.repo.pruneMissingDriveFiles(drive.id, seenRelativePaths);
+      // Prune only after a complete traversal and only paths indexed when the scan began.
+      this.progress.removedFiles = this.repo.pruneMissingDriveFiles(drive.id, [...missing.keys()]);
       this.repo.updateDrive(drive.id, {
         isOnline: true,
         lastScannedAt: new Date().toISOString(),
@@ -200,13 +197,14 @@ export class LibraryScanner {
 
   private async ingestSingleFile(
     drive: DriveRecord,
-    rootPath: string,
     fullPath: string,
     relativePath: string,
+    fileStat?: fs.Stats,
+    local?: ReturnType<typeof indexLocalFiles>,
   ): Promise<{ addedMovieId?: string; needsScrape?: boolean; updated?: boolean }> {
     let stat: fs.Stats;
     try {
-      stat = fs.statSync(fullPath);
+      stat = fileStat ?? await fs.promises.stat(fullPath);
     } catch {
       return {};
     }
@@ -233,21 +231,29 @@ export class LibraryScanner {
     let isNewMovie = false;
     let needsScrape = false;
 
-    const existingMovie = this.repo.findMovieByDriveAndCode(drive.id, parsed.code);
-    if (existingMovie) {
-      movieId = existingMovie.id;
-      if (parsed.isLtx || parsed.isUncensored) {
+    if (drive.preferLocalNfo && !local) {
+      local = indexLocalFiles(await fs.promises.readdir(path.dirname(fullPath), { withFileTypes: true }));
+    }
+    const nfo = local ? findLocalNfo(fullPath, parsed.hasRecognizedCode ? parsed.code : undefined, local) : null;
+    const nfoCode = nfo?.code && movieCodeKey(nfo.code);
+    const code = nfoCode || parsed.code;
+    const existingId = existingFile?.movieId ?? this.repo.findMovieForScan(drive.id, code, !!nfoCode || parsed.hasRecognizedCode);
+    if (existingId) {
+      movieId = existingId;
+      if (parsed.isLtx || parsed.isUncensored || parsed.hasSubtitle || parsed.is4k) {
         this.repo.updateMovieMetadata(movieId, {
           ...(parsed.isLtx ? { isLtx: true } : {}),
           ...(parsed.isUncensored ? { isUncensored: true } : {}),
+          ...(parsed.hasSubtitle ? { hasSubtitle: true } : {}),
+          ...(parsed.is4k ? { is4k: true } : {}),
         });
       }
     } else {
       isNewMovie = true;
       movieId = this.repo.createMovie({
-        code: parsed.code,
+        code,
         rawCode: parsed.code,
-        title: parsed.code,
+        title: code,
         driveId: drive.id,
         hasSubtitle: parsed.hasSubtitle,
         isUncensored: parsed.isUncensored,
@@ -278,8 +284,8 @@ export class LibraryScanner {
       audioCodec: mediaInfo?.audioCodec ?? null,
     });
 
-    if (isNewMovie && drive.preferLocalNfo) {
-      const imported = this.tryImportLocalMetadata(movieId, parsed.code, fullPath);
+    if (isNewMovie && local) {
+      const imported = this.tryImportLocalMetadata(movieId, code, nfo, findLocalArtwork(fullPath, local));
       if (imported) {
         needsScrape = false;
       }
@@ -309,9 +315,9 @@ export class LibraryScanner {
   /**
    * Copies existing local .nfo & artwork into JAV Shelf's own data folder (read-only on source!).
    */
-  private tryImportLocalMetadata(movieId: string, fallbackCode: string, videoFilePath: string): boolean {
-    const nfo = findLocalNfo(videoFilePath);
-    const artwork = findLocalArtwork(videoFilePath);
+  private tryImportLocalMetadata(
+    movieId: string, fallbackCode: string, nfo: LocalNfoMetadata | null, artwork: LocalArtworkFiles,
+  ): boolean {
     if (!nfo && !artwork.posterFile && !artwork.fanartFile) {
       return false;
     }
@@ -378,36 +384,32 @@ export class LibraryScanner {
     return Boolean(nfo && (posterRel || fanartRel));
   }
 
-  private collectVideoFiles(rootDir: string): string[] {
-    const results: string[] = [];
-    const stack: string[] = [rootDir];
-
-    while (stack.length > 0) {
+  private async *videoFiles(rootDir: string, preferLocalNfo: boolean) {
+    const stack = [rootDir];
+    while (stack.length) {
       const current = stack.pop()!;
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(current, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-
+      const entries = await fs.promises.readdir(current, { withFileTypes: true });
+      const videos: string[] = [];
       for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
-        const full = path.join(current, entry.name);
-        if (entry.isDirectory()) {
-          if (!IGNORED_DIR_NAMES.has(entry.name.toLowerCase())) {
-            stack.push(full);
-          }
-        } else if (entry.isFile()) {
-          const ext = path.extname(entry.name).toLowerCase();
-          if (VIDEO_EXTENSIONS.has(ext)) {
-            results.push(full);
-          }
+        if (entry.isDirectory() && !IGNORED_DIR_NAMES.has(entry.name.toLowerCase())) {
+          stack.push(path.join(current, entry.name));
+        } else if (entry.isFile() && VIDEO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+          videos.push(path.join(current, entry.name));
+        }
+      }
+
+      const local = preferLocalNfo && videos.length ? indexLocalFiles(entries) : undefined;
+      // Bound filesystem work in flight and yield to the Electron event loop between batches.
+      const batchSize = 32;
+      for (let i = 0; i < videos.length; i += batchSize) {
+        const batch = videos.slice(i, i + batchSize);
+        const stats = await Promise.all(batch.map((file) => fs.promises.stat(file)));
+        for (const [index, fullPath] of batch.entries()) {
+          yield { fullPath, stat: stats[index], local };
         }
       }
     }
-
-    return results;
   }
 
   ensureWatcher(driveId: string, rootPath: string): void {
@@ -428,7 +430,7 @@ export class LibraryScanner {
         const drive = this.repo.getDrive(driveId);
         if (!drive) return;
         const rel = path.relative(drive.rootPath, filePath);
-        const res = await this.ingestSingleFile(drive, drive.rootPath, filePath, rel);
+        const res = await this.ingestSingleFile(drive, filePath, rel);
         const settings = this.repo.getSettings();
         if (res.addedMovieId && res.needsScrape && settings.autoScrapeOnScan && this.onNewMovieIds) {
           this.onNewMovieIds([res.addedMovieId]);
