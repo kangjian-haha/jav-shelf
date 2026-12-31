@@ -1,245 +1,183 @@
 <p align="center">
-  <img src="build/icon.png" alt="JAV Shelf Logo" width="88" height="88" />
+  <img src="build/icon.png" alt="JAV Shelf" width="88" height="88" />
 </p>
 
 <h1 align="center">JAV Shelf</h1>
 
 <p align="center">
-  基于 Electron 的本地日系影片管理桌面应用（当前官方预构建仅提供 Windows x64）<br/>
-  严格只读原文件 · 多移动硬盘离线管理 · 智能联网刮削 · 演员资料库 · 外部播放器联动 · 手机局域网直连
+  把分散在电脑和移动硬盘上的影片整理成一个本地片库。<br/>
+  硬盘离线时也能查资料，接回硬盘后可以选择版本播放、转码或生成字幕。
 </p>
 
 <p align="center">
-  <a href="https://github.com/kangjian-haha/jav-shelf/releases/latest">
-    <img src="https://img.shields.io/github/v/release/kangjian-haha/jav-shelf?style=flat-square&label=Release" alt="Latest Release" />
-  </a>
-  <a href="https://github.com/kangjian-haha/jav-shelf/actions/workflows/build-windows.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/kangjian-haha/jav-shelf/build-windows.yml?style=flat-square&label=Windows%20Build" alt="Build Windows Installer" />
-  </a>
-  <img src="https://img.shields.io/badge/Releases-Windows%20x64-0078D4?style=flat-square" alt="Releases" />
-  <img src="https://img.shields.io/badge/Node.js-%E2%89%A522-339933?style=flat-square" alt="Node.js 22+" />
-  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
+  <a href="https://github.com/kangjian-haha/jav-shelf/releases"><img src="https://img.shields.io/github/v/release/kangjian-haha/jav-shelf?style=flat-square&amp;label=Release" alt="GitHub Release" /></a>
+  <a href="https://github.com/kangjian-haha/jav-shelf/actions/workflows/build-windows.yml"><img src="https://img.shields.io/github/actions/workflow/status/kangjian-haha/jav-shelf/build-windows.yml?style=flat-square&amp;label=Windows%20Build" alt="Windows 构建" /></a>
+  <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square" alt="Windows x64" />
+  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/kangjian-haha/jav-shelf/releases/latest"><b>前往下载最新版本 (.exe)</b></a>
-  ·
-  <a href="#核心特性">核心特性</a>
-  ·
-  <a href="#平台支持说明">平台支持说明</a>
-  ·
-  <a href="#安装与使用">安装与使用</a>
-  ·
-  <a href="#本地开发与打包">本地开发与打包</a>
+  <a href="https://github.com/kangjian-haha/jav-shelf/releases"><b>下载 Windows 版</b></a> ·
+  <a href="#安装与使用">快速入门</a> ·
+  <a href="#插件中心">插件清单</a> ·
+  <a href="#存储与迁移">存储与迁移</a> ·
+  <a href="#本地开发与打包">本地开发</a>
 </p>
 
----
+JAV Shelf 可以按番号识别影片、补全封面和资料、管理演员与收藏，并通过桌面播放器或局域网浏览器播放本地视频。**扫描只读取原文件**，不移动或重命名视频和字幕。转码、提取音轨和生成字幕会在你确认后创建新文件。
 
-## 简介
-
-**JAV Shelf** 是一款基于 **Electron + Fastify + React + `node:sqlite`** 构建的本地片库管理桌面应用。它以“零改动原文件、零 C++ 编译依赖、多盘离线可用”为设计原则，将分散在本地磁盘和多块移动硬盘中的影片整理成可搜索、可刮削、可局域网串流的私人海报墙。
-
-应用核心能力本身基于 Electron 跨平台运行，当前官方打包与 Release 发布仅针对 **Windows x64**，并针对 Windows 做了卷序列号重连、PotPlayer 联动与无边框标题栏等专项适配。
-
----
-
-## 核心特性
-
-### 1. 严格只读与多移动硬盘管理
-- **零改动原文件**：绝不移动、绝不重命名你的原始视频与字幕文件；所有封面、剧照、头像与 SQLite 数据库均保存在独立数据目录。
-- **卷序列号自动重连**：自动记录 Windows 卷标与卷序列号，移动硬盘插拔导致盘符变化时仍可自动重新关联。
-- **离线片库浏览**：拔掉硬盘后依然可以浏览海报墙、查看演员与影片详情、搜索筛选与编辑元数据。
-- **目录与去重工具**：内置文件夹浏览器与重复影片检测面板，方便排查重复收藏与整理多盘库存。
-
-### 2. 海报墙、主题与数据看板
-- **双层外观主题系统**：内置 6 种底色主题（`纯净曜黑`、`午夜深蓝`、`柔和石墨`、`暖棕暗室`、`深海蓝灰`、`极简浅白`）和 8 种强调色预设（同时支持自定义 HEX 色值）。
-- **精致交互体验**：自定义无边框标题栏、自定义下拉组件、流畅过渡动效与响应式海报墙。
-- **统计看板与随机挑片**：展示片库总量、容量与分布统计，支持“随机挑片”快速决定观看内容。
-
-### 3. 智能联网刮削与 JavDB 增强
-- **智能番号识别**：支持 `SSIS-001`、`FC2-PPV-xxxxxx`、多段 `CD1/CD2`、中字 `-C`、4K 等常见命名规则，同时兼容读取本地已有 `.nfo`。
-- **多源与代理支持**：支持 **JavBus**、**JavDB** 与自定义 JSON 数据源优先级配置，支持 HTTP / SOCKS5 代理、队列刮削、高清封面升级与 FFmpeg 自动截帧兜底。
-- **JavDB 专门增强**（v1.1.1）：
-  - 优先提取女优信息并解析 `.origin-title` 原标题，过滤 `#preview-video` 干扰链接，支持 FC2-PPV → FC2 查询回退。
-  - 自动识别 HTTP 200 登录跳转页面、地区/版权屏蔽与请求限流，减少无效重试。
-  - 支持镜像域名 Cookie 自动适配，并在刮削面板内置 **在线番号试爬** 工具。
-  - 支持直接输入 `/v/xxxx` 路径或完整详情页 URL（保留大小写）绕过搜索直爬。
-
-### 4. 演员资料库、手动编辑与油猴助手
-- **演员墙与资料抓取**：支持演员档案页，可从 JavBus / Wikipedia 抓取资料，内置 **Gfriends** 头像批量同步与多源头像选择器。
-- **演员与分类治理**：支持演员合并、片商/标签等分类合并，保持片库整洁。
-- **手动编辑与封面上传**：支持在详情页直接编辑影片元数据、上传本地封面或按新番号重新刮削。
-- **内置油猴脚本助手**：可在设置页一键生成并安装适配本地服务地址的 `jav-shelf-helper.user.js`（支持 Tampermonkey / Violentmonkey）。在 **JavBus / JavDB / MissAV / Jable** 浏览时自动标注已入库影片（含 4K/中字/硬盘信息）、一键隐藏已入库条目，并可在详情页直连本地 PotPlayer 播放或打开文件位置。
-
-### 5. 多端播放与手机局域网直连
-- **PC 端外部播放器**：默认一键调用 **PotPlayer**（自动检测路径），也可切换 MPV / VLC / 系统默认程序。
-- **内置网页播放器**：支持自动发现同目录外挂字幕（`.vtt` / `.srt` / `.ass` / `.ssa`）并转码加载、自动断点续播、`0.75x–2x` 倍速播放，以及长按右方向键（`→`）临时 `2x` 快进。
-- **手机局域网扫码观看**：内置 Fastify 流媒体服务与二维码弹窗；同 Wi-Fi 下手机扫码即可打开触屏版海报墙，支持 HTTP Range 拖拽播放、唤起手机外部播放器（VLC / nPlayer / Infuse）与可选 FFmpeg 实时转封装。
-- **系统托盘后台驻留**：关闭窗口时最小化到系统托盘，随时供手机与油猴脚本连接。
-
-### 6. 独立数据目录与便携模式
-- **自定义数据目录**：默认使用 `<userData>/library-data`（引导配置保存于 `<userData>/bootstrap.json`）；可在设置页自定义路径并安全执行 WAL checkpoint 数据迁移后重启生效。
-- **插件与模型存储目录**　桌面端打开「设置 → 存储与扫描」，可查看插件与配置、运行库、语音模型的占用。默认目录是 `<userData>/plugins`，单独保存在 `<userData>/plugins.location.json` 的路径设置不受片库目录切换影响。
-- **迁移资源**　选择新建或空白的专用文件夹，点击「迁移并切换目录」。复制并校验完成后立即生效，再清理原位置的已迁移文件。下载、处理视频或运行库正在使用时请等待任务结束。取消或校验失败时沿用原目录。「恢复默认」会把资源迁回默认位置。
-- **迁移范围**　包含插件安装记录、托管的 FFmpeg、Whisper 基础程序、CUDA / Vulkan 加速包和语音模型。原视频、已导出的文件、片库数据库、AI 密钥和外部关联程序保持原位。请使用始终可访问的本机目录。
-- **便携版自动发现**：绿色便携版会自动检测可执行文件同级的 `JAV-Shelf-Data` 目录，方便随盘携带。
-
----
-
-## 平台支持说明
-
-| 平台 | 预构建安装包 | 核心功能（海报墙 / 刮削 / 演员库 / 网页播放 / 局域网串流） | 备注 |
-| --- | --- | --- | --- |
-| **Windows x64** | 官方提供（`setup.exe` / `portable.exe`） | 完整支持 | 已专项适配卷序列号自动重连、PotPlayer 默认联动、自定义无边框标题栏 |
-| **macOS / Linux** | 暂未提供（需自行从源码运行或打包） | 基础支持 | 已包含文件定位/目录打开/系统默认播放的平台分支；磁盘 UUID 自动重连与自定义标题栏目前仅在 Windows 启用，默认外部播放器可改用 MPV / VLC / 系统默认程序 |
-
----
+本文介绍 `main` 分支的功能。使用已发布的安装包时，请同时查看对应版本的 [发行说明](https://github.com/kangjian-haha/jav-shelf/releases)。
 
 ## 安装与使用
 
-前往 [Releases 页面](https://github.com/kangjian-haha/jav-shelf/releases/latest) 下载 Windows x64 构建产物：
+### 平台支持说明
 
-| 文件 | 说明 |
+项目提供 Windows x64 构建。安装包自带桌面运行环境，浏览片库和调用本地播放器无需安装 Node.js、FFmpeg 或 AI 模型。macOS 和 Linux 暂无官方安装包，本文的桌面插件和运行库说明针对 Windows x64。
+
+| 在 Releases 中选择 | 适用场景 |
 | --- | --- |
-| `JAV-Shelf-<version>-x64-setup.exe` | 标准 Windows 安装包（支持自定义安装路径、桌面与开始菜单快捷方式） |
-| `JAV-Shelf-<version>-x64-portable.exe` | 绿色免安装便携版（自动识别同级 `JAV-Shelf-Data` 数据目录） |
+| `JAV-Shelf-<version>-x64-setup.exe` | 常规安装，可选择安装目录并创建快捷方式 |
+| `JAV-Shelf-<version>-x64-portable.exe` | 免安装运行，可使用程序同级的 `JAV-Shelf-Data` 存放片库数据 |
 
-> **提示**：安装包目前未做商业代码签名，若 Windows SmartScreen 弹出提示，点击“更多信息 → 仍要运行”即可。
+### 建立第一个片库
 
-### 刮削实用建议（JavDB）
-1. 在设置中配置可用的 HTTP / SOCKS5 代理节点（建议使用干净 IP）。
-2. 在桌面端点击一次 **登录 JavDB**，可有效避免访客 `/search` 接口约 5–6 次后的频率限制。
-3. 批量刮削时建议将请求间隔设置为 `2000–3000 ms`。
-4. 若个别番号通过搜索无法命中，可在“在线番号试爬”或重刮弹窗中直接粘贴完整详情页链接（例如 `/v/GZQpGJ`）进行直爬。
+1. **选择目录。** 在「硬盘管理」点击「选择目录」，选中视频所在文件夹，填写便于辨认的硬盘别名。可以添加多个目录。
+2. **确定资料来源。** 如果已有 `.nfo` 和封面，可勾选优先导入。默认会自动联网刮削需要补全资料的新影片。如想先离线整理，请在扫描前到「设置 → 存储与扫描」关闭「扫描发现新影片后自动开始刮削」，并保存设置。
+3. **添加并扫描。** 点击「添加并扫描」，在「全部影片」查看结果。勾选自动监听后，软件会收录目录中新出现的影片。也可对单个目录点「立即扫描」，或点「扫描全部在线硬盘」。
+4. **选择文件播放。** 打开影片详情，在「播放文件」中选中所需版本。播放、打开文件位置和插件处理使用同一个选择。
 
----
+> 扫描默认跳过小于 5 MiB 的视频。新增文件没有出现时，请先检查文件大小、目录是否在线以及筛选条件。
 
-## 插件中心与视频转换
+### 同一番号有多个文件
 
-桌面端的「系统设置」分为「主程序」和「插件设置」。可以按分类浏览，也可以搜索 PotPlayer、代理、Whisper 等关键词。普通设置的修改可以跨分类保留，完成后点「保存设置」。外观即时生效，AI 服务单独保存。
-
-「插件设置」只显示已安装、已启用且兼容的插件。点击插件卡片上的设置图标，或在插件主页打开设置，可以直接进入对应分类。FFmpeg 视频工具可设置新任务的默认处理方式和保存位置，单次任务仍可覆盖。
-
-官方目录提供 FFmpeg 视频工具、AI 字幕和 AI 翻译。视频预览、文件去重和资源管理仍在[规划中](https://github.com/kangjian-haha/jav-shelf-plugins/blob/main/ROADMAP.md)。
-
-Windows x64 桌面端默认不安装插件。在「插件中心 → 发现插件」中安装官方插件，或点击「导入插件」选择本地 JSON 包。「我的插件」显示已安装的插件、来源和版本，支持单独启用、停用或卸载。详见 [插件规范](./docs/PLUGIN_SPEC.md)。
-
-在「设置 → 播放与媒体 → FFmpeg 运行库」统一管理 FFmpeg 和 FFprobe。扫描、封面截帧、网页兼容播放、视频工具和 AI 字幕共用通过检测的同一对程序。AI 翻译和直接调用外部播放器无需配置此运行库。未就绪时可在插件页点击「前往配置」，完成后点「返回插件」继续处理原先选中的文件。
-
-- **自动选择**　优先使用已启用的应用托管版本或已关联的程序。没有安装记录时检测系统 PATH。可以选择「下载并安装」「导入离线 ZIP」或「关联本机程序」。关联时选择 `ffmpeg.exe`，同目录应有 `ffprobe.exe`。
-- **高级设置**　保留旧版自定义路径。允许为两个程序分别填写完整路径，只填一个时在同目录查找另一个。点击「验证并应用」后同时生效，验证失败保留原配置。「恢复自动选择」会清除自定义路径，重新检测原有运行库。
-
-- 在影片详情的「播放文件」中选中要处理的版本，点击标题栏右侧的「插件」。核对菜单顶部的当前文件，选择「FFmpeg 视频工具」进入插件主页。没有可用插件时隐藏入口，所选文件离线时按钮置灰。确认参数后点击「加入队列」才会开始处理。
-- 如需批量处理本地视频，在「我的插件」中点击「打开插件」，或在「任务队列」中点击「添加任务」。
-- H.264 / H.265 转码默认保留原始分辨率和帧率。分辨率上限可选 4K UHD（3840×2160，竖屏自动交换宽高）、1080p、720p、480p，低分辨率视频不会被放大。固定帧率可选 15、23.976、24、25、29.97、30、48、50、59.94、60 或 120 fps，通过丢帧或重复帧转换。
-- H.265 默认选用 MP4，使用 `hvc1` 标记、8 位 HEVC Main、AAC-LC 立体声（有音轨时）和快速起播。iPhone 播放能力取决于机型，较旧机型建议选 1080p、30 fps。仍可手动切换到 MKV。硬件编码需要匹配的显卡、驱动和编码器。
-- 支持仅转封装、提取第一条音轨或第一条内嵌文字字幕。转码和转封装保留首条视频及可用的首条音轨。默认将每个结果保存到对应原视频所在目录，也可为整批任务另选目录。已存在的文件不会被覆盖。任务完成后可点「打开位置」。开启自动监听的片库目录会按原规则收录符合扫描条件的视频。
-- 添加任务后自动切换到「任务队列」。队列逐个执行，支持取消。关闭窗口到托盘后任务继续，完全退出会停止任务并清除本次队列记录。
-- 插件包存放在「插件与模型存储目录」的 `installed` 子目录下。卸载插件会移除包和入口，保留共用运行库、原片和导出结果。在「播放与媒体」中可单独移除托管程序或解除关联。解除关联不会删除用户的程序。
-
-[插件目录快照](./electron/catalog-v1.json)和[运行库清单](./electron/plugins.json)分别维护。未打包的桌面端可与同级的 `jav-shelf-plugins` 仓库联调。安装版通过「检查更新」读取该仓库的公开目录，按 SHA-256 校验官方插件包及 [FFmpeg-Builds 发布的 ZIP](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases)。局域网浏览器不提供本机插件操作权限。
-
-### AI 翻译
-
-1. 在「设置 → AI 服务」选择 DeepSeek、OpenAI 兼容服务或本机 Ollama。填写 API 地址和密钥，测试连接获取模型，也可手动填写模型 ID。点击「保存 AI 服务」。翻译需要支持 Chat Completions 和 JSON 对象输出的模型，具体见 [DeepSeek JSON 输出](https://api-docs.deepseek.com/guides/json_mode/)和 [Ollama 兼容接口](https://docs.ollama.com/api/openai-compatibility)。
-2. 安装「AI 翻译」后，在影片详情点击「翻译资料」，选择是否包含简介，确认发送后预览并编辑译文，再点击「保存译文」。可在「全部影片 → 批量操作」批量翻译，跳过已有译文。中文标题可搜索，在「设置 → 插件设置 → AI 翻译」中选择原文、中文优先或双语显示。
-3. 已有 UTF-8 SRT 字幕可在「AI 翻译」主页直接选择，导出简体中文或双语 SRT。程序按编号写回译文，保留原时间轴，原始文件和既有译文不会因卸载插件而删除。
-
-密钥通过 Electron [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密保存在当前 Windows 用户的桌面应用数据目录中。不会经局域网设置接口返回。请保护自己的系统账户，同一账户下的其他应用仍可能访问数据。在线翻译会将所选文本发送给指定服务商，可能产生费用。请勿在聊天、日志或代码仓库中粘贴密钥。
-
-### 本地 AI 字幕
-
-1. 安装并启用「AI 字幕」，配置共享 FFmpeg 和 FFprobe。在「设置 → 插件设置 → AI 字幕」或插件主页的「管理模型」中下载模型。停用或卸载后保留本地模型。如需释放空间，请在卸载前移除模型。首次下载包含 [whisper.cpp Windows x64](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.3) 和 [Silero 人声检测](https://huggingface.co/ggml-org/whisper-vad)。[模型文件](https://huggingface.co/ggerganov/whisper.cpp)和程序按固定版本及 SHA-256 校验。
-2. 点击「播放文件 → 插件 → AI 字幕」，选择计算设备、模型和原声语言。可以先试生成前 3 分钟，再查看任务耗时和实际识别设备。仅原文试生成且视频超过 3 分钟时，队列按样本耗时估算全片时长。
-3. 原文字幕全程本地生成，无需 API Key。默认保存在视频旁，例如 `IPX-127-LTX.ja.srt`。自动识别语言时使用 `.original.srt`，试生成会额外加 `.preview`。可在外部播放器中手动选择，新版内置播放器按最长文件名匹配同番号的不同副本。
-4. 同时安装「AI 翻译」并配置好服务后，可联动生成 `.zh-CN.srt` 或 `.bilingual.srt`。翻译只发送字幕文本，保留原文字幕。若翻译失败，可在「AI 翻译」中选择该原文重试。任务支持取消，遇到同名文件请另选目录。
-
-#### Whisper 计算设备
-
-在「设置 → 插件设置 → AI 字幕」保存默认设备，或在任务页单独选择。自动模式按 **CUDA → Vulkan → CPU** 的顺序选择已安装且检测可用的设备。GPU 运行库按需下载安装，共用已有模型和基础人声检测组件。移除加速运行库不会删除模型或字幕。
-
-| 计算设备 | 适用环境 | Windows x64 运行程序 |
-| --- | --- | --- |
-| NVIDIA CUDA | 具有兼容驱动的 NVIDIA 显卡，首次启动可能较慢 | [whisper.cpp 1.8.3 官方 CUDA 12.4 构建](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.3)，约 439 MiB |
-| Vulkan | 支持 Vulkan 的显卡。安装模型后检测设备，优先使用独立显卡 | [Mark-Ohler 的社区构建](https://github.com/Mark-Ohler/whisper-vulkan-windows/releases/tag/whisper-vulkan-v1.9.5)，约 14.6 MiB，使用 [whisper.cpp 1.9.5 源码及公开构建流程](https://github.com/Mark-Ohler/whisper-vulkan-windows/blob/aad43b203c99c383cda6b6739934b3690737dd97/.github/workflows/build.yml) |
-| CPU | 无需 GPU 加速包，首次下载模型时安装 | whisper.cpp 1.8.3 基础程序 |
-
-所有包按固定大小和 SHA-256 校验。实际识别必须与所选后端一致，显存不足、驱动异常或未启用预期的 GPU 时会提示错误。人声检测可独立使用 CPU。显存达到 6 GiB 的 GPU 可先试 Large V3 Turbo，显存较小或无法读取时可先试 Q5 量化版。CPU 用户可先试 Small 或 Base。推荐只供试用，下载大小并非运行时内存需求。
-
----
-
-## 项目结构
+假设两个目录中分别有以下文件。
 
 ```text
-jav-shelf/
-├── electron/               # Electron 主进程、托盘、JavDB 登录 Cookie 与 Preload
-├── server/                 # Fastify 本地 API 与局域网流媒体服务
-│   ├── db/                 # node:sqlite 数据库与 Repository 层
-│   ├── player/             # 外部播放器检测与唤起 (PotPlayer / MPV / VLC)
-│   ├── routes/             # API 路由与视频流 / 字幕路由
-│   ├── scanner/            # 盘符/卷序列号识别、文件扫描、番号解析、NFO 与 FFprobe
-│   ├── scraper/            # JavBus / JavDB / 自定义 JSON 刮削、演员资料与 Gfriends 头像
-│   └── utils/              # 路径与引导配置、字幕转换、封面升级、油猴脚本生成
-├── web/                    # React 19 + TypeScript + Vite 前端（桌面与手机自适应）
-│   └── src/
-│       ├── api/            # 前端 API 客户端
-│       ├── components/     # 海报墙、详情页、播放器、演员库、刮削队列、设置面板等
-│       ├── styles/         # 设计令牌与组件样式
-│       └── themes/         # 6 种底色主题与 8 种强调色预设
-├── tests/                  # Vitest 自动化测试（爬虫、解析、字幕、合并、API 等）
-├── build/                  # 应用图标资源
-└── .github/workflows/      # GitHub Actions Windows 自动打包与 Release 发布
+E:\收藏\SSNI-497-C.mp4
+F:\修复版\www.98T.la@SSNI-497_restored.mp4
 ```
 
----
+识别为同一番号后，「全部影片」显示一张 `SSNI-497` 卡片。详情页分别列出文件名、目录、大小和在线状态，每个文件保留自己的续播进度。可以切换版本，无需改名或合并原视频。
+
+硬盘拔出后仍可搜索片库、查看封面和编辑资料。接回硬盘后可点「检测插拔」。Windows 下软件会尝试根据卷信息重新关联变化的盘符。如果你已经手动把文件搬到新目录，可在「硬盘管理」使用「迁移目录」核对相对路径并更新索引。
+
+## 核心特性
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 挑选影片 | 「首页」提供随机放映室、最近收藏的演员和最近入库影片。「全部影片」可按番号、片名、演员、年份、标签、硬盘及观看状态等筛选。 |
+| 管理演员和分类 | 在「演员墙」收藏演员、查看出演作品、合并重复档案或同步 Gfriends 头像。可按片商浏览，在「分类管理」整理分类。 |
+| 补全资料 | 在「设置 → 刮削与数据源」配置 JavBus、JavDB 或自定义 JSON 数据源，调整顺序、请求间隔及 HTTP / SOCKS5 代理。到「刮削队列」查看进度或单独试爬。 |
+| 修正识别结果 | 在影片详情点击「编辑资料」修改番号、标题、演员、封面及版本角标。可锁定手工资料，避免自动批量刮削覆盖。 |
+| 查找重复收藏 | 「硬盘管理 → 重复影片核查」按番号和分段归组，方便对照不同目录的副本。内容完全相同与否仍需核实。 |
+| 查看统计 | 「数据概览」展示影片数量、容量和分布。 |
+| 从浏览器联动 | 在「设置 → 浏览器联动」生成适用于 Tampermonkey / Violentmonkey 的脚本。在支持的网站查看入库标记、隐藏已入库条目、打开本地文件位置或剪藏页面资料。 |
+| 调整界面 | 在「设置 → 外观与布局」切换 6 种背景、8 种强调色或自定义颜色。设置页支持搜索分类、关键词和已启用的插件。 |
+
+### 桌面和手机播放
+
+- **桌面端**在「设置 → 播放与媒体」选择 PotPlayer、MPV、VLC 或系统默认程序。可自动检测常见播放器路径。也可以在详情页选择「网页内预览」。
+- **网页播放器**支持断点续播、倍速和同目录的 `.srt`、`.vtt`、`.ass`、`.ssa` 外挂字幕。长按右方向键可临时以 2 倍速播放。
+- **手机端**与电脑接入同一局域网后，点击「手机扫码观看」。浏览器无法直接播放时，可尝试手机端 VLC、nPlayer、Infuse 或 FFmpeg 兼容播放。影片所在硬盘和电脑都要保持在线。
+
+局域网服务默认开启，默认端口为 `9821`。请仅在可信网络中使用。可在「设置 → 局域网」关闭访问或修改端口，保存后重启软件。关闭桌面窗口会保留托盘服务，完全退出后手机无法继续连接。
+
+## 插件中心
+
+**已有 3 个官方插件，另有 3 个插件处于规划阶段。** 桌面端默认不预装插件。打开「插件中心 → 发现插件」，按需安装。已有本地 JSON 插件包时也可以选择「导入插件」。
+
+| 已提供 | 适合的任务 | 需要准备 |
+| --- | --- | --- |
+| [FFmpeg 视频工具](https://github.com/kangjian-haha/jav-shelf-plugins#ffmpeg-视频工具) | 转码、压缩、转换封装格式、提取音频或已有的内嵌文字字幕 | FFmpeg 和 FFprobe |
+| [AI 字幕](https://github.com/kangjian-haha/jav-shelf-plugins#ai-字幕) | 识别视频对白，生成带时间轴的原文 SRT | FFmpeg 和 FFprobe、一个本地 Whisper 模型。只生成原文无需 API Key |
+| [AI 翻译](https://github.com/kangjian-haha/jav-shelf-plugins#ai-翻译) | 翻译标题、简介或已有的 UTF-8 SRT，输出简体中文或双语字幕 | 已配置的翻译服务和模型。可独立使用，无需 FFmpeg |
+
+### 规划中，尚未实现
+
+以下插件目前无法安装，尚未确定发布时间。详细设想见[插件路线图](https://github.com/kangjian-haha/jav-shelf-plugins/blob/main/ROADMAP.md)。
+
+| 插件 | 计划提供的功能 | 当前可以做什么 |
+| --- | --- | --- |
+| 视频预览 | 从指定版本的多个时间点截图，生成拼图或短预览片段 | 网页内播放视频，缺少封面时可自动截帧 |
+| 文件去重 | 跨目录比较文件内容，列出完全相同的副本、位置和可释放空间 | 按番号和分段核查重复收藏 |
+| 资源管理 | 按番号、演员或年份预览目录与命名规则，提示重名冲突，导出整理后的副本 | 浏览目录、更新已搬迁文件的索引位置 |
+
+### 选择插件和输入文件
+
+- 处理片库里的视频时，在详情页选中版本，点击「播放文件 → 插件」。菜单顶部会显示当前文件。没有可用动作时隐藏入口，选中的文件离线时入口置灰。
+- 处理片库外的文件时，在「我的插件」中打开对应工具，也可从「任务队列 → 添加任务」进入。确认参数后再提交。
+- 在「我的插件」更新、停用或卸载。停用后保留安装记录，卸载后移除插件包和入口。已有译文、导出文件、共享运行库和语音模型会保留。若要释放模型空间，请在卸载 AI 字幕前移除模型。
+- 「设置 → 插件设置」只列出已启用且兼容的插件。可以从插件卡片的设置图标直接进入。桌面插件管理和任务提交仅在桌面客户端提供。
+
+### FFmpeg 运行库
+
+在「设置 → 播放与媒体 → FFmpeg 运行库」一次配置 `ffmpeg.exe` 和 `ffprobe.exe`。扫描、封面截帧、网页兼容播放、视频工具和 AI 字幕共用这对程序。**单独使用 AI 字幕无需再安装 FFmpeg 视频工具插件。**
+
+可选「下载并安装」「导入离线 ZIP」或「关联本机程序」。关联时选择 `ffmpeg.exe`，同目录需有 `ffprobe.exe`。两个程序分开放置时，在「高级设置」分别填入完整路径并点击「验证并应用」。自定义路径优先，恢复自动选择后使用原有的托管或关联程序。没有安装记录时会检测系统 PATH。
+
+### 从视频生成中文字幕
+
+1. 在「发现插件」安装 **AI 字幕** 和 **AI 翻译**，并先配置好 FFmpeg 运行库。在「设置 → AI 服务」配置 DeepSeek、OpenAI 兼容服务或本机 Ollama，选择支持 JSON 输出的模型，点击「保存 AI 服务」。
+2. 在「设置 → 插件设置 → AI 字幕」下载 Whisper 模型。CPU 可直接使用基础程序，CUDA 和 Vulkan 运行库可选。建议先用「试生成 3 分钟」检查效果和速度。
+3. 从影片详情选择具体版本，打开 AI 字幕，选择原声语言和字幕输出，确认后加入队列。默认在视频旁生成字幕，原文始终保留。
+4. 例如选择 `IPX-127-LTX.mp4`、日语和简体中文输出，会得到 `IPX-127-LTX.ja.srt` 与 `IPX-127-LTX.zh-CN.srt`。外部播放器未自动加载时，可手动选择对应的 SRT。
+
+已有原文字幕时，直接在「AI 翻译」中选择 SRT 即可。翻译影片资料时，在详情页点「翻译资料」，预览、编辑后保存。也可在「全部影片 → 批量操作」批量翻译，跳过已有译文的影片。原文和译文分开保存，支持中文标题搜索。
+
+更多转码参数、硬件选择、字幕文件名及插件开发方法见 [JAV Shelf 插件仓库](https://github.com/kangjian-haha/jav-shelf-plugins)。
+
+## 存储与迁移
+
+「设置 → 存储与扫描」分别管理两类数据。下表中的 `<userData>` 指 Electron 桌面端的用户数据目录。可用页面上的「打开当前目录」或「打开目录」查看实际位置。
+
+| 数据 | 默认位置 | 切换行为 |
+| --- | --- | --- |
+| 片库数据库、封面、剧照和头像 | `<userData>/library-data` | 可勾选迁移现有数据。应用后桌面端重启，路径记录在 `bootstrap.json` |
+| 插件、托管运行库、语音模型和 GPU 加速包 | `<userData>/plugins` | 选择新建或空白的专用目录，点击「迁移并切换目录」。复制、校验后切换并清理旧副本，立即生效。路径记录在 `plugins.location.json` |
+
+迁移前请等下载和处理任务结束。插件资源迁移可取消，也可恢复默认目录。影片、已导出的文件、AI 服务密钥和手动关联的外部程序留在原位置。便携版在未指定自定义片库目录时会优先使用程序旁已有的 `JAV-Shelf-Data`。
+
+### 文件和隐私
+
+- 联网刮削会向所选数据源请求资料。请遵守数据源的访问规则。未找到资料时，可在「刮削队列 → 在线番号试爬」输入番号或 JavDB 详情链接排查。
+- 本地语音识别无需上传音视频。使用在线翻译时，确认后会将所选文本发送给服务商，可能产生费用。API Key 在本机通过 Electron [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密保存。请勿把密钥、登录 Cookie 或个人片库路径贴到公开 Issue。
+- 导出文件默认放在源文件旁，也可另选目录。遇到同名文件会停止并提示。若不希望转码副本被自动收录，请输出到监听范围之外。
 
 ## 本地开发与打包
 
-环境要求：**Node.js 22+**（直接使用内置 `node:sqlite`，无需额外编译 C++ 模块）。
+使用支持 `node:sqlite` 的 Node.js 22 维护版本或 Node.js 24，以及 npm。从准备存放项目的目录开始，进入仓库根目录后安装依赖并启动桌面端。
 
-```bash
-# 1. 在项目根目录安装依赖
-npm install
-
-# 2. 开发模式（并发启动后端与 Vite 前端热更新）
-npm run dev
-
-# 3. 启动 Electron 桌面开发模式
+```powershell
+git clone https://github.com/kangjian-haha/jav-shelf.git
+cd jav-shelf
+npm ci
 npm run dev:electron
-
-# 4. 类型检查与自动化测试
-npm run typecheck
-npm test
-
-# 5. 构建全端产物（web / server / electron）
-npm run build
-
-# 6. 打包 Windows x64 安装包与便携版
-npm run dist:win
 ```
 
-打包产物位于 `release/` 目录下：
-- `JAV-Shelf-<version>-x64-setup.exe`
-- `JAV-Shelf-<version>-x64-portable.exe`
+仅开发网页和后端时，可单独运行 `npm run dev`。Vite 默认使用 `5173`，将 API 和媒体请求代理至 `127.0.0.1:9821`。调试插件安装、运行库、字幕或密钥管理时请使用 Electron。
 
-### 通过 GitHub Actions 自动打包
-仓库内置 [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml)，支持两种触发方式：
-- 推送 `v*` 标签（如 `git tag v1.1.1 && git push origin v1.1.1`）：自动执行类型检查、测试、打包并发布 GitHub Release。
-- 在 GitHub **Actions** 页面手动触发 `Build Windows Installer`（仅生成构建 Artifact，不发布 Release）。
+| 命令 | 用途 |
+| --- | --- |
+| `npm run typecheck` | 检查前端、服务端和 Electron 的 TypeScript 类型 |
+| `npm test` | 运行 Vitest 测试 |
+| `npm run build` | 构建网页、服务端和桌面主进程 |
+| `npm run start:server` | 构建后单独启动 Fastify 服务 |
+| `npm run dist:win` | 将 Windows x64 安装包和便携版输出到 `release/` |
 
----
+[Windows 构建工作流](./.github/workflows/build-windows.yml)支持手动生成构建产物。推送匹配 `v*` 的标签会触发构建并发布 GitHub Release。
 
-## 技术栈
+### 项目结构
 
-- **桌面壳**：Electron 35 + electron-builder 26
-- **后端服务**：Node.js 22 (`node:sqlite`) + Fastify 5 + Cheerio + Chokidar + Undici
-- **前端界面**：React 19 + TypeScript 5.8 + Vite 6 + Motion + Lucide React
-- **测试工具**：Vitest 3
+| 目录 | 主要内容 |
+| --- | --- |
+| [electron](./electron) | 桌面窗口、托盘、插件注册与安装、AI 服务、模型和任务执行 |
+| [server](./server) | Fastify API、SQLite、扫描、刮削、外部播放器和媒体串流 |
+| [web/src](./web/src) | React 界面、组件、主题和样式 |
+| [shared](./shared) | 主进程和前端共用的接口类型 |
+| [tests](./tests) | 片库、播放、插件和 AI 功能测试 |
 
----
+开发插件请阅读[插件规范](./docs/PLUGIN_SPEC.md)和[插件仓库的联调说明](https://github.com/kangjian-haha/jav-shelf-plugins#本地联调)。[FFmpeg 插件改造说明](./docs/FFMPEG_PLUGIN_MIGRATION.md)记录了旧版运行库的迁移规则。
 
 ## 说明与许可
 
-- 本项目仅用于管理用户**本地已有**的视频文件元数据与播放体验，不提供、不存储、不分发任何视频或版权内容。
-- 在线刮削功能仅在用户主动触发时访问对应公开网页，请遵守目标站点规则并控制请求频率。
-- 本项目基于 [MIT License](package.json) 开源。
+JAV Shelf 管理用户已有的本地影片，不提供影片下载或分发服务。主程序采用 [MIT 许可](./package.json)。外部播放器、运行库和模型各自适用其发布者的许可。
