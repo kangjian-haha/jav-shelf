@@ -618,7 +618,7 @@ export class ScrapeQueue {
   }
 
   private async tryThumbnailFallback(movieId: string): Promise<boolean> {
-    const settings = this.repo.getSettings();
+    const settings = this.repo.getMediaSettings();
     if (!settings.autoThumbnailFallback) return false;
 
     const movie = this.repo.getMovie(movieId);

@@ -21,10 +21,11 @@ import {
   Tag as TagIcon,
   Tv,
   User,
+  Video,
   X,
 } from 'lucide-react';
 import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl } from '../api/client';
-import type { MovieSummary } from '../types';
+import type { MovieFileRecord, MovieSummary } from '../types';
 import { InlineVideoPlayer } from './InlineVideoPlayer';
 import { MovieEditModal } from './MovieEditModal';
 import { PosterImage } from './PosterImage';
@@ -40,6 +41,7 @@ export interface OriginRect {
 
 interface MovieDetailProps {
   movie: MovieSummary;
+  onConvert?: (file: MovieFileRecord) => void;
   originRect?: OriginRect | null;
   initialOpenWebPlayer?: boolean;
   onClose: () => void;
@@ -52,6 +54,7 @@ interface MovieDetailProps {
 
 export function MovieDetail({
   movie,
+  onConvert,
   originRect,
   initialOpenWebPlayer = false,
   onClose,
@@ -493,7 +496,7 @@ export function MovieDetail({
                       <Play size={16} fill="currentColor" />
                       用 PotPlayer 播放
                     </button>
-                    <div className="detail-actions-row">
+                    <div className={`detail-actions-row${onConvert ? ' has-video-tools' : ''}`}>
                       <button
                         className="btn btn-secondary btn-sm"
                         disabled={!driveOnline}
@@ -510,6 +513,12 @@ export function MovieDetail({
                         <FolderOpen size={14} />
                         打开文件位置
                       </button>
+                      {onConvert && (
+                        <button className="btn btn-secondary btn-sm" disabled={!activeFile || !driveOnline}
+                          onClick={() => onConvert(activeFile)}>
+                          <Video size={14} /> 视频工具
+                        </button>
+                      )}
                     </div>
                   </>
                 ) : (

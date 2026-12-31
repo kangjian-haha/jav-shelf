@@ -222,7 +222,7 @@ export class LibraryScanner {
     const ext = path.extname(fileName).toLowerCase();
     const parentDirName = path.dirname(relativePath) === '.' ? '' : path.basename(path.dirname(fullPath));
     const parsed = parseVideoFilename(fileName, parentDirName);
-    const settings = this.repo.getSettings();
+    const settings = this.repo.getMediaSettings();
 
     // Probe media streams if ffprobe is installed
     const mediaInfo = await probeVideoFile(fullPath, settings.ffprobePath);

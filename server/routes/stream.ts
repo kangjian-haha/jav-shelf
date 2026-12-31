@@ -133,7 +133,7 @@ export function registerStreamAndMediaRoutes(
         return reply.code(503).send({ error: '视频所在硬盘当前离线' });
       }
 
-      const settings = repo.getSettings();
+      const settings = repo.getMediaSettings();
       const startSec = Number.parseFloat(request.query.start || '0') || 0;
       const forceTranscode = request.query.transcode === '1';
 

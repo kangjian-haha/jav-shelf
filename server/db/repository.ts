@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { MediaTools } from '../../shared/plugins';
 import { DEFAULT_SETTINGS, type AppSettings } from './database.js';
 import { movieCodeKey, parseVideoFilename } from '../scanner/codeParser.js';
 import {
@@ -278,6 +279,8 @@ const preferredDriveSql = `SELECT f.drive_id FROM movie_files f JOIN drives d ON
   WHERE f.movie_id = movies.id ORDER BY d.is_online DESC, f.part_number, f.file_name, f.id LIMIT 1`;
 
 export class LibraryRepository {
+  pluginTools?: MediaTools;
+
   constructor(private readonly db: DatabaseSync) {
     this.mergeExistingCopies();
   }
@@ -308,6 +311,15 @@ export class LibraryRepository {
       }
     }
     return merged as unknown as AppSettings;
+  }
+
+  getMediaSettings(): AppSettings {
+    const settings = this.getSettings();
+    if (this.pluginTools) {
+      if (settings.ffmpegPath === DEFAULT_SETTINGS.ffmpegPath) settings.ffmpegPath = this.pluginTools.ffmpegPath;
+      if (settings.ffprobePath === DEFAULT_SETTINGS.ffprobePath) settings.ffprobePath = this.pluginTools.ffprobePath;
+    }
+    return settings;
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {

@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   List,
   Moon,
+  Puzzle,
   QrCode,
   RefreshCw,
   Search,
@@ -43,7 +44,7 @@ import {
   type ThemeConfig,
   type ThemeTransitionOrigin,
 } from './themes/themes';
-import type { DriveRecord, LibraryStats, MovieSummary, ScanProgress, TagRecord } from './types';
+import type { DriveRecord, LibraryStats, MovieFileRecord, MovieSummary, ScanProgress, TagRecord } from './types';
 import { AppLogo } from './components/AppLogo';
 import { TitleBar } from './components/TitleBar';
 import { MovieCard } from './components/MovieCard';
@@ -61,8 +62,10 @@ import { StudiosPanel } from './components/StudiosPanel';
 import { StudioDetail } from './components/StudioDetail';
 import { DashboardPanel } from './components/DashboardPanel';
 import { HomePanel } from './components/HomePanel';
+import { PluginCenterPanel, VideoToolsDialog } from './components/PluginCenterPanel';
+import type { PluginState } from '../../shared/plugins';
 
-type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'studios' | 'taxonomy' | 'drives' | 'scraper' | 'settings';
+type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'studios' | 'taxonomy' | 'drives' | 'scraper' | 'plugins' | 'settings';
 type ViewMode = 'poster' | 'landscape' | 'list' | 'folder';
 
 const DEFAULT_SIDEBAR_MENU_ORDER: ActiveTab[] = [
@@ -74,6 +77,7 @@ const DEFAULT_SIDEBAR_MENU_ORDER: ActiveTab[] = [
   'dashboard',
   'scraper',
   'drives',
+  'plugins',
   'settings',
 ];
 
@@ -91,7 +95,9 @@ function normalizeSidebarMenuOrder(raw: unknown): ActiveTab[] {
     }
   }
   for (const fallback of DEFAULT_SIDEBAR_MENU_ORDER) {
-    if (!out.includes(fallback)) out.push(fallback);
+    if (out.includes(fallback)) continue;
+    if (fallback === 'plugins' && out.includes('settings')) out.splice(out.indexOf('settings'), 0, fallback);
+    else out.push(fallback);
   }
   return out;
 }
@@ -187,12 +193,27 @@ export function App() {
     originRect?: OriginRect | null;
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [toolsEnabled, setToolsEnabled] = useState(false);
+  const [jobCount, setJobCount] = useState(0);
+  const [convertFile, setConvertFile] = useState<MovieFileRecord | 'local' | null>(null);
   const themeConfigRef = useRef<ThemeConfig>(themeConfig);
   themeConfigRef.current = themeConfig;
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
   }, []);
+
+  useEffect(() => {
+    const bridge = window.javShelfDesktop?.plugins;
+    if (!bridge) return;
+    const sync = (state: PluginState) => {
+      setToolsEnabled(Boolean(state.installed?.enabled));
+      setJobCount(state.jobs.filter((j) => j.status === 'queued' || j.status === 'running').length);
+    };
+    const unsubscribe = bridge.subscribe(sync);
+    bridge.state().then(sync).catch((error) => notify(error.message));
+    return unsubscribe;
+  }, [notify]);
 
   const openMovieWithRect = useCallback((movie: MovieSummary, rect?: DOMRect) => {
     const originRect: OriginRect | null = rect
@@ -681,6 +702,13 @@ export function App() {
                 badge: pendingCount > 0 ? pendingCount : undefined,
                 active: tab === 'scraper',
                 onSelect: () => setTab('scraper'),
+              },
+              plugins: {
+                label: '插件中心',
+                icon: <Puzzle size={17} />,
+                badge: jobCount || undefined,
+                active: tab === 'plugins',
+                onSelect: () => setTab('plugins'),
               },
               settings: {
                 label: '设置',
@@ -1451,6 +1479,10 @@ export function App() {
             />
           )}
 
+          {tab === 'plugins' && (
+            <PluginCenterPanel onConvert={() => setConvertFile('local')} onNotify={notify} />
+          )}
+
           {tab === 'settings' && (
             <SettingsPanel
               themeConfig={themeConfig}
@@ -1503,6 +1535,7 @@ export function App() {
             movie={activeMovie.movie}
             originRect={activeMovie.originRect}
             initialOpenWebPlayer={activeMovie.openWebPlayer}
+            onConvert={toolsEnabled ? setConvertFile : undefined}
             onClose={() => setActiveMovie(null)}
             onUpdated={handleMovieUpdated}
             onFilterActor={(actor) => {
@@ -1525,6 +1558,17 @@ export function App() {
 
       {showLanModal && <LanConnectModal onClose={() => setShowLanModal(false)} onNotify={notify} />}
 
+      {convertFile && (
+        <VideoToolsDialog
+          file={convertFile === 'local' ? undefined : convertFile}
+          onClose={() => setConvertFile(null)}
+          onQueued={() => {
+            setConvertFile(null);
+            setActiveMovie(null);
+            setTab('plugins');
+          }}
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
       </div>
     </div>

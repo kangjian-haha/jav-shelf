@@ -453,6 +453,7 @@ declare global {
   interface Window {
     javShelfDesktop?: {
       isElectron: boolean;
+      plugins: import('../../../shared/plugins').PluginBridge;
       pickFolder: () => Promise<string | null>;
       pickExecutable: () => Promise<string | null>;
       relaunchApp: () => Promise<void>;
