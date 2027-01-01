@@ -60,6 +60,7 @@ export interface ProviderInfo extends ServiceChoice {
 }
 
 export type WhisperXVariant = 'cuda' | 'cpu';
+export type WhisperXMirror = 'mirror' | 'official';
 
 export interface WhisperXInfo {
   available: boolean;
@@ -70,6 +71,7 @@ export interface WhisperXInfo {
   customPath: string;
   viaPython: boolean;
   cacheDir: string;
+  cachedBytes?: number;
   error?: string;
 }
 
@@ -163,6 +165,18 @@ export interface PluginStorageInfo {
   totalBytes: number;
 }
 
+export interface PluginOperation {
+  label: string;
+  progress: number | null;
+  moving?: boolean;
+  detail?: string;
+  speedBps?: number | null;
+  downloadedBytes?: number;
+  totalBytes?: number | null;
+  stalled?: boolean;
+  logs?: string[];
+}
+
 export interface PluginState {
   ai?: AiInfo;
   catalog: PluginListing[];
@@ -182,7 +196,7 @@ export interface PluginState {
     enabled: boolean;
     ffmpegPath: string;
   } | null;
-  operation: { label: string; progress: number | null; moving?: boolean } | null;
+  operation: PluginOperation | null;
   jobs: VideoJob[];
 }
 
@@ -200,8 +214,8 @@ export type PluginAction =
   | { type: 'deleteProvider'; provider: ProviderId }
   | { type: 'downloadModel' | 'removeModel'; model: string }
   | { type: 'setWhisperXPath'; path: string | null }
-  | { type: 'pickWhisperXPath' | 'detectWhisperX' | 'removeWhisperX' }
-  | { type: 'installWhisperX'; variant: WhisperXVariant }
+  | { type: 'pickWhisperXPath' | 'detectWhisperX' | 'removeWhisperX' | 'clearWhisperXCache' }
+  | { type: 'installWhisperX'; variant: WhisperXVariant; mirror?: WhisperXMirror }
   | { type: 'saveTranslation'; movieId: string; translation: Translation }
   | { type: 'subtitles'; speech?: SpeechOptions; fileId?: string; inputPaths?: string[]; output: SubtitleOutput; service?: ServiceChoice; besideSource: boolean; outputDir?: string };
 

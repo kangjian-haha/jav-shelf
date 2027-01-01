@@ -3,14 +3,134 @@ import { createHash } from 'node:crypto';
 import fs, { promises as files } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { SpeechOptions, WhisperXInfo, WhisperXVariant } from '../shared/plugins';
+import type {
+  PluginOperation,
+  SpeechOptions,
+  WhisperXInfo,
+  WhisperXMirror,
+  WhisperXVariant,
+} from '../shared/plugins';
 
 const run = promisify(execFile);
 
 export const WHISPERX_JA_ALIGN_MODEL = 'jonatasgrosman/wav2vec2-large-xlsr-53-japanese';
 const UV_RELEASE_BASE = 'https://github.com/astral-sh/uv/releases/latest/download';
-const PYTORCH_CUDA_INDEX = 'https://download.pytorch.org/whl/cu124';
-const PYTORCH_CPU_INDEX = 'https://download.pytorch.org/whl/cpu';
+export const PYTORCH_OFFICIAL_CUDA_INDEX = 'https://download.pytorch.org/whl/cu124';
+export const PYTORCH_OFFICIAL_CPU_INDEX = 'https://download.pytorch.org/whl/cpu';
+export const PYTORCH_MIRROR_CUDA_INDEX = 'https://mirrors.aliyun.com/pytorch-wheels/cu124/';
+export const PYTORCH_MIRROR_CPU_INDEX = 'https://mirrors.aliyun.com/pytorch-wheels/cpu/';
+export const PYPI_MIRROR_INDEX = 'https://pypi.tuna.tsinghua.edu.cn/simple';
+
+const STALL_THRESHOLD_MS = 20_000;
+const MAX_LOG_LINES = 30;
+
+export type WhisperXProgressExtra = Partial<Omit<PluginOperation, 'label' | 'progress' | 'moving'>>;
+
+export interface WhisperXIndexConfig {
+  torchIndex: string | null;
+  pypiIndex: string | null;
+  sourceLabel: string;
+}
+
+export function resolveWhisperXIndexes(
+  variant: WhisperXVariant,
+  mirror: WhisperXMirror = 'mirror',
+  platform: NodeJS.Platform = process.platform,
+): WhisperXIndexConfig {
+  if (mirror === 'mirror') {
+    return {
+      torchIndex:
+        variant === 'cuda'
+          ? PYTORCH_MIRROR_CUDA_INDEX
+          : platform === 'darwin'
+            ? null
+            : PYTORCH_MIRROR_CPU_INDEX,
+      pypiIndex: PYPI_MIRROR_INDEX,
+      sourceLabel: '国内镜像（阿里云 + 清华源）',
+    };
+  }
+  return {
+    torchIndex:
+      variant === 'cuda'
+        ? PYTORCH_OFFICIAL_CUDA_INDEX
+        : platform === 'darwin'
+          ? null
+          : PYTORCH_OFFICIAL_CPU_INDEX,
+    pypiIndex: null,
+    sourceLabel: '官方源（PyTorch / PyPI）',
+  };
+}
+
+export interface ParsedUvLine {
+  cleanLine: string;
+  stepDetail?: string;
+}
+
+export function parseUvOutputLine(rawLine: string): ParsedUvLine | null {
+  const cleanLine = rawLine
+    // Strip ANSI CSI / OSC escape sequences
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b\][^\u0007]*\u0007/g, '')
+    .trim();
+  if (!cleanLine) return null;
+  // Skip pure spinner / progress bar glyph noise
+  if (/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏━─=\-\s|>]+$/.test(cleanLine)) return null;
+
+  let stepDetail: string | undefined;
+  let m: RegExpExecArray | null;
+  if ((m = /^Downloading\s+([^\s(]+)/i.exec(cleanLine))) {
+    stepDetail = `正在下载 ${m[1]}`;
+  } else if ((m = /^Downloaded\s+([^\s(]+)/i.exec(cleanLine))) {
+    stepDetail = `已下载 ${m[1]}`;
+  } else if ((m = /^Prepared\s+(\d+)\s+packages?/i.exec(cleanLine))) {
+    stepDetail = `已准备 ${m[1]} 个依赖包`;
+  } else if ((m = /^Installed\s+(\d+)\s+packages?/i.exec(cleanLine))) {
+    stepDetail = `已安装 ${m[1]} 个依赖包`;
+  } else if ((m = /^Resolved\s+(\d+)\s+packages?/i.exec(cleanLine))) {
+    stepDetail = `已解析 ${m[1]} 个依赖包`;
+  } else if ((m = /^Building\s+([^\s(]+)/i.exec(cleanLine))) {
+    stepDetail = `正在构建 ${m[1]}`;
+  } else if ((m = /^Installed\s+Python\s+(\S+)/i.exec(cleanLine))) {
+    stepDetail = `已安装独立 Python ${m[1]}`;
+  } else if ((m = /^Using\s+CPython\s+(\S+)/i.exec(cleanLine))) {
+    stepDetail = `使用 Python ${m[1]}`;
+  } else if ((m = /^Audited\s+(\d+)\s+packages?/i.exec(cleanLine))) {
+    stepDetail = `已校验 ${m[1]} 个依赖包`;
+  }
+  return { cleanLine, stepDetail };
+}
+
+export function dirSizeBytes(dir: string): number {
+  let total = 0;
+  try {
+    if (!fs.existsSync(dir)) return 0;
+    const stack = [dir];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(full);
+        } else if (entry.isFile()) {
+          try {
+            total += fs.statSync(full).size;
+          } catch {
+            // File may be transient/renamed by uv while downloading
+          }
+        }
+      }
+    }
+  } catch {
+    return 0;
+  }
+  return total;
+}
 
 export interface UvAssetSpec {
   archiveName: string;
@@ -228,6 +348,10 @@ export class WhisperXRuntime {
     return path.join(path.dirname(this.getCacheDir()), 'whisperx-runtime');
   }
 
+  private getUvCacheDir(): string {
+    return path.join(this.getRuntimeDir(), 'uv-cache');
+  }
+
   private getManagedVenvDir(): string {
     return path.join(this.getRuntimeDir(), 'venv');
   }
@@ -300,6 +424,7 @@ export class WhisperXRuntime {
       managed: managedInstalled,
       variant: this.cached.variant ?? meta?.variant,
       cacheDir: this.getCacheDir(),
+      cachedBytes: dirSizeBytes(this.getUvCacheDir()),
     };
   }
 
@@ -451,19 +576,105 @@ export class WhisperXRuntime {
   async install(
     variant: WhisperXVariant,
     signal: AbortSignal,
-    progress: (label: string, percent: number | null) => void,
+    progress: (label: string, percent: number | null, extra?: WhisperXProgressExtra) => void,
     request: (url: string, signal: AbortSignal) => Promise<Response>,
     proxyUrl = '',
+    mirror: WhisperXMirror = 'mirror',
   ): Promise<WhisperXInfo> {
     if (variant === 'cuda' && process.platform === 'darwin') {
       throw new Error('macOS 不支持 NVIDIA CUDA，请选择 CPU 版本安装');
     }
     const asset = uvReleaseAsset();
+    const indexes = resolveWhisperXIndexes(variant, mirror);
+    const connLabel = proxyUrl ? `代理 ${proxyUrl}` : '直连';
+    const netContext = `${indexes.sourceLabel} · ${connLabel}`;
+
     const runtimeDir = this.getRuntimeDir();
     const uvPath = path.join(runtimeDir, asset.binaryName);
     const pythonDir = path.join(runtimeDir, 'python');
-    const uvCacheDir = path.join(runtimeDir, 'uv-cache');
+    const uvCacheDir = this.getUvCacheDir();
     const venvDir = this.getManagedVenvDir();
+
+    const logs: string[] = [];
+    let lastStepDetail = '';
+    const appendLogLine = (line: string) => {
+      if (logs[logs.length - 1] === line) return;
+      logs.push(line);
+      if (logs.length > MAX_LOG_LINES) logs.splice(0, logs.length - MAX_LOG_LINES);
+    };
+    const pushOutputChunk = (chunk: string) => {
+      for (const raw of chunk.split(/[\r\n]+/)) {
+        const parsed = parseUvOutputLine(raw);
+        if (!parsed) continue;
+        appendLogLine(parsed.cleanLine);
+        if (parsed.stepDetail) lastStepDetail = parsed.stepDetail;
+      }
+    };
+    const formatDetail = () => (lastStepDetail ? `${lastStepDetail} · ${netContext}` : netContext);
+
+    const runWithDownloadMonitor = async (opts: {
+      label: string;
+      basePct: number;
+      maxPct: number;
+      estimatedBytes: number;
+      watchDirs: string[];
+      work: (onOutput: (chunk: string) => void) => Promise<void>;
+    }) => {
+      const sampleDirs = () => opts.watchDirs.reduce((sum, d) => sum + dirSizeBytes(d), 0);
+      let prevBytes = sampleDirs();
+      let prevTime = Date.now();
+      let lastGrowthAt = prevTime;
+      let speedBps = 0;
+      let currentPct = opts.basePct;
+      let lastEmitAt = 0;
+
+      const emit = (stalled: boolean, downloadedBytes: number) => {
+        progress(opts.label, currentPct, {
+          detail: formatDetail(),
+          speedBps,
+          downloadedBytes,
+          totalBytes: opts.estimatedBytes,
+          stalled,
+          logs: [...logs],
+        });
+        lastEmitAt = Date.now();
+      };
+
+      emit(false, prevBytes);
+
+      const timer = setInterval(() => {
+        const now = Date.now();
+        const curBytes = sampleDirs();
+        const dtSec = Math.max(0.2, (now - prevTime) / 1000);
+        const delta = Math.max(0, curBytes - prevBytes);
+        speedBps = Math.round(delta / dtSec);
+        if (delta > 0) {
+          lastGrowthAt = now;
+        }
+        prevBytes = curBytes;
+        prevTime = now;
+        const ratio = Math.min(0.96, curBytes / opts.estimatedBytes);
+        currentPct = Math.max(
+          currentPct,
+          Math.min(opts.maxPct - 1, opts.basePct + Math.floor(ratio * (opts.maxPct - opts.basePct))),
+        );
+        const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
+        emit(stalled, curBytes);
+      }, 1000);
+
+      try {
+        await opts.work(chunk => {
+          pushOutputChunk(chunk);
+          const now = Date.now();
+          if (now - lastEmitAt >= 350) {
+            const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
+            emit(stalled, prevBytes);
+          }
+        });
+      } finally {
+        clearInterval(timer);
+      }
+    };
 
     await files.mkdir(runtimeDir, { recursive: true });
     const stage = await files.mkdtemp(path.join(runtimeDir, '.install-'));
@@ -471,7 +682,8 @@ export class WhisperXRuntime {
     try {
       // 1. Ensure managed uv binary
       if (!fs.existsSync(uvPath)) {
-        progress('下载运行环境管理工具 uv', 2);
+        appendLogLine(`开始下载运行环境管理工具 uv（${connLabel}）`);
+        progress('下载运行环境管理工具 uv', 2, { detail: netContext, logs: [...logs] });
         const shaResp = await request(asset.sha256Url, AbortSignal.any([signal, AbortSignal.timeout(60000)]));
         if (!shaResp.ok) throw new Error(`读取 uv 校验信息失败（HTTP ${shaResp.status}）`);
         const shaText = (await shaResp.text()).trim();
@@ -485,6 +697,8 @@ export class WhisperXRuntime {
         const hash = createHash('sha256');
         const handle = await files.open(archivePath, 'wx');
         let received = 0;
+        let lastTickBytes = 0;
+        let lastTickAt = Date.now();
         try {
           const reader = resp.body.getReader();
           while (true) {
@@ -493,9 +707,22 @@ export class WhisperXRuntime {
             received += value.length;
             hash.update(value);
             await handle.writeFile(value);
-            if (contentLength > 0) {
-              const pct = 2 + Math.min(12, Math.floor((received / contentLength) * 12));
-              progress('下载运行环境管理工具 uv', pct);
+            const now = Date.now();
+            if (now - lastTickAt >= 400 || (contentLength > 0 && received >= contentLength)) {
+              const dtSec = Math.max(0.1, (now - lastTickAt) / 1000);
+              const speedBps = Math.round((received - lastTickBytes) / dtSec);
+              lastTickBytes = received;
+              lastTickAt = now;
+              const pct = contentLength > 0
+                ? 2 + Math.min(12, Math.floor((received / contentLength) * 12))
+                : 8;
+              progress('下载运行环境管理工具 uv', pct, {
+                detail: netContext,
+                speedBps,
+                downloadedBytes: received,
+                totalBytes: contentLength || null,
+                logs: [...logs],
+              });
             }
           }
         } finally {
@@ -504,7 +731,8 @@ export class WhisperXRuntime {
         if (hash.digest('hex') !== expectedSha) {
           throw new Error('uv 安装包 SHA-256 校验失败');
         }
-        progress('解压 uv', 15);
+        appendLogLine('uv 校验通过，正在解压');
+        progress('解压 uv', 15, { detail: netContext, logs: [...logs] });
         const extractDir = path.join(stage, 'uv-extract');
         await files.mkdir(extractDir, { recursive: true });
         await runCommand(tarBinary(), ['-xf', archivePath, '-C', extractDir], { signal });
@@ -523,48 +751,79 @@ export class WhisperXRuntime {
         UV_PYTHON_INSTALL_DIR: pythonDir,
         UV_PYTHON_PREFERENCE: 'only-managed',
         UV_CACHE_DIR: uvCacheDir,
+        UV_NATIVE_TLS: 'true',
         ...(proxyUrl
           ? { HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, ALL_PROXY: proxyUrl }
           : {}),
       };
 
       // 2. Install isolated portable Python 3.11
-      progress('下载独立 Python 3.11 运行时', 20);
-      await runCommand(uvPath, ['python', 'install', '3.11'], { cwd: runtimeDir, env: uvEnv, signal });
+      lastStepDetail = '';
+      appendLogLine(`安装独立 Python 3.11（${netContext}）`);
+      await runWithDownloadMonitor({
+        label: '下载独立 Python 3.11 运行时',
+        basePct: 20,
+        maxPct: 32,
+        estimatedBytes: 45 * 1024 * 1024,
+        watchDirs: [pythonDir, uvCacheDir],
+        work: onOutput =>
+          runCommand(uvPath, ['python', 'install', '3.11'], { cwd: runtimeDir, env: uvEnv, signal }, onOutput),
+      });
 
       // 3. Create isolated venv
-      progress('创建 WhisperX 隔离环境', 32);
-      await runCommand(uvPath, ['venv', venvDir, '--python', '3.11', '--clear'], { cwd: runtimeDir, env: uvEnv, signal });
+      lastStepDetail = '正在初始化虚拟环境';
+      progress('创建 WhisperX 隔离环境', 34, { detail: formatDetail(), logs: [...logs] });
+      await runCommand(
+        uvPath,
+        ['venv', venvDir, '--python', '3.11', '--clear'],
+        { cwd: runtimeDir, env: uvEnv, signal },
+        pushOutputChunk,
+      );
 
       // 4. Install PyTorch + WhisperX
       const venvPython = this.getManagedPythonPath();
-      const torchIndex = variant === 'cuda'
-        ? PYTORCH_CUDA_INDEX
-        : process.platform === 'darwin'
-          ? null
-          : PYTORCH_CPU_INDEX;
 
-      if (torchIndex) {
-        progress(
-          variant === 'cuda' ? '安装 PyTorch CUDA 加速库（体积较大，请耐心等待）' : '安装 PyTorch CPU 运行库',
-          42,
-        );
-        await runCommand(
-          uvPath,
-          ['pip', 'install', '--python', venvPython, 'torch', 'torchaudio', '--index-url', torchIndex],
-          { cwd: runtimeDir, env: uvEnv, signal },
-        );
+      if (indexes.torchIndex) {
+        lastStepDetail = variant === 'cuda' ? '正在解析 PyTorch CUDA 依赖' : '正在解析 PyTorch CPU 依赖';
+        appendLogLine(`PyTorch 索引源：${indexes.torchIndex}`);
+        const torchArgs = [
+          'pip', 'install', '--python', venvPython, 'torch', 'torchaudio',
+          '--index-url', indexes.torchIndex,
+          ...(indexes.pypiIndex
+            ? ['--extra-index-url', indexes.pypiIndex, '--index-strategy', 'unsafe-best-match']
+            : []),
+        ];
+        await runWithDownloadMonitor({
+          label: variant === 'cuda' ? '下载并安装 PyTorch CUDA 加速库' : '下载并安装 PyTorch CPU 运行库',
+          basePct: 42,
+          maxPct: 72,
+          estimatedBytes: variant === 'cuda' ? Math.round(2.6 * 1024 ** 3) : 350 * 1024 ** 2,
+          watchDirs: [uvCacheDir],
+          work: onOutput => runCommand(uvPath, torchArgs, { cwd: runtimeDir, env: uvEnv, signal }, onOutput),
+        });
       }
 
-      progress('安装 WhisperX 及对齐依赖', 72);
+      lastStepDetail = '正在解析 WhisperX 及对齐依赖';
+      appendLogLine(`WhisperX 索引源：${indexes.pypiIndex ?? 'PyPI 官方源'}`);
       const wxInstallArgs = [
         'pip', 'install', '--python', venvPython, 'whisperx',
-        ...(torchIndex ? ['--extra-index-url', torchIndex, '--index-strategy', 'unsafe-best-match'] : []),
+        ...(indexes.pypiIndex ? ['--index-url', indexes.pypiIndex] : []),
+        ...(indexes.torchIndex
+          ? ['--extra-index-url', indexes.torchIndex, '--index-strategy', 'unsafe-best-match']
+          : []),
       ];
-      await runCommand(uvPath, wxInstallArgs, { cwd: runtimeDir, env: uvEnv, signal });
+      await runWithDownloadMonitor({
+        label: '安装 WhisperX 及对齐依赖',
+        basePct: 72,
+        maxPct: 94,
+        estimatedBytes: 450 * 1024 ** 2,
+        watchDirs: [uvCacheDir, venvDir],
+        work: onOutput => runCommand(uvPath, wxInstallArgs, { cwd: runtimeDir, env: uvEnv, signal }, onOutput),
+      });
 
       // 5. Verify installed executable
-      progress('验证 WhisperX 运行环境', 94);
+      lastStepDetail = '正在校验 whisperx 可执行文件';
+      progress('验证 WhisperX 运行环境', 95, { detail: formatDetail(), logs: [...logs] });
       const managedExe = this.getManagedWhisperXPath();
       await this.verifier(managedExe, false);
 
@@ -575,8 +834,9 @@ export class WhisperXRuntime {
       };
       await files.writeFile(this.getManagedMetaPath(), JSON.stringify(meta, null, 2), 'utf8');
 
-      // Clear temporary uv package cache to save 1-2GB disk space
-      progress('清理临时安装包缓存', 98);
+      // Clear temporary uv package cache to save 1-2GB disk space after full success
+      lastStepDetail = '释放临时安装包缓存';
+      progress('清理临时安装包缓存', 98, { detail: formatDetail(), logs: [...logs] });
       await files.rm(uvCacheDir, { recursive: true, force: true }).catch(() => {});
 
       // Switch away from any previous custom path so managed runtime takes effect immediately
@@ -591,16 +851,22 @@ export class WhisperXRuntime {
         viaPython: false,
         cacheDir: this.getCacheDir(),
       };
-      progress('WhisperX 安装完成', 100);
+      progress('WhisperX 安装完成', 100, { detail: netContext, logs: [...logs] });
       return this.info();
     } catch (err) {
-      // Remove partial venv so we never leave a broken managed installation
+      // Remove partial venv so we never leave a broken managed installation,
+      // while intentionally keeping uv-cache so retries can resume without re-downloading.
       await files.rm(venvDir, { recursive: true, force: true }).catch(() => {});
       await files.rm(this.getManagedMetaPath(), { force: true }).catch(() => {});
       throw err;
     } finally {
       await files.rm(stage, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  async clearCache(): Promise<WhisperXInfo> {
+    await files.rm(this.getUvCacheDir(), { recursive: true, force: true });
+    return this.info();
   }
 
   async uninstall(): Promise<WhisperXInfo> {

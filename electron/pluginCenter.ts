@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import fs, { promises as files } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { ActiveRuntime, MediaTools, RuntimePackage, PluginState, VideoOptions } from '../shared/plugins';
+import type { ActiveRuntime, MediaTools, PluginOperation, RuntimePackage, PluginState, VideoOptions } from '../shared/plugins';
+
+export type OperationProgressExtra = Partial<Omit<PluginOperation, 'label' | 'progress' | 'moving'>>;
 import { PluginRegistry, readCatalog, type InstallConfirmation } from './pluginRegistry';
 import bundled from './plugins.json';
 import { VideoQueue } from './videoQueue';
@@ -152,8 +154,8 @@ export class PluginCenter {
     };
   }
 
-  private progress(label: string, progress: number | null = null) {
-    this.operation = { label, progress, moving: this.operation?.moving };
+  private progress(label: string, progress: number | null = null, extra?: OperationProgressExtra) {
+    this.operation = { label, progress, moving: this.operation?.moving, ...(extra ?? {}) };
     this.notify();
   }
 
@@ -246,11 +248,14 @@ export class PluginCenter {
 
   async runSubtitleOperation(
     label: string,
-    work: (signal: AbortSignal, progress: (text: string, percent: number | null) => void) => Promise<void>,
+    work: (
+      signal: AbortSignal,
+      progress: (text: string, percent: number | null, extra?: OperationProgressExtra) => void,
+    ) => Promise<void>,
   ) {
     this.authorizeAi('ai.subtitle');
     this.requireIdle('javshelf.subtitle');
-    await this.manage(label, signal => work(signal, (text, percent) => this.progress(text, percent)));
+    await this.manage(label, signal => work(signal, (text, percent, extra) => this.progress(text, percent, extra)));
   }
 
   async installPlugin(input: { id: string } | { file: string }, confirm: InstallConfirmation) {

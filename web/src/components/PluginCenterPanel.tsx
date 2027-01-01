@@ -7,6 +7,7 @@ import type { InstalledPlugin, PluginIdentity, PluginAction, PluginState, VideoJ
 import { formatBytes } from '../api/client';
 import type { MovieFileRecord } from '../types';
 import { AiPluginPanel } from './AiPluginPanel';
+import { OperationProgress } from './OperationProgress';
 import { exportDefaults, modeLabels } from './PluginSettings';
 import { CustomSelect } from './CustomSelect';
 import { useConfirm } from './ConfirmDialog';
@@ -122,15 +123,7 @@ export function PluginCenterPanel({ view, onView, onSettings, onNotify }: Plugin
   const feedback = (
     <>
       {operation && (
-        <div className="plugin-operation" role="status">
-          <div className="plugin-row">
-            <span>{operation.label} {operation.progress !== null && `${operation.progress}%`}</span>
-            {operation.progress !== null && (
-              <button className="btn btn-ghost btn-sm" onClick={() => void run({ type: 'cancelInstall' })}>{operation.moving ? '取消迁移' : '取消下载'}</button>
-            )}
-          </div>
-          <progress max="100" value={operation.progress ?? undefined} />
-        </div>
+        <OperationProgress operation={operation} onCancel={() => void run({ type: 'cancelInstall' })} />
       )}
       {error && <div role="alert" className="plugin-error">{error}</div>}
     </>

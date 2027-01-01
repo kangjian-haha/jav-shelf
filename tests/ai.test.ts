@@ -7,11 +7,17 @@ import { parseSilenceIntervals, parseSrt, refineSubtitleTimeline, subtitleJob } 
 import { SpeechModels } from '../electron/speechModels.js';
 import { PluginRegistry } from '../electron/pluginRegistry.js';
 import {
+  PYPI_MIRROR_INDEX,
+  PYTORCH_MIRROR_CUDA_INDEX,
+  PYTORCH_OFFICIAL_CUDA_INDEX,
   WHISPERX_JA_ALIGN_MODEL,
   WhisperXRuntime,
   buildWhisperXArgs,
+  dirSizeBytes,
   isPythonExecutable,
+  parseUvOutputLine,
   parseWhisperXProgress,
+  resolveWhisperXIndexes,
   uvReleaseAsset,
 } from '../electron/whisperx.js';
 
@@ -360,5 +366,45 @@ describe('subtitle output', () => {
     const afterUninstall = await wx.uninstall();
     expect(afterUninstall.managed).toBe(false);
     expect(fs.existsSync(runtimeDir)).toBe(false);
+  });
+
+  it('resolves domestic mirror vs official indexes, parses uv progress lines, and tracks/clears uv cache', async () => {
+    const mirrorCuda = resolveWhisperXIndexes('cuda', 'mirror', 'win32');
+    expect(mirrorCuda.torchIndex).toBe(PYTORCH_MIRROR_CUDA_INDEX);
+    expect(mirrorCuda.pypiIndex).toBe(PYPI_MIRROR_INDEX);
+
+    const officialCuda = resolveWhisperXIndexes('cuda', 'official', 'win32');
+    expect(officialCuda.torchIndex).toBe(PYTORCH_OFFICIAL_CUDA_INDEX);
+    expect(officialCuda.pypiIndex).toBeNull();
+
+    const macCpu = resolveWhisperXIndexes('cpu', 'mirror', 'darwin');
+    expect(macCpu.torchIndex).toBeNull();
+    expect(macCpu.pypiIndex).toBe(PYPI_MIRROR_INDEX);
+
+    expect(parseUvOutputLine('\x1b[32mDownloading torch (2.5GiB)\x1b[0m')).toEqual({
+      cleanLine: 'Downloading torch (2.5GiB)',
+      stepDetail: '正在下载 torch',
+    });
+    expect(parseUvOutputLine('Prepared 18 packages in 4.2s')).toEqual({
+      cleanLine: 'Prepared 18 packages in 4.2s',
+      stepDetail: '已准备 18 个依赖包',
+    });
+    expect(parseUvOutputLine('Installed 42 packages in 1.1s')).toEqual({
+      cleanLine: 'Installed 42 packages in 1.1s',
+      stepDetail: '已安装 42 个依赖包',
+    });
+    expect(parseUvOutputLine('   ⠋ ━━━   ')).toBeNull();
+
+    const cacheDir = path.join(root, 'speech', 'whisperx-cache');
+    const uvCacheDir = path.join(root, 'speech', 'whisperx-runtime', 'uv-cache');
+    fs.mkdirSync(path.join(uvCacheDir, 'wheels'), { recursive: true });
+    fs.writeFileSync(path.join(uvCacheDir, 'wheels', 'torch.whl'), Buffer.alloc(4096));
+    expect(dirSizeBytes(uvCacheDir)).toBe(4096);
+
+    const wx = new WhisperXRuntime(root, () => cacheDir, async () => {});
+    expect(wx.info().cachedBytes).toBe(4096);
+    const cleared = await wx.clearCache();
+    expect(cleared.cachedBytes).toBe(0);
+    expect(fs.existsSync(uvCacheDir)).toBe(false);
   });
 });

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Check, Clapperboard, Download, FolderOpen, Languages, Mic, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
-import type { InstalledPlugin, PluginAction, PluginState, VideoOptions } from '../../../shared/plugins';
+import { Check, Clapperboard, Download, FolderOpen, Globe, Languages, Mic, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import type { InstalledPlugin, PluginAction, PluginState, VideoOptions, WhisperXMirror } from '../../../shared/plugins';
 import { formatBytes } from '../api/client';
 import { CustomSelect } from './CustomSelect';
 import { aiError } from './AiSettings';
 import { useConfirm } from './ConfirmDialog';
+import { OperationProgress } from './OperationProgress';
 import { SpeechDevicePicker, useSpeechDevice } from './SpeechDevicePicker';
+
+const WX_MIRROR_STORAGE_KEY = 'shelf.javshelf.subtitle.whisperx.mirror';
 
 export const modeLabels: Record<VideoOptions['mode'], string> = {
   h264: 'H.264 转码', hevc: 'H.265 转码', copy: '仅转封装', audio: '提取音频 · M4A', subtitle: '提取字幕 · SRT',
@@ -80,6 +83,9 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
   const ai = state.ai!;
   const wx = ai.whisperx;
   const [wxDraft, setWxDraft] = useState(() => wx?.customPath || '');
+  const [wxMirror, setWxMirror] = useState<WhisperXMirror>(() => (
+    localStorage.getItem(WX_MIRROR_STORAGE_KEY) === 'official' ? 'official' : 'mirror'
+  ));
   const [wxBusy, setWxBusy] = useState(false);
   useEffect(() => {
     setWxDraft(wx?.customPath || '');
@@ -98,8 +104,19 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
     }
   };
 
+  const handleMirrorChange = (next: WhisperXMirror) => {
+    setWxMirror(next);
+    localStorage.setItem(WX_MIRROR_STORAGE_KEY, next);
+  };
+
   return (
     <>
+      {state.operation && (
+        <section className="panel-card">
+          <OperationProgress operation={state.operation} onCancel={() => run({ type: 'cancelInstall' })} />
+        </section>
+      )}
+
       <section className="panel-card ai-stack">
         <div className="plugin-row">
           <h3 className="plugin-title"><Sparkles size={16} /> WhisperX 精准对齐引擎（可选）</h3>
@@ -115,6 +132,20 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
           使用 faster-whisper + wav2vec2 逐词强制对齐，彻底解决语音结束后字幕滞留屏幕的问题。支持一键托管安装（内置独立 Python 3.11，无需用户配置环境，不污染系统），也可手动指定本机已有环境。
         </p>
 
+        <div className="plugin-row wx-mirror-row">
+          <span className="plugin-title"><Globe size={15} /> 下载源</span>
+          <CustomSelect<WhisperXMirror>
+            value={wxMirror}
+            disabled={busy || wxBusy}
+            menuMinWidth={300}
+            onChange={handleMirrorChange}
+            options={[
+              { value: 'mirror', label: '国内镜像（阿里云 + 清华源）', tag: '直连推荐' },
+              { value: 'official', label: '官方源（PyTorch / PyPI）', tag: '代理 / 海外' },
+            ]}
+          />
+        </div>
+
         <div className="plugin-row ai-hardware">
           <div>
             <strong>
@@ -125,7 +156,7 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
             <p className="ai-note">
               {wx?.managed
                 ? '运行环境隔离在插件存储目录内，自动复用软件代理设置。'
-                : 'CUDA 版约 2.5–3 GB（推荐 NVIDIA 显卡），CPU 版约 1 GB。安装过程可随时取消。'}
+                : 'CUDA 版约 2.5–3 GB（推荐 NVIDIA 显卡），CPU 版约 1 GB。安装过程可随时取消，已下载缓存会自动保留。'}
             </p>
           </div>
           <div className="plugin-actions">
@@ -136,7 +167,7 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
                   className="btn btn-secondary btn-sm"
                   disabled={busy || wxBusy}
                   onClick={() => void runWxAction(
-                    { type: 'installWhisperX', variant: wx.variant === 'cuda' ? 'cpu' : 'cuda' },
+                    { type: 'installWhisperX', variant: wx.variant === 'cuda' ? 'cpu' : 'cuda', mirror: wxMirror },
                     wx.variant === 'cuda' ? '已切换安装 CPU 版 WhisperX' : '已切换安装 CUDA 版 WhisperX',
                   )}
                 >
@@ -166,7 +197,7 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
                   type="button"
                   className={selection.hardware?.cards.some(c => /NVIDIA/i.test(c.name)) ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
                   disabled={busy || wxBusy}
-                  onClick={() => void runWxAction({ type: 'installWhisperX', variant: 'cuda' }, 'WhisperX（CUDA 版）安装完成')}
+                  onClick={() => void runWxAction({ type: 'installWhisperX', variant: 'cuda', mirror: wxMirror }, 'WhisperX（CUDA 版）安装完成')}
                 >
                   <Download size={14} /> 一键安装 CUDA 版
                 </button>
@@ -174,7 +205,7 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
                   type="button"
                   className={selection.hardware?.cards.some(c => /NVIDIA/i.test(c.name)) ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm'}
                   disabled={busy || wxBusy}
-                  onClick={() => void runWxAction({ type: 'installWhisperX', variant: 'cpu' }, 'WhisperX（CPU 版）安装完成')}
+                  onClick={() => void runWxAction({ type: 'installWhisperX', variant: 'cpu', mirror: wxMirror }, 'WhisperX（CPU 版）安装完成')}
                 >
                   <Download size={14} /> 一键安装 CPU 版
                 </button>
@@ -182,6 +213,22 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
             )}
           </div>
         </div>
+
+        {Boolean(wx?.cachedBytes && wx.cachedBytes > 0) && (
+          <div className="plugin-row wx-cache-bar">
+            <span className="ai-note">
+              检测到已保留的安装包缓存（<strong>{formatBytes(wx!.cachedBytes!)}</strong>），重试安装将自动复用断点续传。
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy || wxBusy}
+              onClick={() => void runWxAction({ type: 'clearWhisperXCache' }, '已清理 WhisperX 临时下载缓存')}
+            >
+              <Trash2 size={13} /> 清理缓存
+            </button>
+          </div>
+        )}
 
         <div className="plugin-input-bar">
           <input
@@ -250,10 +297,6 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
           <h3>whisper.cpp 内置语音模型</h3>
           <span className="ai-note">{ai.models.filter(m => m.installed).length} / {ai.models.length} 已下载</span>
         </div>
-        {state.operation && <div className="plugin-row" role="status">
-          <span>{state.operation.label} {state.operation.progress !== null && state.operation.progress + '%'}</span>
-          {state.operation.progress !== null && <button type="button" className="btn btn-ghost btn-sm" onClick={() => run({ type: 'cancelInstall' })}>{state.operation.moving ? '取消迁移' : '取消下载'}</button>}
-        </div>}
         <SpeechDevicePicker ai={ai} selection={selection} run={run} settings busy={busy} />
         <p className="ai-note">各计算设备共用已下载的模型。首次下载模型另含约 4.6 MB 的 CPU 基础程序和人声检测组件。建议先用 3 分钟片段测试。</p>
         {ai.models.map(item => (

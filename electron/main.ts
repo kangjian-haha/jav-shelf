@@ -343,12 +343,24 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
         await plugins.runSubtitleOperation(
           action.variant === 'cuda' ? '准备安装 WhisperX（CUDA 版）' : '准备安装 WhisperX（CPU 版）',
           async (signal, progress) => {
-            await whisperx!.install(action.variant, signal, progress, downloadRequest, proxyUrl);
+            await whisperx!.install(
+              action.variant,
+              signal,
+              progress,
+              downloadRequest,
+              proxyUrl,
+              action.mirror ?? 'mirror',
+            );
           },
         );
         notify();
         break;
       }
+      case 'clearWhisperXCache':
+        plugins.authorizeAi('ai.subtitle');
+        await whisperx!.clearCache();
+        notify();
+        break;
       case 'removeWhisperX':
         await plugins.runSubtitleOperation('正在移除托管 WhisperX 环境', async () => {
           await whisperx!.uninstall();

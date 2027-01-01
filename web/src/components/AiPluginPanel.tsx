@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Check, Cpu, FolderOpen, Languages, Mic, Play, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
-import type { PluginAction, PluginState, ServiceChoice, SpeechDevice, SpeechEngine, SpeechOptions, SubtitleOutput } from '../../../shared/plugins';
+import { Check, Cpu, FolderOpen, Globe, Languages, Mic, Play, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
+import type { PluginAction, PluginState, ServiceChoice, SpeechDevice, SpeechEngine, SpeechOptions, SubtitleOutput, WhisperXMirror } from '../../../shared/plugins';
 import { formatBytes } from '../api/client';
 import type { MovieFileRecord } from '../types';
 import { SpeechDevicePicker, useSpeechDevice } from './SpeechDevicePicker';
@@ -11,6 +11,7 @@ import { useConfirm } from './ConfirmDialog';
 const ENGINE_STORAGE_KEY = 'shelf.javshelf.subtitle.engine';
 const WX_MODEL_STORAGE_KEY = 'shelf.javshelf.subtitle.whisperx.model';
 const WX_DEVICE_STORAGE_KEY = 'shelf.javshelf.subtitle.whisperx.device';
+const WX_MIRROR_STORAGE_KEY = 'shelf.javshelf.subtitle.whisperx.mirror';
 
 const WHISPERX_MODELS = [
   { value: 'large-v3-turbo', label: 'large-v3-turbo', tag: '推荐 · 速度与日语精度均衡' },
@@ -49,6 +50,9 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
     const saved = localStorage.getItem(WX_DEVICE_STORAGE_KEY);
     return saved === 'cuda' || saved === 'cpu' ? saved : 'auto';
   });
+  const [wxMirror, setWxMirror] = useState<WhisperXMirror>(() => (
+    localStorage.getItem(WX_MIRROR_STORAGE_KEY) === 'official' ? 'official' : 'mirror'
+  ));
   const [language, setLanguage] = useState<SpeechOptions['language']>('ja');
   const [vad, setVad] = useState(true);
   const [besideSource, setBesideSource] = useState(true);
@@ -184,7 +188,7 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
                       type="button"
                       className="btn btn-primary btn-sm"
                       disabled={busy || Boolean(state.operation)}
-                      onClick={() => run({ type: 'installWhisperX', variant: 'cuda' })}
+                      onClick={() => run({ type: 'installWhisperX', variant: 'cuda', mirror: wxMirror })}
                     >
                       一键安装（CUDA 版）
                     </button>
@@ -192,7 +196,7 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={busy || Boolean(state.operation)}
-                      onClick={() => run({ type: 'installWhisperX', variant: 'cpu' })}
+                      onClick={() => run({ type: 'installWhisperX', variant: 'cpu', mirror: wxMirror })}
                     >
                       一键安装（CPU 版）
                     </button>
@@ -208,6 +212,30 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
                 )}
               </div>
             </div>
+
+            {!wx?.available && (
+              <div className="plugin-row wx-mirror-row">
+                <span className="plugin-title"><Globe size={15} /> 安装下载源</span>
+                <div className="plugin-actions">
+                  {Boolean(wx?.cachedBytes && wx.cachedBytes > 0) && (
+                    <span className="ai-note">已有缓存 {formatBytes(wx!.cachedBytes!)}（重试可续传）</span>
+                  )}
+                  <CustomSelect<WhisperXMirror>
+                    value={wxMirror}
+                    disabled={busy || Boolean(state.operation)}
+                    menuMinWidth={290}
+                    onChange={(next) => {
+                      setWxMirror(next);
+                      localStorage.setItem(WX_MIRROR_STORAGE_KEY, next);
+                    }}
+                    options={[
+                      { value: 'mirror', label: '国内镜像（阿里云 + 清华源）', tag: '直连推荐' },
+                      { value: 'official', label: '官方源（PyTorch / PyPI）', tag: '代理 / 海外' },
+                    ]}
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="plugin-row">
               <strong className="plugin-title"><Cpu size={16} /> 计算设备</strong>
