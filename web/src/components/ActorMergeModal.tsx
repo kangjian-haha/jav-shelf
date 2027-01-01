@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { Check, GitMerge, Loader2, Search, User, X } from 'lucide-react';
 import { api, mediaUrl } from '../api/client';
 import type { ActorRecord } from '../types';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface ActorMergeModalProps {
   targetActor: ActorRecord;
@@ -25,6 +26,10 @@ export function ActorMergeModal({
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
   const [merging, setMerging] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useDialogA11y(true, dialogRef, onClose, searchInputRef);
 
   useEffect(() => {
     let alive = true;
@@ -44,17 +49,6 @@ export function ActorMergeModal({
       alive = false;
     };
   }, [targetActor.id, onNotify]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -113,6 +107,11 @@ export function ActorMergeModal({
       onClick={onClose}
     >
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="actor-merge-title"
+        tabIndex={-1}
         className="actor-merge-modal"
         initial={{ opacity: 0, scale: 0.92, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -122,7 +121,7 @@ export function ActorMergeModal({
       >
         <div className="avatar-picker-header">
           <div>
-            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h2 id="actor-merge-title" style={{ margin: 0, fontSize: 17, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
               <GitMerge size={17} color="var(--accent)" />
               <span>合并重复演员到「{targetActor.name}」</span>
             </h2>
@@ -139,14 +138,26 @@ export function ActorMergeModal({
           <div className="search-box" style={{ flex: 1, maxWidth: 'none' }}>
             <Search size={15} />
             <input
+              ref={searchInputRef}
+              type="search"
               className="input"
+              aria-label="搜索要并入的重复演员"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索要并入的重复演员姓名或别名..."
-              autoFocus
+              placeholder="搜索要并入的重复演员姓名或别名…"
             />
+            {search && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="清空搜索"
+                onClick={() => setSearch('')}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
             已选 <strong style={{ color: 'var(--accent)' }}>{selectedIds.length}</strong> 位
           </span>
         </div>
@@ -234,7 +245,7 @@ export function ActorMergeModal({
               onClick={() => void handleConfirmMerge()}
             >
               {merging ? <Loader2 size={13} className="spin" /> : <GitMerge size={13} />}
-              {merging ? '合并中...' : `确认合并 (${selectedIds.length})`}
+              {merging ? '合并中…' : `确认合并 (${selectedIds.length})`}
             </button>
           </div>
         </div>

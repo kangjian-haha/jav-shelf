@@ -918,11 +918,23 @@ export function App() {
               <div className="search-box">
                 <Search size={15} />
                 <input
+                  type="search"
                   className="input"
+                  aria-label="搜索影片"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="搜索番号、片名、演员、厂牌或标签..."
+                  placeholder="搜索番号、片名、演员、片商或标签…"
                 />
+                {search && (
+                  <button
+                    type="button"
+                    className="search-clear-btn"
+                    aria-label="清空搜索"
+                    onClick={() => setSearch('')}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
               </div>
 
               <CustomSelect
@@ -950,7 +962,7 @@ export function App() {
                 icon={<Tag size={13} />}
                 highlightWhenSet
                 menuMinWidth={230}
-                searchPlaceholder="搜索标签..."
+                searchPlaceholder="搜索标签…"
                 style={{ minWidth: 132, maxWidth: 200 }}
                 options={[
                   { value: '', label: '全部标签' },
@@ -973,7 +985,7 @@ export function App() {
                 icon={<Building2 size={13} />}
                 highlightWhenSet
                 menuMinWidth={230}
-                searchPlaceholder="搜索片商..."
+                searchPlaceholder="搜索片商…"
                 style={{ minWidth: 132, maxWidth: 210 }}
                 options={[
                   { value: '', label: '全部片商' },
@@ -995,7 +1007,7 @@ export function App() {
                 icon={<Calendar size={13} />}
                 highlightWhenSet
                 menuMinWidth={150}
-                searchPlaceholder="搜索年份..."
+                searchPlaceholder="搜索年份…"
                 style={{ minWidth: 112 }}
                 options={[
                   { value: '', label: '全部年份' },
@@ -1014,7 +1026,9 @@ export function App() {
               <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
                 {viewMode !== 'folder' && (
                   <button
+                    type="button"
                     className={`btn btn-sm ${selectMode ? 'btn-primary' : 'btn-secondary'}`}
+                    aria-pressed={selectMode}
                     onClick={() => {
                       setSelectMode((v) => !v);
                       setSelectedIds([]);
@@ -1025,30 +1039,42 @@ export function App() {
                   </button>
                 )}
 
-                <div className="view-switcher">
+                <div className="view-switcher" role="group" aria-label="视图切换">
                   <button
+                    type="button"
                     className={viewMode === 'poster' ? 'active' : ''}
+                    aria-pressed={viewMode === 'poster'}
+                    aria-label="竖版海报墙"
                     onClick={() => setViewMode('poster')}
                     title="竖版海报墙"
                   >
                     <LayoutGrid size={15} />
                   </button>
                   <button
+                    type="button"
                     className={viewMode === 'landscape' ? 'active' : ''}
+                    aria-pressed={viewMode === 'landscape'}
+                    aria-label="横版大图墙"
                     onClick={() => setViewMode('landscape')}
                     title="横版大图墙"
                   >
                     <Grid2x2 size={15} />
                   </button>
                   <button
+                    type="button"
                     className={viewMode === 'list' ? 'active' : ''}
+                    aria-pressed={viewMode === 'list'}
+                    aria-label="详细列表"
                     onClick={() => setViewMode('list')}
                     title="详细列表"
                   >
                     <List size={15} />
                   </button>
                   <button
+                    type="button"
                     className={viewMode === 'folder' ? 'active' : ''}
+                    aria-pressed={viewMode === 'folder'}
+                    aria-label="按硬盘目录浏览"
                     onClick={() => {
                       setSelectMode(false);
                       setViewMode('folder');
@@ -1061,9 +1087,11 @@ export function App() {
               </div>
             </div>
 
-            <div className="chip-row">
+            <div className="chip-row" role="group" aria-label="快捷筛选">
               <button
+                type="button"
                 className={`chip ${onlineOnly ? 'active' : ''}`}
+                aria-pressed={onlineOnly}
                 onClick={() => {
                   setOnlineOnly((v) => !v);
                   setPage(1);
@@ -1072,7 +1100,9 @@ export function App() {
                 仅在线硬盘
               </button>
               <button
+                type="button"
                 className={`chip ${favoriteOnly ? 'active' : ''}`}
+                aria-pressed={favoriteOnly}
                 onClick={() => {
                   setFavoriteOnly((v) => !v);
                   setPage(1);
@@ -1081,7 +1111,9 @@ export function App() {
                 <Heart size={12} /> 收藏
               </button>
               <button
+                type="button"
                 className={`chip ${watched === 'unwatched' ? 'active' : ''}`}
+                aria-pressed={watched === 'unwatched'}
                 onClick={() => {
                   setWatched((v) => (v === 'unwatched' ? 'all' : 'unwatched'));
                   setPage(1);
@@ -1090,7 +1122,9 @@ export function App() {
                 未看
               </button>
               <button
+                type="button"
                 className={`chip ${subtitleOnly ? 'active' : ''}`}
+                aria-pressed={subtitleOnly}
                 onClick={() => {
                   setSubtitleOnly((v) => !v);
                   setPage(1);
@@ -1099,7 +1133,9 @@ export function App() {
                 中字
               </button>
               <button
+                type="button"
                 className={`chip ${ltxOnly ? 'active' : ''}`}
+                aria-pressed={ltxOnly}
                 onClick={() => {
                   setLtxOnly((v) => !v);
                   setPage(1);
@@ -1108,7 +1144,9 @@ export function App() {
                 LTX
               </button>
               <button
+                type="button"
                 className={`chip ${uncensoredOnly ? 'active' : ''}`}
+                aria-pressed={uncensoredOnly}
                 onClick={() => {
                   setUncensoredOnly((v) => !v);
                   setPage(1);
@@ -1117,7 +1155,9 @@ export function App() {
                 无码/破解
               </button>
               <button
+                type="button"
                 className={`chip ${is4kOnly ? 'active' : ''}`}
+                aria-pressed={is4kOnly}
                 onClick={() => {
                   setIs4kOnly((v) => !v);
                   setPage(1);
@@ -1128,6 +1168,7 @@ export function App() {
 
               {selectedActor && (
                 <button
+                  type="button"
                   className="chip active"
                   onClick={() => {
                     setSelectedActor(null);
@@ -1143,6 +1184,7 @@ export function App() {
 
               {series && (
                 <button
+                  type="button"
                   className="chip active"
                   onClick={() => {
                     setSeries('');
@@ -1157,12 +1199,12 @@ export function App() {
               )}
 
               {hasActiveFilters && (
-                <button className="chip" style={{ color: 'var(--accent-crimson)' }} onClick={clearFilters}>
+                <button type="button" className="chip" style={{ color: 'var(--accent-crimson)' }} onClick={clearFilters}>
                   <X size={12} /> 清除筛选
                 </button>
               )}
 
-              <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)' }}>
+              <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
                 共 {totalMovies} 部影片
               </span>
             </div>
@@ -1172,12 +1214,14 @@ export function App() {
                 <Tag size={15} color="var(--accent-amber)" />
                 <input
                   className="input"
+                  aria-label="批量自定义标签名"
                   value={batchTagName}
                   onChange={(e) => setBatchTagName(e.target.value)}
-                  placeholder="输入要批量添加的自定义标签名..."
+                  placeholder="输入要批量添加的自定义标签名…"
                   style={{ width: 260 }}
                 />
                 <button
+                  type="button"
                   className="btn btn-primary btn-sm"
                   disabled={selectedIds.length === 0 || !batchTagName.trim()}
                   onClick={() => void handleBatchTag()}
@@ -1185,13 +1229,18 @@ export function App() {
                   给选中的 {selectedIds.length} 部影片打标签
                 </button>
                 <button
+                  type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => setSelectedIds(movies.map((m) => m.id))}
+                  onClick={() =>
+                    setSelectedIds(
+                      selectedIds.length === movies.length && movies.length > 0 ? [] : movies.map((m) => m.id),
+                    )
+                  }
                 >
-                  全选本页
+                  {selectedIds.length === movies.length && movies.length > 0 ? '取消全选' : '全选本页'}
                 </button>
                 {canTranslate && (
-                  <button className="btn btn-secondary btn-sm" disabled={!selectedIds.length} onClick={() => setTranslateIds(selectedIds)}>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!selectedIds.length} onClick={() => setTranslateIds(selectedIds)}>
                     批量翻译
                   </button>
                 )}
@@ -1293,7 +1342,7 @@ export function App() {
                   onNotify={notify}
                 />
               ) : loading ? (
-                <div style={{ padding: 64, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载影库...</div>
+                <div style={{ padding: 64, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载影库…</div>
               ) : movies.length === 0 ? (
                 <div className="empty-state">
                   <Film size={38} color="var(--accent-amber)" />
@@ -1301,14 +1350,14 @@ export function App() {
                   <p>
                     {hasActiveFilters
                       ? '试试放宽搜索关键词或清除筛选条件。'
-                      : '先去「硬盘管理」添加一个本地文件夹或移动硬盘目录，软件会严格只读扫描并自动刮削封面海报！'}
+                      : '先去「硬盘管理」添加一个本地文件夹或移动硬盘目录，软件会严格只读扫描并自动刮削封面海报。'}
                   </p>
                   {hasActiveFilters ? (
-                    <button className="btn btn-secondary" onClick={clearFilters}>
+                    <button type="button" className="btn btn-secondary" onClick={clearFilters}>
                       清除所有筛选
                     </button>
                   ) : (
-                    <button className="btn btn-primary" onClick={() => setTab('drives')}>
+                    <button type="button" className="btn btn-primary" onClick={() => setTab('drives')}>
                       <HardDrive size={15} /> 添加第一个影片目录
                     </button>
                   )}

@@ -13,9 +13,34 @@ body,
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--text-base);
+  line-height: 1.55;
+  text-autospace: normal;
+  line-break: strict;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+code,
+kbd {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 button,
@@ -431,6 +456,7 @@ img {
   margin-left: auto;
   font-size: 11px;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   padding: 1px 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
@@ -577,7 +603,6 @@ img {
   border-radius: var(--radius-md);
   padding: 8px 12px;
   color: var(--text-primary);
-  outline: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
 
@@ -586,6 +611,13 @@ img {
 .textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .select {
@@ -601,6 +633,146 @@ input[type='checkbox'] {
 
 .mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified Confirm Dialog */
+.confirm-dialog-backdrop {
+  z-index: 160;
+}
+
+.confirm-dialog {
+  width: min(440px, 92vw);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.confirm-dialog-body {
+  padding: 20px 22px 18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.confirm-dialog-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.confirm-dialog-icon.is-danger {
+  background: var(--accent-crimson-soft);
+  color: var(--accent-crimson);
+}
+
+.confirm-dialog-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.confirm-dialog-message {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  white-space: pre-line;
+  max-width: 38em;
+}
+
+.confirm-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 13px 20px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+/* Unified Toggle Switch */
+.ui-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  min-height: 28px;
+}
+
+.ui-switch-label.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ui-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  flex-shrink: 0;
+  transition: background 0.16s ease, border-color 0.16s ease;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ui-switch.is-checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.ui-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transform: translateX(0);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ui-switch.is-checked .ui-switch-thumb {
+  transform: translateX(16px);
+}
+
+/* Touch / Mobile Safari protections */
+@media (pointer: coarse) {
+  .input,
+  .select,
+  .textarea {
+    font-size: 16px;
+  }
+
+  .btn,
+  .chip,
+  .ui-switch-label {
+    min-height: 40px;
+  }
+}
+
+@media (hover: none) {
+  .series-cover-edit-btn,
+  .taxonomy-tag-del {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* Mobile bottom nav hidden on desktop */

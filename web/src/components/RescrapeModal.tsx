@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -11,6 +11,7 @@ import {
 import { api, formatDuration } from '../api/client';
 import type { MovieSummary, ScrapedMetadataPreview } from '../types';
 import { SourceBadge, SourceLogoIcon } from './SiteLogo';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface RescrapeModalProps {
   movie: MovieSummary;
@@ -45,6 +46,13 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
   const [applying, setApplying] = useState(false);
   const [preview, setPreview] = useState<ScrapedMetadataPreview | null>(null);
   const [error, setError] = useState<string | null>(movie.scrapeError || null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const safeClose = useCallback(() => {
+    if (!applying) onClose();
+  }, [applying, onClose]);
+
+  useDialogA11y(true, dialogRef, safeClose);
 
   useEffect(() => {
     api
@@ -56,17 +64,6 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
       })
       .catch(() => {});
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !applying) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [applying, onClose]);
 
   const handlePreviewScrape = async () => {
     const trimmed = code.trim();
@@ -125,18 +122,29 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
         if (!applying) onClose();
       }}
     >
-      <div className="rescrape-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rescrape-modal-title"
+        tabIndex={-1}
+        className="rescrape-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="rescrape-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Sparkles size={18} color="var(--accent-amber)" />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>修正番号与多源刮削预览</div>
+              <h2 id="rescrape-modal-title" style={{ margin: 0, fontWeight: 700, fontSize: 16 }}>
+                修正番号与多源刮削预览
+              </h2>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 先预览刮削到的封面和资料，确认无误后再覆盖当前影片（自定义标签、评分、收藏与备注会保留）
               </div>
             </div>
           </div>
           <button
+            type="button"
             className="btn btn-ghost btn-sm"
             onClick={onClose}
             disabled={applying}
@@ -165,12 +173,13 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
               />
 
               <button
+                type="button"
                 className="btn btn-primary"
                 disabled={fetching || applying}
                 onClick={() => void handlePreviewScrape()}
               >
                 {fetching ? <RefreshCw size={14} className="spin" /> : <Search size={14} />}
-                {fetching ? '正在抓取预览...' : '开始刮削预览'}
+                {fetching ? '正在抓取预览…' : '开始刮削预览'}
               </button>
             </div>
 
@@ -272,7 +281,7 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
                       <strong>{formatDuration(preview.durationSec)}</strong>
                     </div>
                     <div>
-                      <span>制作商：</span>
+                      <span>片商：</span>
                       <strong>{preview.studio || '--'}</strong>
                     </div>
                     <div>
@@ -361,16 +370,17 @@ export function RescrapeModal({ movie, onClose, onApplied, onNotify }: RescrapeM
             原文件名：<span className="mono">{movie.files[0]?.fileName || '--'}</span>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-ghost" disabled={applying} onClick={onClose}>
+            <button type="button" className="btn btn-ghost" disabled={applying} onClick={onClose}>
               取消
             </button>
             <button
+              type="button"
               className="btn btn-primary"
               disabled={!preview || applying || fetching}
               onClick={() => void handleConfirmApply()}
             >
               {applying ? <RefreshCw size={14} className="spin" /> : <Check size={14} />}
-              {applying ? '正在下载封面并写入...' : '确认应用到影片'}
+              {applying ? '正在下载封面并写入…' : '确认应用到影片'}
             </button>
           </div>
         </div>

@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { Archive, ChevronDown, Download, ExternalLink, FolderOpen, Package, RefreshCw, Trash2 } from 'lucide-react';
 import type { MediaTools, PluginAction, PluginState } from '../../../shared/plugins';
 import { formatBytes } from '../api/client';
+import { useConfirm } from './ConfirmDialog';
 import '../styles/plugins.css';
 
 const sourceLabels = { managed: '应用托管', linked: '关联本机', custom: '自定义路径', system: '系统 PATH' };
 const emptyPaths = { ffmpegPath: '', ffprobePath: '' };
 
 export function RuntimeSettings({ state, onNotify }: { state: PluginState; onNotify: (message: string) => void }) {
+  const confirm = useConfirm();
   const { runtimePackage: pkg, runtime, activeRuntime: active, customPaths, runtimeError, operation } = state;
   const bridge = window.javShelfDesktop!.plugins;
   const [draft, setDraft] = useState<MediaTools | null>(null);
@@ -38,11 +40,23 @@ export function RuntimeSettings({ state, onNotify }: { state: PluginState; onNot
     }
   }
 
-  const remove = () => {
-    const prompt = runtime?.managed
-      ? '移除应用托管的 FFmpeg 和 FFprobe？依赖它的功能可能暂时不可用。插件、原视频及导出结果会保留。'
-      : '解除 FFmpeg 关联？不会删除本机程序。';
-    if (window.confirm(prompt)) void run({ type: 'removeRuntime' });
+  const remove = async () => {
+    const ok = runtime?.managed
+      ? await confirm({
+          title: '移除托管的 FFmpeg 运行库？',
+          message: '移除后，依赖它的截帧、兼容播放或视频插件可能暂时不可用。插件本体、原视频及导出结果会被保留。',
+          confirmLabel: '移除运行库',
+          cancelLabel: '保留运行库',
+          tone: 'danger',
+        })
+      : await confirm({
+          title: '解除 FFmpeg 关联？',
+          message: '仅解除软件内的路径关联，不会删除本机程序。',
+          confirmLabel: '解除关联',
+          cancelLabel: '保持关联',
+          tone: 'danger',
+        });
+    if (ok) void run({ type: 'removeRuntime' });
   };
 
   return (
@@ -103,7 +117,7 @@ export function RuntimeSettings({ state, onNotify }: { state: PluginState; onNot
             <FolderOpen size={14} /> 打开目录
           </button>}
           {runtime && !customPaths && (
-            <button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={remove}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={() => void remove()}>
               <Trash2 size={14} /> {runtime.managed ? '移除托管运行库' : '解除关联'}
             </button>
           )}

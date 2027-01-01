@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, PlugZap } from 'lucide-react';
 import type { AiInfo, ProviderId, ProviderInput, ServiceChoice } from '../../../shared/plugins';
 import { CustomSelect } from './CustomSelect';
+import { useConfirm } from './ConfirmDialog';
 import '../styles/ai.css';
 
 const bridge = window.javShelfDesktop?.plugins;
@@ -42,6 +43,7 @@ export function ServicePicker({ ai, value, onChange, disabled }: {
 }
 
 function ProviderEditor({ ai, provider }: { ai: AiInfo; provider: ProviderId }) {
+  const confirm = useConfirm();
   const record = ai.providers.find(p => p.provider === provider);
   const [url, setUrl] = useState(record?.url ?? providers[provider].url);
   const [key, setKey] = useState('');
@@ -67,7 +69,13 @@ function ProviderEditor({ ai, provider }: { ai: AiInfo; provider: ProviderId }) 
         await bridge!.run({ type: 'saveProvider', input, models, preferred });
         setKey('');
         setStatus('已保存此服务');
-      } else if (window.confirm('删除该服务及保存在本机的密钥？已保存的译文不会删除。')) {
+      } else if (await confirm({
+        title: `删除「${providers[provider].name}」配置？`,
+        message: '将移除该服务配置及本机加密保存的 API Key，已保存的影片译文不会被删除。',
+        confirmLabel: '删除服务',
+        cancelLabel: '保留服务',
+        tone: 'danger',
+      })) {
         await bridge!.run({ type: 'deleteProvider', provider });
         setKey('');
         setModel('');

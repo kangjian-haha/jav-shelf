@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -19,6 +19,9 @@ import {
 import { api, formatBytes } from '../api/client';
 import type { DriveRecord, DriveRelocatePreview, MovieSummary, ScanProgress } from '../types';
 import { DuplicatesPanel } from './DuplicatesPanel';
+import { useConfirm } from './ConfirmDialog';
+import { Switch } from './Switch';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface DrivesPanelProps {
   drives: DriveRecord[];
@@ -39,6 +42,7 @@ export function DrivesPanel({
   onChanged,
   onNotify,
 }: DrivesPanelProps) {
+  const confirm = useConfirm();
   const [subTab, setSubTab] = useState<'drives' | 'duplicates'>(initialSubTab);
 
   useEffect(() => {
@@ -64,15 +68,13 @@ export function DrivesPanel({
   const [editingDriveId, setEditingDriveId] = useState<string | null>(null);
   const [editingNameDraft, setEditingNameDraft] = useState('');
   const [savingRename, setSavingRename] = useState(false);
+  const relocateDialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!relocateDrive) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRelocateDrive(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [relocateDrive]);
+  const closeRelocate = useCallback(() => {
+    if (!relocating) setRelocateDrive(null);
+  }, [relocating]);
+
+  useDialogA11y(Boolean(relocateDrive), relocateDialogRef, closeRelocate);
 
   const handlePickFolder = async () => {
     if (window.javShelfDesktop?.pickFolder) {
@@ -128,9 +130,14 @@ export function DrivesPanel({
   };
 
   const handleDelete = async (drive: DriveRecord) => {
-    if (!window.confirm(`确定从片库中移除「${drive.name}」的索引吗？（不会删除硬盘上的任何实际视频文件）`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: `移除「${drive.name}」的片库索引？`,
+      message: '仅清除软件内的影片索引与刮削缓存，不会删除硬盘上的任何实际视频文件。',
+      confirmLabel: '移除索引',
+      cancelLabel: '保留索引',
+      tone: 'danger',
+    });
+    if (!ok) return;
     await api.deleteDrive(drive.id);
     onChanged();
     onNotify(`已移除「${drive.name}」索引`);
@@ -247,9 +254,11 @@ export function DrivesPanel({
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <div className="taxonomy-tabs" style={{ margin: 0 }}>
+          <div className="taxonomy-tabs" role="tablist" aria-label="硬盘管理视图" style={{ margin: 0 }}>
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'drives'}
               className={`taxonomy-tab ${subTab === 'drives' ? 'active' : ''}`}
               onClick={() => setSubTab('drives')}
             >
@@ -257,6 +266,8 @@ export function DrivesPanel({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={subTab === 'duplicates'}
               className={`taxonomy-tab ${subTab === 'duplicates' ? 'active' : ''}`}
               onClick={() => setSubTab('duplicates')}
             >
@@ -265,10 +276,10 @@ export function DrivesPanel({
           </div>
           {subTab === 'drives' && (
             <>
-              <button className="btn btn-secondary btn-sm" onClick={() => void handleRefreshStatus()}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleRefreshStatus()}>
                 <RefreshCw size={14} /> 检测插拔
               </button>
-              <button className="btn btn-primary btn-sm" disabled={progress?.running} onClick={() => void handleScanAll()}>
+              <button type="button" className="btn btn-primary btn-sm" disabled={progress?.running} onClick={() => void handleScanAll()}>
                 <ScanLine size={14} /> 扫描全部在线硬盘
               </button>
             </>
@@ -324,19 +335,21 @@ export function DrivesPanel({
             )}
           </div>
           <button type="submit" className="btn btn-primary" disabled={adding}>
-            {adding ? '添加中...' : '添加并扫描'}
+            {adding ? '添加中…' : '添加并扫描'}
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px 20px', marginTop: 12, fontSize: 13, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input type="checkbox" checked={autoWatch} onChange={(e) => setAutoWatch(e.target.checked)} />
-            自动监听新下载的影片并入库
-          </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input type="checkbox" checked={preferLocalNfo} onChange={(e) => setPreferLocalNfo(e.target.checked)} />
-            若同目录已有 .nfo 与封面，优先直接导入
-          </label>
+        <div style={{ display: 'flex', gap: '10px 24px', marginTop: 12, fontSize: 13, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
+          <Switch
+            checked={autoWatch}
+            onChange={setAutoWatch}
+            label="自动监听新下载的影片并入库"
+          />
+          <Switch
+            checked={preferLocalNfo}
+            onChange={setPreferLocalNfo}
+            label="若同目录已有 .nfo 与封面，优先直接导入"
+          />
         </div>
       </form>
 
@@ -426,18 +439,16 @@ export function DrivesPanel({
                       : '尚未扫描'}
                   </td>
                   <td className="drive-option">
-                    <input
-                      type="checkbox"
-                      aria-label={`自动监听新增：${drive.name}`}
+                    <Switch
+                      ariaLabel={`自动监听新增：${drive.name}`}
                       title="自动监听新增"
                       checked={drive.autoWatch}
                       onChange={() => void handleToggleOption(drive, 'autoWatch')}
                     />
                   </td>
                   <td className="drive-option">
-                    <input
-                      type="checkbox"
-                      aria-label={`复用本地 .nfo：${drive.name}`}
+                    <Switch
+                      ariaLabel={`复用本地 .nfo：${drive.name}`}
                       title="复用本地 .nfo 与封面"
                       checked={drive.preferLocalNfo}
                       onChange={() => void handleToggleOption(drive, 'preferLocalNfo')}
@@ -493,12 +504,19 @@ export function DrivesPanel({
               if (e.target === e.currentTarget) setRelocateDrive(null);
             }}
           >
-            <div className="studio-norm-modal drive-relocate-modal" role="dialog" aria-modal="true">
+            <div
+              ref={relocateDialogRef}
+              className="studio-norm-modal drive-relocate-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="drive-relocate-title"
+              tabIndex={-1}
+            >
               <div className="studio-norm-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <FolderSync size={18} color="var(--accent)" />
                   <div>
-                    <h2 style={{ margin: 0, fontSize: 17 }}>迁移硬盘目录路径</h2>
+                    <h2 id="drive-relocate-title" style={{ margin: 0, fontSize: 17 }}>迁移硬盘目录路径</h2>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                       仅更新目录指向与卷序列号，完整保留所有封面、剧照、评分、收藏与标签（不会移动硬盘文件）
                     </div>
@@ -549,7 +567,7 @@ export function DrivesPanel({
                       disabled={!relocatePath.trim() || checkingRelocate}
                       onClick={() => void runRelocatePreview(relocateDrive.id, relocatePath)}
                     >
-                      {checkingRelocate ? '检测中...' : '检测匹配'}
+                      {checkingRelocate ? '检测中…' : '检测匹配'}
                     </button>
                   </div>
                 </div>
@@ -602,7 +620,7 @@ export function DrivesPanel({
                         <span>目标目录有效，当前索引内暂无已关联视频文件。</span>
                       ) : relocatePreview.missingFiles === 0 ? (
                         <span>
-                          已检测到全部 <strong className="mono">{relocatePreview.matchedFiles}/{relocatePreview.totalFiles}</strong> 个视频文件（{relocatePreview.totalMovies} 部影片）完全匹配！迁移后可直接播放并保留全部数据。
+                          已检测到全部 <strong className="mono">{relocatePreview.matchedFiles}/{relocatePreview.totalFiles}</strong> 个视频文件（{relocatePreview.totalMovies} 部影片）完全匹配，迁移后可直接播放并保留全部数据。
                         </span>
                       ) : relocatePreview.matchedFiles > 0 ? (
                         <span>
@@ -629,23 +647,11 @@ export function DrivesPanel({
                   </div>
                 )}
 
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    fontSize: 12.5,
-                    color: 'var(--text-secondary)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={relocateScanAfter}
-                    onChange={(e) => setRelocateScanAfter(e.target.checked)}
-                  />
-                  迁移完成后立即扫描新目录（若部分文件尚未复制完成，建议先取消勾选）
-                </label>
+                <Switch
+                  checked={relocateScanAfter}
+                  onChange={setRelocateScanAfter}
+                  label="迁移完成后立即扫描新目录（若部分文件尚未复制完成，建议先关闭）"
+                />
               </div>
 
               <div className="studio-norm-footer">
@@ -663,7 +669,7 @@ export function DrivesPanel({
                   onClick={() => void handleConfirmRelocate()}
                 >
                   <FolderSync size={14} />
-                  {relocating ? '正在迁移...' : '确认迁移目录'}
+                  {relocating ? '正在迁移…' : '确认迁移目录'}
                 </button>
               </div>
             </div>

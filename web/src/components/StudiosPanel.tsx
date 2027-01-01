@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowRight,
@@ -13,6 +13,7 @@ import {
 import { api, formatBytes } from '../api/client';
 import type { StudioNormalizationPreview } from '../types';
 import { resolveBundledStudioLogo } from './studioAssets';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface StudioItem {
   name: string;
@@ -43,6 +44,10 @@ export function StudiosPanel({
   const [selectedNormTargets, setSelectedNormTargets] = useState<string[]>([]);
   const [applyingNorm, setApplyingNorm] = useState(false);
   const [deletingAliasKey, setDeletingAliasKey] = useState<string | null>(null);
+  const normDialogRef = useRef<HTMLDivElement | null>(null);
+
+  const closeNormModal = useCallback(() => setNormalizeModalOpen(false), []);
+  useDialogA11y(normalizeModalOpen, normDialogRef, closeNormModal);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,15 +68,6 @@ export function StudiosPanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!normalizeModalOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setNormalizeModalOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [normalizeModalOpen]);
 
   const toggleKey = (key: string) => {
     setSelectedKeys((prev) => {
@@ -149,10 +145,21 @@ export function StudiosPanel({
   };
 
   const q = search.trim().toLowerCase();
-  const filteredStudios = useMemo(
-    () => studios.filter((s) => !q || s.name.toLowerCase().includes(q)),
-    [studios, q],
-  );
+  const { logoStudios, textStudios } = useMemo(() => {
+    const withLogo: { studio: StudioItem; bundled: NonNullable<ReturnType<typeof resolveBundledStudioLogo>> }[] = [];
+    const withoutLogo: StudioItem[] = [];
+    for (const s of studios) {
+      if (q && !s.name.toLowerCase().includes(q)) continue;
+      const bundled = resolveBundledStudioLogo(s.name);
+      if (bundled) {
+        withLogo.push({ studio: s, bundled });
+      } else {
+        withoutLogo.push(s);
+      }
+    }
+    return { logoStudios: withLogo, textStudios: withoutLogo };
+  }, [studios, q]);
+  const totalFiltered = logoStudios.length + textStudios.length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -160,7 +167,7 @@ export function StudiosPanel({
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>片商墙</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-            共收录 {studios.length} 家片商 · 点击任意厂牌进入厂商详情，按旗下演员筛选作品
+            共收录 {studios.length} 家片商 · 点击任意片商进入详情，按旗下演员筛选作品
           </div>
         </div>
 
@@ -168,11 +175,23 @@ export function StudiosPanel({
           <div className="search-box" style={{ width: 220 }}>
             <Search size={14} />
             <input
+              type="search"
               className="input"
+              aria-label="搜索片商"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索片商名称..."
+              placeholder="搜索片商名称…"
             />
+            {search && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="清空搜索"
+                onClick={() => setSearch('')}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
 
           {studioPreview &&
@@ -193,6 +212,7 @@ export function StudiosPanel({
 
           <button
             type="button"
+            aria-pressed={mergeMode}
             className={`btn btn-sm ${mergeMode ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => {
               setMergeMode((v) => !v);
@@ -213,14 +233,15 @@ export function StudiosPanel({
           style={{ borderColor: 'var(--border-strong)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
         >
           <GitMerge size={16} color="var(--accent)" />
-          <span style={{ fontSize: 13 }}>
+          <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
             已选 <strong style={{ color: 'var(--accent)' }}>{selectedKeys.length}</strong> 家片商，合并为目标名称：
           </span>
           <input
             className="input"
+            aria-label="合并后的标准片商名称"
             value={targetName}
             onChange={(e) => setTargetName(e.target.value)}
-            placeholder="输入保留的标准名称..."
+            placeholder="输入保留的标准名称…"
             style={{ width: 220, padding: '6px 10px' }}
           />
           <button
@@ -229,7 +250,7 @@ export function StudiosPanel({
             disabled={selectedKeys.length === 0 || !targetName.trim() || merging}
             onClick={() => void handleConfirmMerge()}
           >
-            {merging ? '合并中...' : '确认合并'}
+            {merging ? '合并中…' : '确认合并'}
           </button>
           <button
             type="button"
@@ -248,70 +269,129 @@ export function StudiosPanel({
       )}
 
       {loading ? (
-        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载片商墙...</div>
-      ) : filteredStudios.length === 0 ? (
+        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载片商墙…</div>
+      ) : totalFiltered === 0 ? (
         <div className="empty-state" style={{ marginTop: 12 }}>
           <Building2 size={34} color="var(--text-muted)" />
           <h3>{q ? '暂无匹配的片商' : '影库中暂无片商信息'}</h3>
           <p>{q ? '试试更换搜索关键词。' : '完成影片刮削或导入 NFO 后，片商会自动汇聚到这里。'}</p>
         </div>
       ) : (
-        <div className="studio-masonry-wall">
-          {filteredStudios.map((s) => {
-            const selected = selectedKeys.includes(s.name);
-            const bundled = resolveBundledStudioLogo(s.name);
-
-            return (
-              <button
-                key={s.name}
-                type="button"
-                className={`studio-flip-card ${mergeMode ? 'merge-mode' : ''} ${selected ? 'selected' : ''}`}
-                onClick={() => (mergeMode ? toggleKey(s.name) : onSelectStudio(s.name))}
-              >
-                <div className="studio-flip-inner">
-                  {/* Front Face: Pure Organic Brand Logo */}
-                  <div
-                    className={`studio-flip-face studio-flip-front ${
-                      bundled ? `plate-${bundled.plate}` : 'plate-custom'
-                    }`}
-                  >
-                    {mergeMode && (
-                      <span className={`studio-flip-check actor-merge-check ${selected ? 'checked' : ''}`}>
-                        {selected && <Check size={11} strokeWidth={3} />}
-                      </span>
-                    )}
-
-                    {bundled ? (
-                      <img
-                        src={bundled.url}
-                        alt={s.name}
-                        loading="lazy"
-                        className="studio-wall-logo-img"
-                      />
-                    ) : (
-                      <div className="studio-wall-typographic">
-                        <span className="studio-wall-typo-name">{s.name}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Back Face: Pure Black Minimalist Info Card */}
-                  <div className="studio-flip-face studio-flip-back">
-                    <div className="studio-back-name" title={s.name}>
-                      {s.name}
-                    </div>
-                    <div className="studio-back-stats mono">
-                      <span className="studio-back-count">
-                        <strong>{s.count}</strong> 部影片
-                      </span>
-                      <span className="studio-back-dot">·</span>
-                      <span className="studio-back-size">{formatBytes(s.totalSizeBytes)}</span>
-                    </div>
-                  </div>
+        <div className="studio-sections">
+          {logoStudios.length > 0 && (
+            <section className="studio-group-section">
+              {textStudios.length > 0 && (
+                <div className="studio-section-header">
+                  <span className="studio-section-title">主流片商</span>
+                  <span className="nav-badge">{logoStudios.length}</span>
+                  <span className="studio-section-line" />
                 </div>
-              </button>
-            );
-          })}
+              )}
+              <div className="studio-masonry-wall">
+                {logoStudios.map(({ studio: s, bundled }) => {
+                  const selected = selectedKeys.includes(s.name);
+
+                  return (
+                    <button
+                      key={s.name}
+                      type="button"
+                      aria-label={`${s.name}，共 ${s.count} 部影片`}
+                      aria-pressed={mergeMode ? selected : undefined}
+                      className={`studio-flip-card ${mergeMode ? 'merge-mode' : ''} ${selected ? 'selected' : ''}`}
+                      onClick={() => (mergeMode ? toggleKey(s.name) : onSelectStudio(s.name))}
+                    >
+                      <div className="studio-flip-inner">
+                        {/* Front Face: Pure Organic Brand Logo */}
+                        <div className={`studio-flip-face studio-flip-front plate-${bundled.plate}`}>
+                          {mergeMode && (
+                            <span className={`studio-flip-check actor-merge-check ${selected ? 'checked' : ''}`}>
+                              {selected && <Check size={11} strokeWidth={3} />}
+                            </span>
+                          )}
+
+                          <img
+                            src={bundled.url}
+                            alt={s.name}
+                            loading="lazy"
+                            className="studio-wall-logo-img"
+                          />
+                        </div>
+
+                        {/* Back Face: Pure Black Minimalist Info Card */}
+                        <div className="studio-flip-face studio-flip-back">
+                          <div className="studio-back-name" title={s.name}>
+                            {s.name}
+                          </div>
+                          <div className="studio-back-stats mono">
+                            <span className="studio-back-count">
+                              <strong>{s.count}</strong> 部影片
+                            </span>
+                            <span className="studio-back-dot">·</span>
+                            <span className="studio-back-size">{formatBytes(s.totalSizeBytes)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {textStudios.length > 0 && (
+            <section className="studio-group-section">
+              {logoStudios.length > 0 && (
+                <div className="studio-section-header">
+                  <span className="studio-section-title">其他片商</span>
+                  <span className="nav-badge">{textStudios.length}</span>
+                  <span className="studio-section-line" />
+                </div>
+              )}
+              <div className="studio-masonry-wall">
+                {textStudios.map((s) => {
+                  const selected = selectedKeys.includes(s.name);
+
+                  return (
+                    <button
+                      key={s.name}
+                      type="button"
+                      aria-label={`${s.name}，共 ${s.count} 部影片`}
+                      aria-pressed={mergeMode ? selected : undefined}
+                      className={`studio-flip-card ${mergeMode ? 'merge-mode' : ''} ${selected ? 'selected' : ''}`}
+                      onClick={() => (mergeMode ? toggleKey(s.name) : onSelectStudio(s.name))}
+                    >
+                      <div className="studio-flip-inner">
+                        <div className="studio-flip-face studio-flip-front plate-custom">
+                          {mergeMode && (
+                            <span className={`studio-flip-check actor-merge-check ${selected ? 'checked' : ''}`}>
+                              {selected && <Check size={11} strokeWidth={3} />}
+                            </span>
+                          )}
+
+                          <div className="studio-wall-typographic">
+                            <span className="studio-wall-typo-name">{s.name}</span>
+                          </div>
+                        </div>
+
+                        <div className="studio-flip-face studio-flip-back">
+                          <div className="studio-back-name" title={s.name}>
+                            {s.name}
+                          </div>
+                          <div className="studio-back-stats mono">
+                            <span className="studio-back-count">
+                              <strong>{s.count}</strong> 部影片
+                            </span>
+                            <span className="studio-back-dot">·</span>
+                            <span className="studio-back-size">{formatBytes(s.totalSizeBytes)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -324,12 +404,19 @@ export function StudiosPanel({
               if (e.target === e.currentTarget) setNormalizeModalOpen(false);
             }}
           >
-            <div className="studio-norm-modal" role="dialog" aria-modal="true">
+            <div
+              ref={normDialogRef}
+              className="studio-norm-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="studio-norm-title"
+              tabIndex={-1}
+            >
               <div className="studio-norm-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <Sparkles size={18} color="var(--accent)" />
                   <div>
-                    <h2 style={{ margin: 0, fontSize: 17 }}>片商同名去重与名称规范</h2>
+                    <h2 id="studio-norm-title" style={{ margin: 0, fontSize: 17 }}>片商同名去重与名称规范</h2>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                       按主流英文品牌名自动合并日/英异名，未来刮削与剪藏也将自动归一化
                     </div>
@@ -485,7 +572,7 @@ export function StudiosPanel({
                   >
                     <Sparkles size={14} />
                     {applyingNorm
-                      ? '正在规范...'
+                      ? '正在规范…'
                       : `一键应用规范 (${selectedNormTargets.length})`}
                   </button>
                 )}

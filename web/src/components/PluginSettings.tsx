@@ -4,6 +4,7 @@ import type { InstalledPlugin, PluginAction, PluginState, VideoOptions } from '.
 import { formatBytes } from '../api/client';
 import { CustomSelect } from './CustomSelect';
 import { aiError } from './AiSettings';
+import { useConfirm } from './ConfirmDialog';
 import { SpeechDevicePicker, useSpeechDevice } from './SpeechDevicePicker';
 
 export const modeLabels: Record<VideoOptions['mode'], string> = {
@@ -72,6 +73,7 @@ function TranslationSettings({ onServices }: { onServices: () => void }) {
 }
 
 function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (msg: string) => void }) {
+  const confirm = useConfirm();
   const bridge = window.javShelfDesktop!.plugins;
   const selection = useSpeechDevice(state.ai!);
   const run = (action: PluginAction) => void bridge.run(action).catch(err => onNotify(aiError(err)));
@@ -93,8 +95,15 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
         <div className="plugin-row ai-model" key={item.id}>
           <div><strong>Whisper {item.id}</strong> · {formatBytes(item.size)} {item.id === selection.suggested && <span className="plugin-status completed">建议先试</span>}<p className="ai-note">{selection.hint(item)}</p></div>
           <div className="plugin-actions">
-            {item.installed && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => {
-              if (window.confirm('移除本地模型 ' + item.id + '？已有的字幕会保留。')) run({ type: 'removeModel', model: item.id });
+            {item.installed && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={async () => {
+              const ok = await confirm({
+                title: `移除本地模型「Whisper ${item.id}」？`,
+                message: '已生成的字幕文件会保留，之后可随时重新下载该模型。',
+                confirmLabel: '移除模型',
+                cancelLabel: '保留模型',
+                tone: 'danger',
+              });
+              if (ok) run({ type: 'removeModel', model: item.id });
             }}><Trash2 size={14} /> 移除模型</button>}
             {item.installed && ai.engine ? <span className="ai-success"><Check size={14} /> 已就绪</span> :
               <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => run({ type: 'downloadModel', model: item.id })}>
@@ -103,8 +112,15 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
           </div>
         </div>
       ))}
-      {ai.engine && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => {
-        if (window.confirm('移除基础程序和人声检测组件后，所有设备都需要重新安装基础程序才能识别。已下载的模型和字幕会保留。')) run({ type: 'removeModel', model: 'engine' });
+      {ai.engine && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={async () => {
+        const ok = await confirm({
+          title: '移除基础语音识别程序？',
+          message: '移除基础程序和人声检测组件后，所有设备都需要重新安装基础程序才能识别。已下载的模型和字幕会保留。',
+          confirmLabel: '移除程序',
+          cancelLabel: '保留程序',
+          tone: 'danger',
+        });
+        if (ok) run({ type: 'removeModel', model: 'engine' });
       }}>移除基础识别程序</button>}
     </section>
   );

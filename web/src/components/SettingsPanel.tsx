@@ -45,6 +45,7 @@ import {
 import type { AppSettings, StorageInfo } from '../types';
 import { CustomSelect } from './CustomSelect';
 import { SourceLogoIcon } from './SiteLogo';
+import { Switch } from './Switch';
 
 const bridge = window.javShelfDesktop?.plugins;
 const generalSections = [
@@ -113,8 +114,13 @@ export function SettingsPanel({
   const active = results.find(item => item.id === section) ?? results[0];
   const plugin = activePlugins.find(item => item.id === active?.id);
 
+  const loadSettings = () => {
+    setLoadError('');
+    api.getSettings().then(setSaved).catch((err) => setLoadError(err instanceof Error ? err.message : '无法加载设置'));
+  };
+
   useEffect(() => {
-    api.getSettings().then(setSaved).catch(err => setLoadError(err.message));
+    loadSettings();
   }, []);
 
   useEffect(() => {
@@ -137,7 +143,18 @@ export function SettingsPanel({
   }, [onNotify]);
 
   if (!saved) {
-    return <div role="status" className="settings-loading">{loadError || '正在加载设置…'}</div>;
+    if (loadError) {
+      return (
+        <div className="empty-state" role="alert">
+          <h2>无法加载系统设置</h2>
+          <p>{loadError}。请确认本地片库服务正常运行后重试。</p>
+          <button type="button" className="btn btn-secondary" onClick={loadSettings}>
+            重试加载
+          </button>
+        </div>
+      );
+    }
+    return <div role="status" className="settings-loading">正在加载设置…</div>;
   }
 
   const settings = { ...saved, ...draft };
@@ -181,8 +198,8 @@ export function SettingsPanel({
       if (window.javShelfDesktop?.relaunchApp) {
         onNotify(
           res.migrated
-            ? '数据迁移完成，正在自动重启以切换到新数据目录...'
-            : '数据目录已更新，正在自动重启生效...',
+            ? '数据迁移完成，正在自动重启以切换到新数据目录…'
+            : '数据目录已更新，正在自动重启生效…',
         );
         setTimeout(() => {
           void window.javShelfDesktop?.relaunchApp();
@@ -468,6 +485,7 @@ export function SettingsPanel({
                         <button
                           key={b.id}
                           type="button"
+                          aria-pressed={active}
                           className={`theme-card ${active ? 'active' : ''}`}
                           onClick={(e) => {
                             onChangeTheme({ bg: b.id }, { x: e.clientX, y: e.clientY });
@@ -533,6 +551,7 @@ export function SettingsPanel({
                           <button
                             key={a.id}
                             type="button"
+                            aria-pressed={active}
                             className={`accent-swatch-btn ${active ? 'active' : ''}`}
                             onClick={() => {
                               onChangeTheme({ accent: a.id });
@@ -709,14 +728,11 @@ export function SettingsPanel({
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer', fontSize: 12.5 }}>
-                        <input
-                          type="checkbox"
-                          checked={migrateExisting}
-                          onChange={(e) => setMigrateExisting(e.target.checked)}
-                        />
-                        切换时自动迁移当前数据库与全部封面缓存
-                      </label>
+                      <Switch
+                        checked={migrateExisting}
+                        onChange={setMigrateExisting}
+                        label="切换时自动迁移当前数据库与全部封面缓存"
+                      />
 
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         {storage.portableSuggestedDir && (
@@ -744,7 +760,7 @@ export function SettingsPanel({
                           disabled={migrating || plugins?.operation?.moving || targetDataDir.trim() === storage.dataDir}
                           onClick={() => void handleApplyDataDir(false)}
                         >
-                          {migrating ? '正在迁移...' : '应用并切换目录'}
+                          {migrating ? '正在迁移…' : '应用并切换目录'}
                         </button>
                       </div>
                     </div>
@@ -754,23 +770,17 @@ export function SettingsPanel({
                   migrating={migrating} onNotify={onNotify} />}
                 <div className="panel-card settings-card">
                   <h3>扫描与封面</h3>
-                  <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 13 }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={settings.autoScrapeOnScan}
-                        onChange={(e) => update('autoScrapeOnScan', e.target.checked)}
-                      />
-                      扫描发现新影片后自动开始刮削
-                    </label>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={settings.autoThumbnailFallback}
-                        onChange={(e) => update('autoThumbnailFallback', e.target.checked)}
-                      />
-                      刮削失败时用 FFmpeg 自动截取视频帧作为封面
-                    </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
+                    <Switch
+                      checked={settings.autoScrapeOnScan}
+                      onChange={(checked) => update('autoScrapeOnScan', checked)}
+                      label="扫描发现新影片后自动开始刮削"
+                    />
+                    <Switch
+                      checked={settings.autoThumbnailFallback}
+                      onChange={(checked) => update('autoThumbnailFallback', checked)}
+                      label="刮削失败时用 FFmpeg 自动截取视频帧作为封面"
+                    />
                   </div>
                 </div>
               </section>
@@ -781,14 +791,11 @@ export function SettingsPanel({
                     局域网访问
                   </div>
 
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
-                    <input
-                      type="checkbox"
-                      checked={settings.lanEnabled}
-                      onChange={(e) => update('lanEnabled', e.target.checked)}
-                    />
-                    开启局域网访问（允许同一 Wi-Fi 下的手机扫码浏览并播放影片）
-                  </label>
+                  <Switch
+                    checked={settings.lanEnabled}
+                    onChange={(checked) => update('lanEnabled', checked)}
+                    label="开启局域网访问（允许同一 Wi-Fi 下的手机扫码浏览并播放影片）"
+                  />
 
                   <div className="settings-field-grid">
                     <label>局域网服务端口</label>
@@ -811,14 +818,11 @@ export function SettingsPanel({
                     代理与请求间隔
                   </div>
 
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
-                    <input
-                      type="checkbox"
-                      checked={settings.proxyEnabled}
-                      onChange={(e) => update('proxyEnabled', e.target.checked)}
-                    />
-                    刮削元数据与下载封面时使用代理（支持 HTTP / SOCKS5，如 Clash / v2ray）
-                  </label>
+                  <Switch
+                    checked={settings.proxyEnabled}
+                    onChange={(checked) => update('proxyEnabled', checked)}
+                    label="刮削元数据与下载封面时使用代理（支持 HTTP / SOCKS5，如 Clash / v2ray）"
+                  />
 
                   <div className="settings-field-grid">
                     <label>代理地址</label>
@@ -907,15 +911,15 @@ export function SettingsPanel({
                           <div key={src.id} className={`provider-card ${enabled ? 'enabled' : ''}`}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 9, cursor: 'pointer', fontWeight: 600, fontSize: 14 }}>
-                                  <input
-                                    type="checkbox"
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 9, fontWeight: 600, fontSize: 14 }}>
+                                  <Switch
+                                    ariaLabel={`启用 ${src.name} 数据源`}
                                     checked={enabled}
-                                    onChange={(e) => handleToggleProvider(src.id, e.target.checked)}
+                                    onChange={(checked) => handleToggleProvider(src.id, checked)}
                                   />
                                   <SourceLogoIcon source={src.id} size={src.id === 'javdb' ? 21 : src.id === 'javbus' ? 19 : 16} />
                                   {src.id === 'custom' && <span>{src.name}</span>}
-                                </label>
+                                </div>
 
                                 {enabled ? (
                                   <span className="badge badge-4k">优先级 #{orderIdx + 1}</span>
@@ -932,6 +936,7 @@ export function SettingsPanel({
                                     <button
                                       type="button"
                                       className="btn btn-ghost btn-sm"
+                                      aria-label={`上移 ${src.name} 优先级`}
                                       disabled={orderIdx === 0}
                                       onClick={() => handleMoveProvider(src.id, -1)}
                                       title="上移优先级"
@@ -941,6 +946,7 @@ export function SettingsPanel({
                                     <button
                                       type="button"
                                       className="btn btn-ghost btn-sm"
+                                      aria-label={`下移 ${src.name} 优先级`}
                                       disabled={orderIdx === settings.scraperOrder.length - 1}
                                       onClick={() => handleMoveProvider(src.id, 1)}
                                       title="下移优先级"
@@ -1050,7 +1056,7 @@ export function SettingsPanel({
                       onClick={() => void handleDownloadUserscript()}
                     >
                       <Download size={14} />
-                      {downloadingScript ? '生成中...' : '重新生成并下载脚本 (.user.js)'}
+                      {downloadingScript ? '生成中…' : '重新生成并下载脚本 (.user.js)'}
                     </button>
 
                     <button

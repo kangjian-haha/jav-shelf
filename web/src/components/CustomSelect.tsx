@@ -41,7 +41,7 @@ export function CustomSelect<T extends string = string>({
   value,
   options,
   onChange,
-  placeholder = '请选择...',
+  placeholder = '请选择…',
   icon,
   className = '',
   style,
@@ -49,7 +49,7 @@ export function CustomSelect<T extends string = string>({
   menuAlign = 'start',
   menuHeader,
   searchable,
-  searchPlaceholder = '搜索选项...',
+  searchPlaceholder = '搜索选项…',
   highlightWhenSet = false,
   disabled = false,
 }: CustomSelectProps<T>) {

@@ -141,7 +141,7 @@ export function StudioDetail({
   if (loadingDetail && !detail) {
     return (
       <div style={{ padding: 64, textAlign: 'center', color: 'var(--text-muted)' }}>
-        正在加载片商详情与旗下作品...
+        正在加载片商详情与旗下作品…
       </div>
     );
   }
@@ -151,7 +151,7 @@ export function StudioDetail({
       <div className="empty-state">
         <Building2 size={36} color="var(--text-muted)" />
         <h2>未找到该片商</h2>
-        <button className="btn btn-secondary" onClick={onBack}>
+        <button type="button" className="btn btn-secondary" onClick={onBack}>
           <ArrowLeft size={14} /> 返回片商墙
         </button>
       </div>
@@ -297,10 +297,11 @@ export function StudioDetail({
                 </div>
               </div>
 
-              <div className="studio-actors-row" ref={actorRowRef}>
+              <div className="studio-actors-row" ref={actorRowRef} role="group" aria-label="按出演演员筛选">
                 {/* "All Actors" Portrait Card */}
                 <button
                   type="button"
+                  aria-pressed={selectedActorId === null}
                   className={`studio-actor-card ${selectedActorId === null ? 'active' : ''}`}
                   onClick={() => setSelectedActorId(null)}
                 >
@@ -321,6 +322,7 @@ export function StudioDetail({
                     <button
                       key={actor.id}
                       type="button"
+                      aria-pressed={active}
                       className={`studio-actor-card ${active ? 'active' : ''}`}
                       onClick={() => setSelectedActorId((prev) => (prev === actor.id ? null : actor.id))}
                       title={`筛选「${actor.name}」在 ${detail.studio.name} 的 ${actor.movieCount} 部作品`}
@@ -357,14 +359,15 @@ export function StudioDetail({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
             {selectedActor ? `${selectedActor.name} · 本片商作品` : '收录作品'}{' '}
-            <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: 14 }}>
+            <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: 14, fontVariantNumeric: 'tabular-nums' }}>
               ({movies.length})
             </span>
           </h2>
 
-          <div className="chip-row">
+          <div className="chip-row" role="group" aria-label="片商作品筛选">
             <button
               type="button"
+              aria-pressed={favoriteOnly}
               className={`chip ${favoriteOnly ? 'active' : ''}`}
               onClick={() => setFavoriteOnly((v) => !v)}
             >
@@ -372,6 +375,7 @@ export function StudioDetail({
             </button>
             <button
               type="button"
+              aria-pressed={subtitleOnly}
               className={`chip ${subtitleOnly ? 'active' : ''}`}
               onClick={() => setSubtitleOnly((v) => !v)}
             >
@@ -379,6 +383,7 @@ export function StudioDetail({
             </button>
             <button
               type="button"
+              aria-pressed={ltxOnly}
               className={`chip ${ltxOnly ? 'active' : ''}`}
               onClick={() => setLtxOnly((v) => !v)}
             >
@@ -386,6 +391,7 @@ export function StudioDetail({
             </button>
             <button
               type="button"
+              aria-pressed={uncensoredOnly}
               className={`chip ${uncensoredOnly ? 'active' : ''}`}
               onClick={() => setUncensoredOnly((v) => !v)}
             >
@@ -393,6 +399,7 @@ export function StudioDetail({
             </button>
             <button
               type="button"
+              aria-pressed={is4kOnly}
               className={`chip ${is4kOnly ? 'active' : ''}`}
               onClick={() => setIs4kOnly((v) => !v)}
             >
@@ -416,9 +423,11 @@ export function StudioDetail({
             onChange={(val) => setSortBy(val)}
           />
 
-          <div className="view-switcher">
+          <div className="view-switcher" role="group" aria-label="视图切换">
             <button
               type="button"
+              aria-pressed={viewMode === 'poster'}
+              aria-label="竖版海报墙"
               className={viewMode === 'poster' ? 'active' : ''}
               onClick={() => setViewMode('poster')}
               title="竖版海报墙"
@@ -427,6 +436,8 @@ export function StudioDetail({
             </button>
             <button
               type="button"
+              aria-pressed={viewMode === 'landscape'}
+              aria-label="横版大图墙"
               className={viewMode === 'landscape' ? 'active' : ''}
               onClick={() => setViewMode('landscape')}
               title="横版大图墙"
@@ -435,6 +446,8 @@ export function StudioDetail({
             </button>
             <button
               type="button"
+              aria-pressed={viewMode === 'list'}
+              aria-label="详细列表"
               className={viewMode === 'list' ? 'active' : ''}
               onClick={() => setViewMode('list')}
               title="详细列表"
@@ -448,7 +461,7 @@ export function StudioDetail({
       {/* Movies Grid */}
       {loadingMovies && movies.length === 0 ? (
         <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
-          正在加载作品...
+          正在加载作品…
         </div>
       ) : movies.length === 0 ? (
         <div className="empty-state">

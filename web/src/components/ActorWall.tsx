@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Download, Heart, RefreshCw, Search, User } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Download, Heart, RefreshCw, Search, User, X } from 'lucide-react';
 import { api, mediaUrl } from '../api/client';
 import type { ActorAvatarSyncStatus, ActorRecord } from '../types';
 import { ActorFavoriteButton } from './ActorFavoriteButton';
@@ -27,9 +27,30 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
   const [search, setSearch] = useState(query);
   const [favoriteRefresh, setFavoriteRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [syncStatus, setSyncStatus] = useState<ActorAvatarSyncStatus | null>(null);
   const [avatarBust, setAvatarBust] = useState(0);
   const wasRunningRef = useRef(false);
+
+  const fetchActors = useCallback(() => {
+    setLoading(true);
+    setLoadError('');
+    return api
+      .getActorPage(query, genderFilter, page, PAGE_SIZE, favoriteOnly)
+      .then((data) => {
+        const lastPage = Math.max(1, Math.ceil(data.genderCounts[genderFilter] / PAGE_SIZE));
+        if (page > lastPage) setFilters({ ...filters, page: lastPage });
+        else setResult(data);
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : '无法读取演员列表';
+        setLoadError(msg);
+        onNotify(msg);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [query, genderFilter, page, favoriteOnly, filters, setFilters, onNotify]);
 
   useEffect(() => {
     if (search.trim() === filters.query) return;
@@ -40,23 +61,8 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
   }, [search, filters, setFilters]);
 
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    api.getActorPage(query, genderFilter, page, PAGE_SIZE, favoriteOnly)
-      .then((data) => {
-        if (!active) return;
-        const lastPage = Math.max(1, Math.ceil(data.genderCounts[genderFilter] / PAGE_SIZE));
-        if (page > lastPage) setFilters({ ...filters, page: lastPage });
-        else setResult(data);
-      })
-      .catch((err) => {
-        if (active) onNotify(err.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
-  }, [filters, setFilters, favoriteRefresh, avatarBust, onNotify]);
+    void fetchActors();
+  }, [fetchActors, favoriteRefresh, avatarBust]);
 
   // Check initial sync status on mount
   useEffect(() => {
@@ -105,14 +111,28 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
       wasRunningRef.current = true;
       setSyncStatus(res.status);
       if (res.started) {
-        onNotify?.(force ? '正在从 Gfriends 强制刷新演员头像...' : '正在从 Gfriends 获取缺失的演员头像...');
+        onNotify?.(force ? '正在从 Gfriends 强制刷新演员头像…' : '正在从 Gfriends 获取缺失的演员头像…');
       }
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : '启动演员头像同步失败');
     }
   };
 
-  if (!result) return <div>{loading ? '加载演员列表中...' : '加载演员列表失败'}</div>;
+  if (!result) {
+    if (loading) {
+      return <div style={{ padding: 56, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载演员列表…</div>;
+    }
+    return (
+      <div className="empty-state" role="alert">
+        <User size={34} color="var(--accent-crimson)" />
+        <h2>无法加载演员列表</h2>
+        <p>{loadError || '请确认本地片库服务正常运行后重试。'}</p>
+        <button type="button" className="btn btn-secondary" onClick={() => void fetchActors()}>
+          重试加载
+        </button>
+      </div>
+    );
+  }
   const { items, genderCounts, favoriteCount, withAvatarCount, totalWithAvatarCount } = result;
   const isSyncing = Boolean(syncStatus?.running);
 
@@ -146,13 +166,14 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
       >
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>演员墙</h1>
-          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
             {favoriteOnly ? '已收藏 ' : '共 '}{genderCounts[genderFilter]} 位{genderFilter === 'all' ? '演员' : filterLabel}，其中 {withAvatarCount} 位已有头像
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
+            type="button"
             className="btn btn-primary btn-sm"
             disabled={isSyncing || genderCounts.all === 0}
             onClick={() => void handleSyncAvatars(false)}
@@ -161,13 +182,14 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
             {isSyncing ? <RefreshCw size={14} className="spin" /> : <Download size={14} />}
             {isSyncing
               ? syncStatus?.stage === 'loading_index'
-                ? '拉取 Gfriends 索引中...'
+                ? '拉取 Gfriends 索引中…'
                 : `同步中 ${syncStatus?.processed ?? 0}/${syncStatus?.total ?? 0}`
               : '获取演员头像'}
           </button>
 
           {totalWithAvatarCount > 0 && !isSyncing && (
             <button
+              type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => void handleSyncAvatars(true)}
               title="重新拉取 Gfriends 最新索引并刷新所有女优头像"
@@ -180,11 +202,23 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
           <div className="search-box" style={{ maxWidth: 280 }}>
             <Search size={15} />
             <input
+              type="search"
               className="input"
+              aria-label="搜索演员"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索演员姓名或曾用名..."
+              placeholder="搜索演员姓名或曾用名…"
             />
+            {search && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="清空搜索"
+                onClick={() => setSearch('')}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -246,13 +280,13 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
       )}
 
       {loading ? (
-        <div style={{ color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>加载演员列表中...</div>
+        <div style={{ color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>正在加载演员列表…</div>
       ) : favoriteOnly && items.length === 0 ? (
         <div className="empty-state">
           <Heart size={34} color="var(--accent)" />
           <h2>当前筛选下没有收藏的演员</h2>
           <p>点击演员头像左上角的爱心即可收藏。</p>
-          <button className="btn btn-secondary btn-sm" onClick={() => setFilters({ ...filters, favoriteOnly: false, page: 1 })}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFilters({ ...filters, favoriteOnly: false, page: 1 })}>
             关闭收藏筛选
           </button>
         </div>
@@ -287,10 +321,20 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
             return (
               <div
                 key={actor.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`查看演员「${actor.name}」详情，共 ${actor.movieCount} 部作品`}
                 className="actor-card"
                 onClick={() =>
                   onSelectActor({ id: actor.id, name: actor.name, avatarPath: actor.avatarPath })
                 }
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectActor({ id: actor.id, name: actor.name, avatarPath: actor.avatarPath });
+                  }
+                }}
               >
                 <div className="actor-thumb">
                   {displayAvatar ? (
@@ -344,7 +388,7 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
                       又名：{actor.aliases.join(' / ')}
                     </div>
                   )}
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                     {actor.movieCount} 部作品
                   </div>
                 </div>

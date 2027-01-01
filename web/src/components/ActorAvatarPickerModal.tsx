@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api, mediaUrl, previewImageUrl } from '../api/client';
 import type { ActorAvatarCandidate, ActorRecord } from '../types';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface ActorAvatarPickerModalProps {
   actor: ActorRecord;
@@ -40,6 +41,9 @@ export function ActorAvatarPickerModal({
   const [customUrl, setCustomUrl] = useState('');
   const [uploadingCustom, setUploadingCustom] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y(true, dialogRef, onClose);
 
   const loadCandidates = useCallback(
     async (refresh = false) => {
@@ -65,17 +69,6 @@ export function ActorAvatarPickerModal({
   useEffect(() => {
     void loadCandidates(false);
   }, [loadCandidates]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const counts = useMemo(() => {
     let gfriends = 0;
@@ -171,6 +164,11 @@ export function ActorAvatarPickerModal({
       onClick={onClose}
     >
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="avatar-picker-title"
+        tabIndex={-1}
         className="avatar-picker-modal"
         initial={{ opacity: 0, scale: 0.92, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -189,10 +187,10 @@ export function ActorAvatarPickerModal({
               )}
             </div>
             <div style={{ minWidth: 0 }}>
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h2 id="avatar-picker-title" style={{ margin: 0, fontSize: 17, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span>更换「{actor.name}」的头像</span>
                 {!loading && (
-                  <span className="badge badge-part" style={{ fontWeight: 500 }}>
+                  <span className="badge badge-part" style={{ fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
                     共 {candidates.length} 张候选
                   </span>
                 )}
@@ -211,7 +209,7 @@ export function ActorAvatarPickerModal({
               onClick={() => void loadCandidates(true)}
             >
               <RefreshCw size={13} className={refreshing ? 'spin' : ''} />
-              {refreshing ? '刷新中...' : '刷新索引'}
+              {refreshing ? '刷新中…' : '刷新索引'}
             </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
               <X size={18} />
@@ -221,9 +219,10 @@ export function ActorAvatarPickerModal({
 
         {/* Source Filter Chips */}
         <div className="avatar-picker-toolbar">
-          <div className="chip-row">
+          <div className="chip-row" role="group" aria-label="候选头像来源筛选">
             <button
               type="button"
+              aria-pressed={sourceFilter === 'all'}
               className={`chip ${sourceFilter === 'all' ? 'active' : ''}`}
               onClick={() => setSourceFilter('all')}
             >
@@ -232,6 +231,7 @@ export function ActorAvatarPickerModal({
             {counts.gfriends > 0 && (
               <button
                 type="button"
+                aria-pressed={sourceFilter === 'gfriends'}
                 className={`chip ${sourceFilter === 'gfriends' ? 'active' : ''}`}
                 onClick={() => setSourceFilter('gfriends')}
               >
@@ -241,6 +241,7 @@ export function ActorAvatarPickerModal({
             {counts.javbus > 0 && (
               <button
                 type="button"
+                aria-pressed={sourceFilter === 'javbus'}
                 className={`chip ${sourceFilter === 'javbus' ? 'active' : ''}`}
                 onClick={() => setSourceFilter('javbus')}
               >
@@ -250,6 +251,7 @@ export function ActorAvatarPickerModal({
             {counts.wikipedia > 0 && (
               <button
                 type="button"
+                aria-pressed={sourceFilter === 'wikipedia'}
                 className={`chip ${sourceFilter === 'wikipedia' ? 'active' : ''}`}
                 onClick={() => setSourceFilter('wikipedia')}
               >
@@ -284,7 +286,7 @@ export function ActorAvatarPickerModal({
             <div className="avatar-picker-empty">
               <Loader2 size={26} className="spin" color="var(--accent)" />
               <div style={{ marginTop: 10, fontSize: 13.5, color: 'var(--text-secondary)' }}>
-                正在从 Gfriends 图库、JavBus 与 Wikipedia 搜索候选头像...
+                正在从 Gfriends 图库、JavBus 与 Wikipedia 搜索候选头像…
               </div>
             </div>
           ) : filteredCandidates.length === 0 ? (
@@ -348,7 +350,7 @@ export function ActorAvatarPickerModal({
                         {isApplying ? (
                           <span className="avatar-apply-pill">
                             <Loader2 size={14} className="spin" />
-                            正在应用...
+                            正在应用…
                           </span>
                         ) : (
                           <span className="avatar-apply-pill">
@@ -381,7 +383,8 @@ export function ActorAvatarPickerModal({
             className="input"
             value={customUrl}
             onChange={(e) => setCustomUrl(e.target.value)}
-            placeholder="或直接粘贴任意图片直链（http/https）作为自定义头像..."
+            aria-label="自定义头像图片链接"
+            placeholder="或直接粘贴任意图片直链（http/https）作为自定义头像…"
             style={{ flex: 1, padding: '6px 10px', fontSize: 12.5 }}
           />
           <button
@@ -389,7 +392,7 @@ export function ActorAvatarPickerModal({
             className="btn btn-primary btn-sm"
             disabled={!customUrl.trim() || uploadingCustom || Boolean(applyingId)}
           >
-            {uploadingCustom ? '应用中...' : '应用链接'}
+            {uploadingCustom ? '应用中…' : '应用链接'}
           </button>
         </form>
       </motion.div>

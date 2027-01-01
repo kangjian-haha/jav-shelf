@@ -36,18 +36,21 @@ describe('codeParser', () => {
     expect(res.hasRecognizedCode).toBe(true);
   });
 
-  it('detects LTX flag independently and restored/wm as uncensored', () => {
+  it('detects LTX, restored, and restored_wm suffixes uniformly as LTX', () => {
     const ltx = parseVideoFilename('489155.com@JUR-897-LTX.mp4');
     expect(ltx.code).toBe('JUR-897');
     expect(ltx.isLtx).toBe(true);
+    expect(ltx.isUncensored).toBe(false);
     expect(ltx.hasSubtitle).toBe(false);
 
     const restored = parseVideoFilename('www.98T.la@MIDA-574.restored [HEVC].mp4');
     expect(restored.code).toBe('MIDA-574');
-    expect(restored.isUncensored).toBe(true);
+    expect(restored.isLtx).toBe(true);
+    expect(restored.isUncensored).toBe(false);
 
     const restoredWm = parseVideoFilename('www.98T.la@ABP-159_restored_wm.mp4');
     expect(restoredWm.code).toBe('ABP-159');
-    expect(restoredWm.isUncensored).toBe(true);
+    expect(restoredWm.isLtx).toBe(true);
+    expect(restoredWm.isUncensored).toBe(false);
   });
 });

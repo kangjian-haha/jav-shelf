@@ -286,35 +286,68 @@ function migrateSchema(db: DatabaseSync): void {
     `);
   }
 
-  // Backfill is_ltx and newly recognized uncensored/restored markers for existing movies
+  // Backfill is_ltx for ltx / restored / restored_wm markers and migrate legacy restored uncensored flags
   const candidateFiles = db
     .prepare(
-      `SELECT mf.movie_id, mf.file_name, mf.relative_path, m.is_ltx, m.is_uncensored
+      `SELECT mf.movie_id, mf.file_name, mf.relative_path, m.is_ltx, m.is_uncensored, m.is_leaked, m.manual_locked
        FROM movie_files mf
        JOIN movies m ON m.id = mf.movie_id
-       WHERE (m.is_ltx = 0 AND (mf.file_name LIKE '%ltx%' OR mf.relative_path LIKE '%ltx%'))
-          OR (m.is_uncensored = 0 AND (
-                mf.file_name LIKE '%restored%' OR mf.relative_path LIKE '%restored%'
-                OR mf.file_name LIKE '%wm%' OR mf.relative_path LIKE '%wm%'
-             ))`,
+       WHERE mf.file_name LIKE '%ltx%' OR mf.relative_path LIKE '%ltx%'
+          OR mf.file_name LIKE '%restored%' OR mf.relative_path LIKE '%restored%'`,
     )
-    .all() as { movie_id: string; file_name: string; relative_path: string; is_ltx: number; is_uncensored: number }[];
+    .all() as {
+      movie_id: string;
+      file_name: string;
+      relative_path: string;
+      is_ltx: number;
+      is_uncensored: number;
+      is_leaked: number;
+      manual_locked: number;
+    }[];
 
   if (candidateFiles.length > 0) {
-    const markLtx = db.prepare('UPDATE movies SET is_ltx = 1 WHERE id = ?');
-    const markUnc = db.prepare('UPDATE movies SET is_uncensored = 1 WHERE id = ?');
-    const markedLtx = new Set<string>();
-    const markedUnc = new Set<string>();
+    const byMovie = new Map<
+      string,
+      { is_ltx: number; is_uncensored: number; is_leaked: number; manual_locked: number; files: { file_name: string; relative_path: string }[] }
+    >();
     for (const row of candidateFiles) {
-      const parentDir = path.basename(path.dirname(row.relative_path));
-      const parsed = parseVideoFilename(row.file_name, parentDir === '.' ? '' : parentDir);
-      if (parsed.isLtx && !row.is_ltx && !markedLtx.has(row.movie_id)) {
-        markLtx.run(row.movie_id);
-        markedLtx.add(row.movie_id);
+      let entry = byMovie.get(row.movie_id);
+      if (!entry) {
+        entry = {
+          is_ltx: row.is_ltx,
+          is_uncensored: row.is_uncensored,
+          is_leaked: row.is_leaked,
+          manual_locked: row.manual_locked,
+          files: [],
+        };
+        byMovie.set(row.movie_id, entry);
       }
-      if (parsed.isUncensored && !row.is_uncensored && !markedUnc.has(row.movie_id)) {
-        markUnc.run(row.movie_id);
-        markedUnc.add(row.movie_id);
+      entry.files.push({ file_name: row.file_name, relative_path: row.relative_path });
+    }
+
+    const markLtx = db.prepare('UPDATE movies SET is_ltx = 1 WHERE id = ?');
+    const clearLegacyRestoredUnc = db.prepare('UPDATE movies SET is_uncensored = 0 WHERE id = ?');
+    const getAllMovieFiles = db.prepare('SELECT file_name, relative_path FROM movie_files WHERE movie_id = ?');
+
+    for (const [movieId, info] of byMovie.entries()) {
+      const allFiles = getAllMovieFiles.all(movieId) as { file_name: string; relative_path: string }[];
+      let anyLtx = false;
+      let anyUnc = false;
+      let anyRestored = false;
+
+      for (const f of allFiles) {
+        const parentDir = path.basename(path.dirname(f.relative_path));
+        const parsed = parseVideoFilename(f.file_name, parentDir === '.' ? '' : parentDir);
+        if (parsed.isLtx) anyLtx = true;
+        if (parsed.isUncensored) anyUnc = true;
+        if (/restored/i.test(`${parentDir} ${f.file_name}`)) anyRestored = true;
+      }
+
+      if (anyLtx && !info.is_ltx) {
+        markLtx.run(movieId);
+      }
+      if (anyRestored && info.is_uncensored && !anyUnc && !info.is_leaked && !info.manual_locked) {
+        clearLegacyRestoredUnc.run(movieId);
       }
     }
   }

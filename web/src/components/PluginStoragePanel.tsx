@@ -3,6 +3,7 @@ import { FolderOpen, HardDrive, RefreshCw, RotateCcw } from 'lucide-react';
 import type { PluginState, PluginStorageInfo } from '../../../shared/plugins';
 import { formatBytes } from '../api/client';
 import { aiError } from './AiSettings';
+import { useConfirm } from './ConfirmDialog';
 
 export function PluginStoragePanel({ active, plugins, migrating, onNotify }: {
   active: boolean;
@@ -10,6 +11,7 @@ export function PluginStoragePanel({ active, plugins, migrating, onNotify }: {
   migrating: boolean;
   onNotify: (message: string) => void;
 }) {
+  const confirm = useConfirm();
   const desktop = window.javShelfDesktop!;
   const bridge = desktop.plugins;
   const [info, setInfo] = useState<PluginStorageInfo>();
@@ -48,7 +50,13 @@ export function PluginStoragePanel({ active, plugins, migrating, onNotify }: {
   async function move(destination: string | null) {
     if (!info) return;
     const next = destination ?? info.defaultDirectory;
-    if (!window.confirm(`将插件、托管运行库和模型（${formatBytes(info.totalBytes)}）迁移至以下目录？\n\n${next}\n\n校验通过后切换目录并清理旧副本。不会移动影片、片库数据库或关联的外部程序。`)) return;
+    const ok = await confirm({
+      title: destination === null ? '恢复插件默认存储目录？' : '迁移插件与模型存储目录？',
+      message: `将插件、托管运行库和模型（${formatBytes(info.totalBytes)}）迁移至：\n${next}\n\n校验通过后自动切换目录并清理旧副本。不会移动影片、片库数据库或关联的外部程序。`,
+      confirmLabel: destination === null ? '恢复并迁移' : '开始迁移',
+      cancelLabel: '暂不迁移',
+    });
+    if (!ok) return;
     setStarting(true);
     setError('');
     setWarning('');

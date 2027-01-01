@@ -34,6 +34,7 @@ import { MovieEditModal } from './MovieEditModal';
 import { PosterImage } from './PosterImage';
 import { RescrapeModal } from './RescrapeModal';
 import { SiteLogo, SourceBadge } from './SiteLogo';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 export interface OriginRect {
   left: number;
@@ -86,7 +87,16 @@ export function MovieDetail({
   });
   const touchStartXRef = useRef<number | null>(null);
   const lightboxRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const wheelCooldownRef = useRef(0);
+
+  useDialogA11y(
+    true,
+    dialogRef,
+    onClose,
+    undefined,
+    lightboxIndex !== null || showRescrapeModal || showEditModal,
+  );
 
   const modalOrigin = useMemo(() => {
     if (!originRect || typeof window === 'undefined') {
@@ -102,18 +112,6 @@ export function MovieDetail({
     const scale = Math.max(0.24, Math.min(0.62, originRect.width / Math.max(targetW, 320)));
     return { x, y, scale };
   }, [originRect]);
-
-  useEffect(() => {
-    if (lightboxIndex !== null || showRescrapeModal || showEditModal) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.cselect-menu')) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxIndex, showRescrapeModal, showEditModal, onClose]);
 
   useEffect(() => {
     if (movie.scrapeUrl) return;
@@ -378,6 +376,11 @@ export function MovieDetail({
       onClick={onClose}
     >
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="movie-detail-title"
+        tabIndex={-1}
         className="detail-modal detail-modal-split"
         initial={{
           x: modalOrigin.x,
@@ -406,7 +409,7 @@ export function MovieDetail({
         style={{ willChange: 'transform, opacity' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <button className="detail-close" onClick={onClose} aria-label="关闭详情">
+        <button type="button" className="detail-close" onClick={onClose} aria-label="关闭详情">
           <X size={18} />
         </button>
 
@@ -416,30 +419,32 @@ export function MovieDetail({
               <div className="detail-left-bg" style={{ backgroundImage: `url(${fanartUrl})` }} />
             )}
             <div className="detail-left-content">
-              <div
-                className={`detail-cover-stage ${fanartUrl || coverUrl ? 'clickable' : ''}`}
-                title={fanartUrl || coverUrl ? '点击预览高清大图与剧照画廊' : undefined}
-                onClick={() => openLightboxUrl(fanartUrl || coverUrl)}
-              >
-                {fanartUrl || coverUrl ? (
-                  <>
-                    <PosterImage
-                      src={(fanartUrl || coverUrl)!}
-                      alt={movie.title}
-                      framing="landscape"
-                    />
-                    <span className="detail-cover-hint">
-                      <Expand size={12} />
-                      查看大图{galleryItems.length > 1 ? ` · ${galleryItems.length}张` : ''}
-                    </span>
-                  </>
-                ) : (
+              {fanartUrl || coverUrl ? (
+                <button
+                  type="button"
+                  className="detail-cover-stage clickable"
+                  title="点击预览高清大图与剧照画廊"
+                  aria-label={`查看大图${galleryItems.length > 1 ? `（共 ${galleryItems.length} 张）` : ''}`}
+                  onClick={() => openLightboxUrl(fanartUrl || coverUrl)}
+                >
+                  <PosterImage
+                    src={(fanartUrl || coverUrl)!}
+                    alt={movie.title}
+                    framing="landscape"
+                  />
+                  <span className="detail-cover-hint">
+                    <Expand size={12} />
+                    查看大图{galleryItems.length > 1 ? ` · ${galleryItems.length} 张` : ''}
+                  </span>
+                </button>
+              ) : (
+                <div className="detail-cover-stage">
                   <div className="poster-fallback">
                     <div className="poster-fallback-code">{movie.code}</div>
                     <div className="poster-fallback-sub">暂无封面</div>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               <section className="detail-files" aria-label="播放文件">
                 <div className="detail-files-heading">
@@ -571,9 +576,11 @@ export function MovieDetail({
                     <div>
                       {[1, 2, 3, 4, 5].map((n) => (
                         <button
+                          type="button"
                           key={n}
                           onClick={() => void handleRating(n)}
                           title={`评 ${n} 星`}
+                          aria-label={`评 ${n} 星`}
                           aria-pressed={movie.rating === n}
                         >
                           <Star
@@ -597,19 +604,19 @@ export function MovieDetail({
                   )}
                 </div>
                 <div className="detail-tools">
-                  <button aria-pressed={movie.isFavorite} onClick={() => void handleToggleFavorite()}>
+                  <button type="button" aria-pressed={movie.isFavorite} onClick={() => void handleToggleFavorite()}>
                     <Heart size={17} fill={movie.isFavorite ? 'currentColor' : 'none'} />
                     {movie.isFavorite ? '已收藏' : '收藏'}
                   </button>
-                  <button className="detail-watched" aria-pressed={movie.isWatched} onClick={() => void handleToggleWatched()}>
+                  <button type="button" className="detail-watched" aria-pressed={movie.isWatched} onClick={() => void handleToggleWatched()}>
                     <CheckCircle2 size={17} />
                     {movie.isWatched ? `已看 (${movie.playCount})` : '标记已看'}
                   </button>
-                  <button title="编辑资料 / 封面" onClick={() => setShowEditModal(true)}>
+                  <button type="button" title="编辑资料 / 封面" onClick={() => setShowEditModal(true)}>
                     <Edit3 size={17} />
                     编辑资料
                   </button>
-                  <button onClick={() => setShowRescrapeModal(true)}>
+                  <button type="button" onClick={() => setShowRescrapeModal(true)}>
                     <RefreshCw size={17} />
                     多源重刮
                   </button>
@@ -666,7 +673,7 @@ export function MovieDetail({
                     />
                   ))}
               </div>
-              <h1 style={{ margin: 0, fontSize: 20, lineHeight: 1.4, fontWeight: 700, paddingRight: 28 }}>
+              <h1 id="movie-detail-title" style={{ margin: 0, fontSize: 20, lineHeight: 1.45, fontWeight: 700, paddingRight: 28 }}>
                 {display === 'original' ? movie.title : movie.titleZh || movie.title}
               </h1>
               {display === 'both' && movie.titleZh && <div className="ai-note">{movie.title}</div>}
@@ -715,14 +722,14 @@ export function MovieDetail({
             <div className="info-grid">
               <div>
                 <div className="info-label">发行日期</div>
-                <div className="info-value">{movie.releaseDate || '--'}</div>
+                <div className="info-value info-value-num">{movie.releaseDate || '--'}</div>
               </div>
               <div>
                 <div className="info-label">时长</div>
-                <div className="info-value">{formatDuration(movie.durationSec)}</div>
+                <div className="info-value info-value-num">{formatDuration(movie.durationSec)}</div>
               </div>
               <div>
-                <div className="info-label">制作商</div>
+                <div className="info-label">片商</div>
                 {movie.studio && onFilterStudio ? (
                   <button
                     type="button"
@@ -802,6 +809,7 @@ export function MovieDetail({
                 {customTags.map((tag) => (
                   <span key={tag.id} className="tag-pill custom">
                     <button
+                      type="button"
                       onClick={() => {
                         onFilterTag(tag.id);
                         onClose();
@@ -809,7 +817,13 @@ export function MovieDetail({
                     >
                       {tag.name}
                     </button>
-                    <button onClick={() => void handleRemoveTag(tag.id)} title="移除标签" style={{ opacity: 0.75 }}>
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveTag(tag.id)}
+                      title="移除标签"
+                      aria-label={`移除标签：${tag.name}`}
+                      style={{ opacity: 0.75 }}
+                    >
                       <X size={12} />
                     </button>
                   </span>
@@ -823,9 +837,10 @@ export function MovieDetail({
                 >
                   <input
                     className="input"
+                    aria-label="添加自定义标签"
                     value={newTag}
                     onChange={(e) => setNewTag(e.target.value)}
-                    placeholder="添加自定义标签..."
+                    placeholder="添加自定义标签…"
                     style={{ padding: '4px 10px', fontSize: 12, width: 150 }}
                   />
                   <button type="submit" className="btn btn-secondary btn-sm">
@@ -840,6 +855,7 @@ export function MovieDetail({
                   <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
                     {scrapedTags.map((tag) => (
                       <button
+                        type="button"
                         key={tag.id}
                         className="tag-pill"
                         onClick={() => {
@@ -861,13 +877,15 @@ export function MovieDetail({
                 <div className="detail-section-title">预览剧照 ({stillUrls.length})</div>
                 <div className="stills-grid stills-grid-compact">
                   {stillUrls.map((src, idx) => (
-                    <img
+                    <button
+                      type="button"
                       key={src}
-                      src={src}
-                      alt={`剧照 ${idx + 1}`}
-                      loading="lazy"
+                      className="still-thumb-btn"
+                      aria-label={`查看大图：剧照 ${idx + 1}`}
                       onClick={() => openLightboxUrl(src)}
-                    />
+                    >
+                      <img src={src} alt={`剧照 ${idx + 1}`} loading="lazy" />
+                    </button>
                   ))}
                 </div>
               </div>
@@ -877,27 +895,34 @@ export function MovieDetail({
             {(movie.plot || (display !== 'original' && movie.plotZh)) && (
               <div>
                 <div className="detail-section-title">简介</div>
-                <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+                <p className="detail-plot">
                   {display === 'original' ? movie.plot : movie.plotZh || movie.plot}
                 </p>
-                {display === 'both' && movie.plotZh && <p className="ai-note">{movie.plot}</p>}
+                {display === 'both' && movie.plotZh && <p className="ai-note detail-plot">{movie.plot}</p>}
               </div>
             )}
 
             <div>
               <div className="detail-section-title">个人备注</div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveNotes();
+                }}
+                style={{ display: 'flex', gap: 8 }}
+              >
                 <input
                   className="input"
+                  aria-label="个人备注"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="写点观影感受或记录..."
+                  placeholder="写点观影感受或记录…"
                   style={{ flex: 1 }}
                 />
-                <button className="btn btn-secondary" onClick={() => void handleSaveNotes()}>
-                  保存
+                <button type="submit" className="btn btn-secondary">
+                  保存备注
                 </button>
-              </div>
+              </form>
             </div>
           </div>
         </div>

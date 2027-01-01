@@ -295,7 +295,7 @@ export function ActorDetail({
   if (loading && !detail) {
     return (
       <div style={{ padding: 64, textAlign: 'center', color: 'var(--text-muted)' }}>
-        正在加载演员详情与作品...
+        正在加载演员详情与作品…
       </div>
     );
   }
@@ -305,7 +305,7 @@ export function ActorDetail({
       <div className="empty-state">
         <User size={36} color="var(--text-muted)" />
         <h2>未找到该演员</h2>
-        <button className="btn btn-secondary" onClick={onBack}>
+        <button type="button" className="btn btn-secondary" onClick={onBack}>
           <ArrowLeft size={14} /> 返回演员墙
         </button>
       </div>
@@ -331,13 +331,14 @@ export function ActorDetail({
     <div className="actor-detail-page">
       {/* Top Action Bar */}
       <div className="actor-detail-topbar">
-        <button className="btn btn-secondary btn-sm" onClick={onBack}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
           <ArrowLeft size={14} />
           返回演员墙
         </button>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
+            type="button"
             className="btn btn-secondary btn-sm"
             onClick={() => {
               setMergePreselectIds([]);
@@ -349,6 +350,7 @@ export function ActorDetail({
           </button>
 
           <button
+            type="button"
             className="btn btn-secondary btn-sm"
             onClick={() => setShowAvatarPicker(true)}
           >
@@ -357,12 +359,13 @@ export function ActorDetail({
           </button>
 
           <button
+            type="button"
             className="btn btn-secondary btn-sm"
             disabled={fetchingProfile}
             onClick={() => void handleFetchProfile(false)}
           >
             <RefreshCw size={13} className={fetchingProfile ? 'spin' : ''} />
-            {fetchingProfile ? '获取资料中...' : '刷新演员资料'}
+            {fetchingProfile ? '获取资料中…' : '刷新演员资料'}
           </button>
         </div>
       </div>
@@ -373,10 +376,12 @@ export function ActorDetail({
           <div className="actor-hero-bg" style={{ backgroundImage: `url(${heroBgUrl})` }} />
         )}
         <div className="actor-hero-content">
-          <div
+          <button
+            type="button"
             className="actor-hero-portrait clickable"
             onClick={() => setShowAvatarPicker(true)}
             title="点击切换候选头像或上传本地图片"
+            aria-label={`更换「${actor.name}」的头像`}
           >
             {avatarUrl ? (
               <img
@@ -393,7 +398,7 @@ export function ActorDetail({
               <Camera size={13} />
               <span>更换头像</span>
             </div>
-          </div>
+          </button>
 
           <div className="actor-hero-info">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -442,6 +447,7 @@ export function ActorDetail({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    aria-label="修改演员主名"
                     title="修改主名（可将旧名自动保留为别名）"
                     onClick={() => {
                       setNameDraft(actor.name);
@@ -478,6 +484,7 @@ export function ActorDetail({
                   <span>{alias}</span>
                   <button
                     type="button"
+                    aria-label={`移除别名：${alias}`}
                     title={`移除别名「${alias}」`}
                     onClick={() => void handleRemoveAlias(alias)}
                   >
@@ -495,9 +502,10 @@ export function ActorDetail({
                 >
                   <input
                     className="input"
+                    aria-label="输入曾用名"
                     value={aliasDraft}
                     onChange={(e) => setAliasDraft(e.target.value)}
-                    placeholder="输入曾用名，多个用逗号隔开..."
+                    placeholder="输入曾用名，多个用逗号隔开…"
                     style={{ padding: '3px 9px', fontSize: 12, width: 200 }}
                     autoFocus
                   />
@@ -507,6 +515,7 @@ export function ActorDetail({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    aria-label="取消添加曾用名"
                     style={{ padding: '3px 6px' }}
                     onClick={() => {
                       setAddingAlias(false);
@@ -562,7 +571,7 @@ export function ActorDetail({
             ) : (
               <p className="actor-bio" style={{ color: 'var(--text-muted)' }}>
                 {fetchingProfile
-                  ? '正在从公开资料库拉取该演员的个人简介与档案...'
+                  ? '正在从公开资料库拉取该演员的个人简介与档案…'
                   : '暂未拉取到详细简介，可点击上方「刷新演员资料」或直接跳转 JavBus 演员主页查看。'}
               </p>
             )}
@@ -662,35 +671,45 @@ export function ActorDetail({
       <div className="actor-works-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-            名下作品 <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: 14 }}>({movies.length})</span>
+            名下作品 <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: 14, fontVariantNumeric: 'tabular-nums' }}>({movies.length})</span>
           </h2>
 
-          <div className="chip-row">
+          <div className="chip-row" role="group" aria-label="名下作品筛选">
             <button
+              type="button"
+              aria-pressed={favoriteOnly}
               className={`chip ${favoriteOnly ? 'active' : ''}`}
               onClick={() => setFavoriteOnly((v) => !v)}
             >
               <Heart size={12} /> 收藏影片
             </button>
             <button
+              type="button"
+              aria-pressed={subtitleOnly}
               className={`chip ${subtitleOnly ? 'active' : ''}`}
               onClick={() => setSubtitleOnly((v) => !v)}
             >
               中字
             </button>
             <button
+              type="button"
+              aria-pressed={ltxOnly}
               className={`chip ${ltxOnly ? 'active' : ''}`}
               onClick={() => setLtxOnly((v) => !v)}
             >
               LTX
             </button>
             <button
+              type="button"
+              aria-pressed={uncensoredOnly}
               className={`chip ${uncensoredOnly ? 'active' : ''}`}
               onClick={() => setUncensoredOnly((v) => !v)}
             >
               无码/破解
             </button>
             <button
+              type="button"
+              aria-pressed={is4kOnly}
               className={`chip ${is4kOnly ? 'active' : ''}`}
               onClick={() => setIs4kOnly((v) => !v)}
             >
@@ -714,8 +733,11 @@ export function ActorDetail({
             onChange={(val) => setSortBy(val)}
           />
 
-          <div className="view-switcher">
+          <div className="view-switcher" role="group" aria-label="视图切换">
             <button
+              type="button"
+              aria-pressed={viewMode === 'poster'}
+              aria-label="竖版海报墙"
               className={viewMode === 'poster' ? 'active' : ''}
               onClick={() => setViewMode('poster')}
               title="竖版海报墙"
@@ -723,6 +745,9 @@ export function ActorDetail({
               <LayoutGrid size={15} />
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === 'landscape'}
+              aria-label="横版大图墙"
               className={viewMode === 'landscape' ? 'active' : ''}
               onClick={() => setViewMode('landscape')}
               title="横版大图墙"
@@ -730,6 +755,9 @@ export function ActorDetail({
               <Grid2x2 size={15} />
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === 'list'}
+              aria-label="详细列表"
               className={viewMode === 'list' ? 'active' : ''}
               onClick={() => setViewMode('list')}
               title="详细列表"

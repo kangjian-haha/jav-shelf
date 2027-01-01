@@ -16,6 +16,8 @@ import {
 import { api, formatBytes, mediaUrl } from '../api/client';
 import type { MovieSummary, SeriesOverviewItem, TaxonomyOverviewResponse } from '../types';
 import { PosterImage } from './PosterImage';
+import { useConfirm } from './ConfirmDialog';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface TaxonomyPanelProps {
   onFilterSeries: (series: string) => void;
@@ -32,6 +34,7 @@ export function TaxonomyPanel({
   onChanged,
   onNotify,
 }: TaxonomyPanelProps) {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState<TaxTab>('series');
   const [data, setData] = useState<TaxonomyOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,6 +51,10 @@ export function TaxonomyPanel({
   const [loadingSeriesMovies, setLoadingSeriesMovies] = useState(false);
   const [savingSeriesCover, setSavingSeriesCover] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const coverDialogRef = useRef<HTMLDivElement | null>(null);
+
+  const closeCoverModal = useCallback(() => setCoverModalSeries(null), []);
+  useDialogA11y(Boolean(coverModalSeries), coverDialogRef, closeCoverModal);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -64,15 +71,6 @@ export function TaxonomyPanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!coverModalSeries) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCoverModalSeries(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [coverModalSeries]);
 
   const switchTab = (next: TaxTab) => {
     setActiveTab(next);
@@ -116,8 +114,19 @@ export function TaxonomyPanel({
     }
   };
 
-  const handleDeleteTag = async (tagId: string, tagName: string) => {
+  const handleDeleteTag = async (tagId: string, tagName: string, movieCount = 0) => {
     if (deletingTagId) return;
+    const ok = await confirm({
+      title: `删除标签「${tagName}」？`,
+      message:
+        movieCount > 0
+          ? `将从关联的 ${movieCount} 部影片中移除此标签，不会影响影片本身或原文件。`
+          : '将永久删除该标签，不会影响任何影片或原文件。',
+      confirmLabel: '删除标签',
+      cancelLabel: '保留标签',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setDeletingTagId(tagId);
     try {
       await api.deleteTag(tagId);
@@ -221,15 +230,28 @@ export function TaxonomyPanel({
           <div className="search-box" style={{ width: 220 }}>
             <Search size={14} />
             <input
+              type="search"
               className="input"
+              aria-label="搜索系列或标签"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索系列或标签..."
+              placeholder="搜索系列或标签…"
             />
+            {search && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="清空搜索"
+                onClick={() => setSearch('')}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
 
           <button
             type="button"
+            aria-pressed={mergeMode}
             className={`btn btn-sm ${mergeMode ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => {
               setMergeMode((v) => !v);
@@ -244,23 +266,27 @@ export function TaxonomyPanel({
       </div>
 
       {/* Sub Tabs */}
-      <div className="taxonomy-tabs">
+      <div className="taxonomy-tabs" role="tablist" aria-label="分类视图">
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'series'}
           className={`taxonomy-tab ${activeTab === 'series' ? 'active' : ''}`}
           onClick={() => switchTab('series')}
         >
           <Layers size={15} />
-          <span>系列 Series</span>
+          <span>系列</span>
           <span className="nav-badge">{data?.series.length ?? 0}</span>
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'tags'}
           className={`taxonomy-tab ${activeTab === 'tags' ? 'active' : ''}`}
           onClick={() => switchTab('tags')}
         >
           <Tag size={15} />
-          <span>标签 Tags</span>
+          <span>标签</span>
           <span className="nav-badge">{data?.tags.length ?? 0}</span>
         </button>
       </div>
@@ -269,14 +295,15 @@ export function TaxonomyPanel({
       {mergeMode && (
         <div className="panel-card" style={{ borderColor: 'var(--border-strong)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <GitMerge size={16} color="var(--accent)" />
-          <span style={{ fontSize: 13 }}>
+          <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
             已选 <strong style={{ color: 'var(--accent)' }}>{selectedKeys.length}</strong> 项，合并为目标名称：
           </span>
           <input
             className="input"
+            aria-label="合并后的标准名称"
             value={targetName}
             onChange={(e) => setTargetName(e.target.value)}
-            placeholder="输入保留的标准名称..."
+            placeholder="输入保留的标准名称…"
             style={{ width: 220, padding: '6px 10px' }}
           />
           <button
@@ -285,7 +312,7 @@ export function TaxonomyPanel({
             disabled={selectedKeys.length === 0 || !targetName.trim() || merging}
             onClick={() => void handleConfirmMerge()}
           >
-            {merging ? '合并中...' : '确认合并'}
+            {merging ? '合并中…' : '确认合并'}
           </button>
           <button
             type="button"
@@ -301,7 +328,7 @@ export function TaxonomyPanel({
       )}
 
       {loading ? (
-        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在汇总分类数据...</div>
+        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在汇总分类数据…</div>
       ) : activeTab === 'series' ? (
         filteredSeries.length === 0 ? (
           <div className="empty-state" style={{ marginTop: 12 }}>
@@ -438,16 +465,17 @@ export function TaxonomyPanel({
                 <div className="taxonomy-card-meta taxonomy-card-meta-row mono">
                   <span>{t.movieCount ?? 0} 部</span>
                   {!mergeMode && (
-                    <button
-                      type="button"
-                      className="taxonomy-tag-del"
-                      title={`删除标签「${t.name}」`}
-                      disabled={deletingTagId === t.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDeleteTag(t.id, t.name);
-                      }}
-                    >
+                      <button
+                        type="button"
+                        className="taxonomy-tag-del"
+                        aria-label={`删除标签：${t.name}`}
+                        title={`删除标签「${t.name}」`}
+                        disabled={deletingTagId === t.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteTag(t.id, t.name, t.movieCount ?? 0);
+                        }}
+                      >
                       <Trash2 size={13} />
                     </button>
                   )}
@@ -467,14 +495,21 @@ export function TaxonomyPanel({
               if (e.target === e.currentTarget) setCoverModalSeries(null);
             }}
           >
-            <div className="studio-norm-modal series-cover-modal" role="dialog" aria-modal="true">
+            <div
+              ref={coverDialogRef}
+              className="studio-norm-modal series-cover-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="series-cover-modal-title"
+              tabIndex={-1}
+            >
               <div className="studio-norm-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <ImageIcon size={18} color="var(--accent)" />
                   <div>
-                    <h2 style={{ margin: 0, fontSize: 17 }}>选择系列代表封面</h2>
+                    <h2 id="series-cover-modal-title" style={{ margin: 0, fontSize: 17 }}>选择系列代表封面</h2>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                      {coverModalSeries.name} · 从本系列影片封面对挑选，或上传自定义海报
+                      {coverModalSeries.name} · 从本系列影片封面中挑选，或上传自定义海报
                     </div>
                   </div>
                 </div>
@@ -526,7 +561,7 @@ export function TaxonomyPanel({
 
                 {loadingSeriesMovies ? (
                   <div style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
-                    正在加载系列内影片封面...
+                    正在加载系列内影片封面…
                   </div>
                 ) : (
                   <div className="series-cover-picker-grid">

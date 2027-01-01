@@ -9,6 +9,7 @@ import type { MovieFileRecord } from '../types';
 import { AiPluginPanel } from './AiPluginPanel';
 import { exportDefaults, modeLabels } from './PluginSettings';
 import { CustomSelect } from './CustomSelect';
+import { useConfirm } from './ConfirmDialog';
 import '../styles/plugins.css';
 
 const bridge = window.javShelfDesktop?.plugins;
@@ -31,6 +32,7 @@ interface PluginCenterProps {
 }
 
 export function PluginCenterPanel({ view, onView, onSettings, onNotify }: PluginCenterProps) {
+  const confirm = useConfirm();
   const [state, setState] = useState<PluginState>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -241,10 +243,15 @@ export function PluginCenterPanel({ view, onView, onSettings, onNotify }: Plugin
                           {item.enabled ? '停用' : '启用'}
                         </button>
                       )}
-                      <button className="btn btn-ghost btn-sm" disabled={managing} onClick={() => {
-                        if (window.confirm(`卸载「${item.name}」将移除插件和快捷入口，保留原视频、导出文件和运行库。确认卸载？`)) {
-                          void run({ type: 'uninstallPlugin', pluginId: item.id });
-                        }
+                      <button className="btn btn-ghost btn-sm" disabled={managing} onClick={async () => {
+                        const ok = await confirm({
+                          title: `卸载「${item.name}」？`,
+                          message: '将移除插件及快捷入口，保留原视频、导出文件和已安装的运行库。',
+                          confirmLabel: '卸载插件',
+                          cancelLabel: '保留插件',
+                          tone: 'danger',
+                        });
+                        if (ok) void run({ type: 'uninstallPlugin', pluginId: item.id });
                       }}>
                         <Trash2 size={14} /> {item.removing ? '重试卸载' : '卸载插件'}
                       </button>

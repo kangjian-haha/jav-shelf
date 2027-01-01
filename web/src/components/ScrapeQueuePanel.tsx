@@ -101,18 +101,18 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>自动刮削中心</h1>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-            按番号联网拉取高清封面、剧照、演员、厂牌与标签，全部缓存到软件独立目录
+            按番号联网拉取高清封面、剧照、演员、片商与标签，全部缓存到软件独立目录
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" onClick={() => void handleStart(false)}>
+          <button type="button" className="btn btn-primary" onClick={() => void handleStart(false)}>
             <Play size={14} fill="currentColor" /> 刮削待处理影片
           </button>
-          <button className="btn btn-secondary" onClick={() => void handleStart(true)}>
+          <button type="button" className="btn btn-secondary" onClick={() => void handleStart(true)}>
             <RefreshCw size={14} /> 重试全部失败项
           </button>
           {status?.running && (
-            <button className="btn btn-danger" onClick={() => void handleStop()}>
+            <button type="button" className="btn btn-danger" onClick={() => void handleStop()}>
               <Square size={14} /> 停止队列
             </button>
           )}
@@ -163,11 +163,13 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
             placeholder="输入番号，如 FCZ-032 或 /v/GZQpGJ"
             style={{ width: 250 }}
           />
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6 }} role="group" aria-label="试爬数据源">
             {(['javdb', 'javbus', 'auto'] as const).map((src) => (
               <button
                 key={src}
                 type="button"
+                aria-pressed={testProvider === src}
+                aria-label={SOURCE_LABELS[src]}
                 className={`chip ${testProvider === src ? 'active' : ''}`}
                 onClick={() => setTestProvider(src)}
               >
@@ -178,7 +180,7 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
           </div>
           <button id="scrape-test-submit-btn" type="submit" className="btn btn-primary" disabled={testingCode}>
             {testingCode ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
-            {testingCode ? '正在爬取...' : '立即试爬'}
+            {testingCode ? '正在爬取…' : '立即试爬'}
           </button>
         </form>
 
@@ -326,7 +328,7 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
           <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
             有 <strong>{stats?.failedScrape}</strong> 部影片未匹配到在线信息（可能是网络需要代理，或文件名番号不规范，可在详情页手动改番号重试）。
           </div>
-          <button className="btn btn-secondary btn-sm" onClick={onViewFailed}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onViewFailed}>
             查看全部失败影片
           </button>
         </div>
@@ -360,7 +362,7 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
                   {log.code}
                 </span>
                 <span style={{ color: 'var(--text-secondary)', flex: 1 }}>{log.message}</span>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
                   {new Date(log.timestamp).toLocaleTimeString()}
                 </span>
               </div>

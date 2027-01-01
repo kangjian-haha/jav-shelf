@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { Check, Edit3, ImagePlus, Link2, Lock, Save, Upload, X } from 'lucide-react';
 import { api, mediaUrl } from '../api/client';
 import type { MovieSummary } from '../types';
 import { PosterImage } from './PosterImage';
+import { Switch } from './Switch';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface MovieEditModalProps {
   movie: MovieSummary;
@@ -39,25 +41,21 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
   const [artworkUrl, setArtworkUrl] = useState('');
   const [uploadingArt, setUploadingArt] = useState(false);
   const [previewMovie, setPreviewMovie] = useState<MovieSummary>(movie);
+  const [titleError, setTitleError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  useDialogA11y(true, dialogRef, onClose);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      onNotify('片名不能为空');
+      setTitleError('请填写影片标题后再保存');
+      titleInputRef.current?.focus();
       return;
     }
+    setTitleError('');
     setSaving(true);
     try {
       const cleanDate = releaseDate.trim() || null;
@@ -157,6 +155,11 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
       onClick={onClose}
     >
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="movie-edit-title"
+        tabIndex={-1}
         className="movie-edit-modal"
         initial={{ opacity: 0, scale: 0.93, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -168,7 +171,7 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Edit3 size={17} color="var(--accent)" />
             <div>
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+              <h2 id="movie-edit-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
                 手动编辑影片资料 · <span className="mono">{movie.code}</span>
               </h2>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
@@ -228,15 +231,16 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload size={14} color="var(--accent)" />
-              {uploadingArt ? '上传中...' : '从本地上传新封面'}
+              {uploadingArt ? '上传中…' : '从本地上传新封面'}
             </button>
 
             <div style={{ display: 'flex', gap: 6 }}>
               <input
                 className="input"
+                aria-label="图片链接"
                 value={artworkUrl}
                 onChange={(e) => setArtworkUrl(e.target.value)}
-                placeholder="或粘贴图片链接 http/https..."
+                placeholder="或粘贴图片链接 http/https…"
                 style={{ flex: 1, fontSize: 12, padding: '6px 9px' }}
               />
               <button
@@ -277,24 +281,14 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
               </div>
             </div>
 
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-                fontSize: 12,
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Lock size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
+              <Switch
                 checked={manualLocked}
-                onChange={(e) => setManualLocked(e.target.checked)}
+                onChange={setManualLocked}
+                label="锁定手工资料（跳过自动批量刮削）"
               />
-              <Lock size={12} color="var(--accent)" />
-              锁定手工资料（跳过自动批量刮削）
-            </label>
+            </div>
           </div>
 
           {/* Right Column: Editable Metadata Form */}
@@ -305,19 +299,41 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
                 <input className="input mono" value={code} onChange={(e) => setCode(e.target.value)} />
               </label>
               <label className="movie-edit-field">
-                <span>发行日期 (YYYY-MM-DD)</span>
+                <span>发行日期</span>
                 <input
                   className="input mono"
                   value={releaseDate}
                   onChange={(e) => setReleaseDate(e.target.value)}
-                  placeholder="2025-01-15"
+                  placeholder="YYYY-MM-DD，例如 2025-01-15"
                 />
               </label>
             </div>
 
             <label className="movie-edit-field">
               <span>影片标题</span>
-              <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />
+              <input
+                ref={titleInputRef}
+                className="input"
+                value={title}
+                aria-invalid={Boolean(titleError) || undefined}
+                aria-describedby="movie-edit-title-err"
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (titleError && e.target.value.trim()) setTitleError('');
+                }}
+              />
+              <span
+                id="movie-edit-title-err"
+                role={titleError ? 'alert' : undefined}
+                style={{
+                  minHeight: '1.25em',
+                  fontSize: 12,
+                  color: 'var(--accent-crimson)',
+                  lineHeight: 1.35,
+                }}
+              >
+                {titleError}
+              </span>
             </label>
 
             <label className="movie-edit-field">
@@ -332,15 +348,15 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
 
             <div className="movie-edit-grid-2">
               <label className="movie-edit-field">
-                <span>制作商 (Studio)</span>
+                <span>片商</span>
                 <input className="input" value={studio} onChange={(e) => setStudio(e.target.value)} />
               </label>
               <label className="movie-edit-field">
-                <span>厂牌 (Label)</span>
+                <span>厂牌</span>
                 <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} />
               </label>
               <label className="movie-edit-field">
-                <span>系列 (Series)</span>
+                <span>系列</span>
                 <input className="input" value={series} onChange={(e) => setSeries(e.target.value)} />
               </label>
               <label className="movie-edit-field">
@@ -373,7 +389,7 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
                 rows={4}
                 value={plot}
                 onChange={(e) => setPlot(e.target.value)}
-                placeholder="手动补充剧情简介..."
+                placeholder="手动补充剧情简介…"
                 style={{ resize: 'vertical' }}
               />
             </label>
@@ -382,9 +398,9 @@ export function MovieEditModal({ movie, onClose, onSaved, onNotify }: MovieEditM
               <button type="button" className="btn btn-secondary" onClick={onClose}>
                 取消
               </button>
-              <button type="submit" className="btn btn-primary" disabled={saving}>
+              <button type="submit" className="btn btn-primary" aria-disabled={saving || undefined} disabled={saving}>
                 {saving ? <Check size={15} /> : <Save size={15} />}
-                {saving ? '保存中...' : '保存修改'}
+                {saving ? '保存中…' : '保存修改'}
               </button>
             </div>
           </div>

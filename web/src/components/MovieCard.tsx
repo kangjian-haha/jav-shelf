@@ -58,17 +58,32 @@ export function MovieCard({
   const releaseDateLabel = formatReleaseDate(movie.releaseDate, movie.year);
   const canHoverPlay = !selectMode && movie.driveOnline;
 
+  const titleText = movieTitle(movie);
+  const activateCard = (el: HTMLElement) => {
+    if (selectMode) {
+      onSelect();
+    } else {
+      onOpen(el.getBoundingClientRect());
+    }
+  };
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activateCard(e.currentTarget);
+    }
+  };
+
   if (viewMode === 'list') {
     return (
       <div
+        role="button"
+        tabIndex={0}
+        aria-label={selectMode ? `选择影片：${movie.code} ${titleText}` : `查看影片详情：${movie.code} ${titleText}`}
+        aria-pressed={selectMode ? selected : undefined}
         className={`movie-list-row ${selected ? 'selected' : ''}`}
-        onClick={(e) => {
-          if (selectMode) {
-            onSelect();
-          } else {
-            onOpen(e.currentTarget.getBoundingClientRect());
-          }
-        }}
+        onClick={(e) => activateCard(e.currentTarget)}
+        onKeyDown={handleCardKeyDown}
       >
         {coverSrc ? (
           <PosterImage className="movie-list-thumb" src={coverSrc} alt={movie.code} framing="landscape" loading="lazy" />
@@ -83,8 +98,8 @@ export function MovieCard({
         </div>
 
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {movieTitle(movie)}
+          <div style={{ fontWeight: 500, lineHeight: 1.45, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {titleText}
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', gap: 8, marginTop: 2 }}>
             <span>{actorText}</span>
@@ -97,13 +112,14 @@ export function MovieCard({
           {releaseDateLabel || '--'}
         </div>
 
-        <div className="hide-mobile" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+        <div className="hide-mobile mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
           {formatBytes(movie.totalSizeBytes)}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
           {movie.driveOnline && !selectMode && (
             <button
+              type="button"
               className="btn btn-primary btn-sm"
               onClick={(e) => {
                 e.stopPropagation();
@@ -122,14 +138,13 @@ export function MovieCard({
 
   return (
     <article
+      role="button"
+      tabIndex={0}
+      aria-label={selectMode ? `选择影片：${movie.code} ${titleText}` : `查看影片详情：${movie.code} ${titleText}`}
+      aria-pressed={selectMode ? selected : undefined}
       className={`movie-card ${!movie.driveOnline ? 'offline-card' : ''} ${selected ? 'selected' : ''}`}
-      onClick={(e) => {
-        if (selectMode) {
-          onSelect();
-        } else {
-          onOpen(e.currentTarget.getBoundingClientRect());
-        }
-      }}
+      onClick={(e) => activateCard(e.currentTarget)}
+      onKeyDown={handleCardKeyDown}
     >
       <div className="poster-media">
         {coverSrc ? (
@@ -203,8 +218,9 @@ export function MovieCard({
 
         {canHoverPlay && (
           <button
+            type="button"
             className="poster-hover-play"
-            aria-label="快速播放"
+            aria-label={`快速播放：${movie.code}`}
             title="立即播放"
             onClick={(e) => {
               e.stopPropagation();
@@ -253,7 +269,7 @@ export function MovieCard({
           <span className="card-actors" title={actorText}>
             {actorText}
           </span>
-          <span>{formatBytes(movie.totalSizeBytes)}</span>
+          <span className="card-size">{formatBytes(movie.totalSizeBytes)}</span>
         </div>
       </div>
     </article>

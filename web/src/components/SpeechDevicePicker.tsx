@@ -4,6 +4,7 @@ import type { AiInfo, GpuBackend, PluginAction, SpeechDevice, SpeechHardware } f
 import { formatBytes } from '../api/client';
 import { CustomSelect } from './CustomSelect';
 import { aiError } from './AiSettings';
+import { useConfirm } from './ConfirmDialog';
 
 const key = 'shelf.javshelf.subtitle.device';
 const labels = { auto: '自动选择', cuda: 'NVIDIA CUDA', vulkan: 'Vulkan', cpu: 'CPU' };
@@ -56,13 +57,22 @@ interface Props {
 }
 
 export function SpeechDevicePicker({ ai, selection, settings, busy, run }: Props) {
+  const confirm = useConfirm();
   const { device, setDevice, backend, gpu, hardware, error } = selection;
   const { cuda, vulkan } = ai.accelerators;
   const hasNvidia = hardware?.cards.some(c => /NVIDIA/i.test(c.name));
   const recommended = hasNvidia ? 'cuda' : 'vulkan';
   const showInstall = device === 'auto' && !gpu ? recommended : backend;
-  const install = (id: GpuBackend) => {
-    if (id === 'vulkan' && !window.confirm('Vulkan 运行库由 Mark-Ohler 使用 whisper.cpp 源码构建。将从 GitHub 下载并校验社区构建的可执行文件，确认安装？')) return;
+  const install = async (id: GpuBackend) => {
+    if (id === 'vulkan') {
+      const ok = await confirm({
+        title: '安装社区构建的 Vulkan 运行库？',
+        message: 'Vulkan 运行库由 Mark-Ohler 使用 whisper.cpp 源码构建，将从 GitHub 下载并校验可执行文件。',
+        confirmLabel: '下载并安装',
+        cancelLabel: '取消',
+      });
+      if (!ok) return;
+    }
     run({ type: 'downloadModel', model: id });
   };
 
@@ -108,10 +118,19 @@ export function SpeechDevicePicker({ ai, selection, settings, busy, run }: Props
             {asset.installed ? <div className="plugin-actions">
               {hardware?.[id] && <span className="ai-success">已检测到设备</span>}
               <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-                onClick={() => { if (window.confirm(`移除 ${labels[id]} 运行库？保留所有语音模型。`)) run({ type: 'removeModel', model: id }); }}>
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: `移除 ${labels[id]} 运行库？`,
+                    message: '仅移除该 GPU 加速运行库，所有已下载的语音模型会被保留。',
+                    confirmLabel: '移除运行库',
+                    cancelLabel: '保留运行库',
+                    tone: 'danger',
+                  });
+                  if (ok) run({ type: 'removeModel', model: id });
+                }}>
                 <Trash2 size={14} /> 移除 {id === 'cuda' ? 'CUDA' : 'Vulkan'}
               </button>
-            </div> : <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => install(id)}>
+            </div> : <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void install(id)}>
               <Download size={14} /> 安装 {id === 'cuda' ? 'CUDA' : 'Vulkan'} · {formatBytes(asset.size)}
             </button>}
           </div>

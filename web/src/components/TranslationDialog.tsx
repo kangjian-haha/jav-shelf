@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Languages, X } from 'lucide-react';
 import type { AiInfo, ServiceChoice, Translation } from '../../../shared/plugins';
 import type { MovieSummary } from '../types';
 import { api } from '../api/client';
 import { aiError, defaultService, providers, ServicePicker } from './AiSettings';
+import { useConfirm } from './ConfirmDialog';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 interface Props {
   ids: string[];
@@ -12,6 +14,7 @@ interface Props {
 }
 
 export function TranslationDialog({ ids, onClose, onSaved }: Props) {
+  const confirm = useConfirm();
   const bridge = window.javShelfDesktop!.plugins;
   const [ai, setAi] = useState<AiInfo>();
   const [choice, setChoice] = useState<ServiceChoice>();
@@ -21,7 +24,14 @@ export function TranslationDialog({ ids, onClose, onSaved }: Props) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const stop = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const batch = ids.length > 1;
+
+  const safeClose = useCallback(() => {
+    if (!status) onClose();
+  }, [status, onClose]);
+
+  useDialogA11y(true, dialogRef, safeClose);
 
   useEffect(() => {
     Promise.all([bridge.state(), Promise.all(ids.map(id => api.getMovie(id)))]).then(([state, found]) => {
@@ -35,21 +45,18 @@ export function TranslationDialog({ ids, onClose, onSaved }: Props) {
     }).catch(err => setError(aiError(err)));
   }, [bridge, ids]);
 
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || document.querySelector('.cselect-menu')) return;
-      event.stopPropagation();
-      if (!status) onClose();
-    };
-    window.addEventListener('keydown', close, true);
-    return () => window.removeEventListener('keydown', close, true);
-  }, [onClose, status]);
-
   const targets = movies.filter(movie => !batch || !(movie.titleZh || movie.plotZh));
   const count = Object.keys(drafts).length;
 
   async function preview() {
-    if (!choice || !window.confirm(`将 ${targets.length} 部影片的标题${includePlot ? '及简介' : ''}发送至 ${providers[choice.provider].name}（${choice.model}）翻译？在线服务可能产生费用。`)) return;
+    if (!choice) return;
+    const ok = await confirm({
+      title: '发送至在线 AI 服务翻译？',
+      message: `将 ${targets.length} 部影片的标题${includePlot ? '及简介' : ''}发送至 ${providers[choice.provider].name}（${choice.model}）翻译。在线接口可能产生调用费用。`,
+      confirmLabel: '开始翻译',
+      cancelLabel: '取消',
+    });
+    if (!ok) return;
     setError('');
     stop.current = false;
     try {
@@ -85,10 +92,17 @@ export function TranslationDialog({ ids, onClose, onSaved }: Props) {
 
   return (
     <div className="modal-backdrop ai-backdrop">
-      <div role="dialog" aria-modal="true" aria-label="翻译影片资料" className="panel-card ai-dialog ai-stack">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="翻译影片资料"
+        tabIndex={-1}
+        className="panel-card ai-dialog ai-stack"
+      >
         <div className="plugin-row">
           <h2 className="plugin-title"><Languages size={20} /> 翻译影片资料</h2>
-          <button className="btn btn-ghost btn-sm" disabled={Boolean(status)} onClick={onClose} aria-label="关闭翻译"><X size={17} /></button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={Boolean(status)} onClick={onClose} aria-label="关闭翻译"><X size={17} /></button>
         </div>
         {ai && <ServicePicker ai={ai} value={choice} onChange={setChoice} disabled={Boolean(status)} />}
         <div className="plugin-row">

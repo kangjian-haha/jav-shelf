@@ -110,14 +110,14 @@ export function FolderBrowser({
         </div>
 
         {data?.mode === 'folder' && (
-          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
             {data.folders.length} 个子目录 · {data.movies.length} 部直属影片
           </span>
         )}
       </div>
 
       {loading ? (
-        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在读取目录结构...</div>
+        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在读取目录结构…</div>
       ) : !data ? null : data.mode === 'drives' ? (
         data.drives.length === 0 ? (
           <div className="empty-state">

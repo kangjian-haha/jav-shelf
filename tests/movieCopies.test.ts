@@ -53,7 +53,7 @@ describe('Movie copies across library directories', () => {
     const library = srv.repo.queryMovies();
     expect(library.total).toBe(1);
     const [movie] = library.items;
-    expect(movie).toMatchObject({ code: 'SSNI-497', hasSubtitle: true, isUncensored: true });
+    expect(movie).toMatchObject({ code: 'SSNI-497', hasSubtitle: true, isLtx: true, isUncensored: false });
     expect(movie.files).toHaveLength(2);
     expect(srv.repo.getStats()).toMatchObject({ totalMovies: 1, totalSizeBytes: 11 });
     for (const drive of [a, b]) {

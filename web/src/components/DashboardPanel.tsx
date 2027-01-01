@@ -39,14 +39,18 @@ export function DashboardPanel({
 }: DashboardPanelProps) {
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await api.getAnalytics();
       setData(res);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '加载影库统计失败');
+      const msg = err instanceof Error ? err.message : '加载影库统计失败';
+      setLoadError(msg);
+      onNotify(msg);
     } finally {
       setLoading(false);
     }
@@ -57,9 +61,20 @@ export function DashboardPanel({
   }, [load]);
 
   if (loading && !data) {
-    return <div style={{ padding: 56, textAlign: 'center', color: 'var(--text-muted)' }}>正在生成影库数据概览...</div>;
+    return <div style={{ padding: 56, textAlign: 'center', color: 'var(--text-muted)' }}>正在生成影库数据概览…</div>;
   }
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="empty-state" role="alert">
+        <BarChart3 size={34} color="var(--accent-crimson)" />
+        <h2>无法加载影库数据概览</h2>
+        <p>{loadError || '请确认本地片库服务正常运行后重试。'}</p>
+        <button type="button" className="btn btn-secondary" onClick={() => void load()}>
+          重试加载
+        </button>
+      </div>
+    );
+  }
 
   const s = data.summary;
   const watchedPct = s.totalMovies > 0 ? Math.round((s.watchedMovies / s.totalMovies) * 100) : 0;
@@ -167,6 +182,7 @@ export function DashboardPanel({
                     key={y.year}
                     type="button"
                     className="dash-bar-row"
+                    aria-label={`按 ${y.year} 年筛选，共 ${y.count} 部`}
                     onClick={() => onFilterYear(String(y.year))}
                   >
                     <span className="mono dash-bar-label">{y.year}</span>
@@ -224,6 +240,7 @@ export function DashboardPanel({
                   key={st.name}
                   type="button"
                   className="dash-bar-row"
+                  aria-label={`进入片商「${st.name}」详情，共 ${st.count} 部`}
                   onClick={() => onFilterStudio(st.name)}
                 >
                   <span

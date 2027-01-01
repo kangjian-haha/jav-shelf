@@ -70,14 +70,14 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           {data && data.totalGroups > 0 && (
-            <span className="badge badge-4k" style={{ padding: '5px 11px', fontSize: 12 }}>
+            <span className="badge badge-4k" style={{ padding: '5px 11px', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
               发现 {data.totalGroups} 组重复 · 预计可释放 {formatBytes(data.reclaimableBytes)}
             </span>
           )}
           {!loading && data && (
             <PageControls page={page} total={data.totalGroups} pageSize={PAGE_SIZE} onChange={load} />
           )}
-          <button className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void load(1)}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void load(1)}>
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
             重新检测
           </button>
@@ -85,7 +85,7 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
       </div>
 
       {loading ? (
-        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在比对全库番号...</div>
+        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>正在比对全库番号…</div>
       ) : !data || data.groups.length === 0 ? (
         <div className="empty-state">
           <ShieldCheck size={40} color="var(--accent-emerald)" />
