@@ -281,7 +281,7 @@ describe('subtitle output', () => {
             'shift',
             'goto loop',
             ':done',
-            `node -e "require('fs').writeFileSync(require('path').join(process.argv[1],'speech.srt'),'1\\n00:00:01,000 --> 00:00:02,400\\nおはよう\\n','utf8')" "%outdir%"`,
+            `node -e "require('fs').writeFileSync(require('path').join(process.argv[1],'speech.srt'),'1\\n00:00:01,000 --> 00:00:02,400\\n\\u304a\\u306f\\u3088\\u3046\\n','utf8')" "%outdir%"`,
             '',
           ].join('\r\n')
         : [
