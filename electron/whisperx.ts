@@ -15,6 +15,7 @@ import type {
 const run = promisify(execFile);
 
 export const WHISPERX_JA_ALIGN_MODEL = 'jonatasgrosman/wav2vec2-large-xlsr-53-japanese';
+export const WHISPERX_JA_ALIGN_SAFETENSORS_REVISION = 'refs/pr/5';
 export const HF_MIRROR_ENDPOINT = 'https://hf-mirror.com';
 
 export interface WhisperXModelSpec {
@@ -89,7 +90,9 @@ export const WHISPERX_MODELS: WhisperXModelSpec[] = [
     kind: 'align',
     size: 1_260_000_000,
     hint: '日语逐词时间轴对齐必备，提前下载后可离线识别',
-    requiredFiles: ['pytorch_model.bin', 'model.safetensors'],
+    // transformers (torch>=2.6) refuses torch.load on pytorch_model.bin and fetches the
+    // bot-converted model.safetensors from refs/pr/N at runtime, so it must be pre-downloaded.
+    requiredFiles: ['model.safetensors'],
   },
 ];
 
@@ -99,11 +102,9 @@ export function hfRepoCacheFolderName(repoId: string): string {
 
 function hasCompleteHfSnapshot(repoDir: string, requiredFiles: string[]): boolean {
   try {
-    const blobsDir = path.join(repoDir, 'blobs');
-    if (fs.existsSync(blobsDir)) {
-      const blobs = fs.readdirSync(blobsDir);
-      if (blobs.some(name => name.endsWith('.incomplete'))) return false;
-    }
+    // A file only appears in snapshots/<rev>/ after its blob finished downloading, so
+    // stale `*.incomplete` blobs (e.g. model.safetensors from refs/pr/N that whisperx
+    // tried and abandoned) must not mark a completed repo as not installed.
     const snapshotsDir = path.join(repoDir, 'snapshots');
     if (!fs.existsSync(snapshotsDir)) return false;
     const revisions = fs.readdirSync(snapshotsDir);
@@ -119,6 +120,14 @@ function hasCompleteHfSnapshot(repoDir: string, requiredFiles: string[]): boolea
   }
 }
 
+export function nltkDataDir(cacheDir: string): string {
+  return path.join(cacheDir, 'nltk_data');
+}
+
+export function hasNltkPunktTab(cacheDir: string): boolean {
+  return fs.existsSync(path.join(nltkDataDir(cacheDir), 'tokenizers', 'punkt_tab'));
+}
+
 export function inspectWhisperXModels(cacheDir: string): WhisperXModelInfo[] {
   return WHISPERX_MODELS.map(spec => {
     const folder = hfRepoCacheFolderName(spec.repoId);
@@ -132,6 +141,8 @@ export function inspectWhisperXModels(cacheDir: string): WhisperXModelInfo[] {
         installed = true;
       }
     }
+    // whisperx alignment sentence-splits with nltk punkt_tab; without it the run fails at alignment.
+    if (spec.kind === 'align' && !hasNltkPunktTab(cacheDir)) installed = false;
     return {
       id: spec.id,
       label: spec.label,
@@ -386,7 +397,7 @@ export function parseWhisperXProgress(chunk: string): WhisperXProgressUpdate | n
   let stage: string | undefined;
   let percent: number | undefined;
   if (/performing\s+alignment/i.test(chunk)) {
-    stage = 'wav2vec2 对齐时间轴';
+    stage = WHISPERX_ALIGN_STAGE;
   } else if (/performing\s+transcription/i.test(chunk)) {
     stage = 'WhisperX 识别对白';
   }
@@ -397,6 +408,18 @@ export function parseWhisperXProgress(chunk: string): WhisperXProgressUpdate | n
   }
   if (stage === undefined && percent === undefined) return null;
   return { stage, percent };
+}
+
+export const WHISPERX_ALIGN_STAGE = 'wav2vec2 对齐时间轴';
+const TRANSCRIBE_SPAN = 70;
+
+/** whisperx prints `Progress: 0-100%` once per stage; fold both stages into one monotonic bar. */
+export function mapWhisperXStagePercent(stage: string | undefined, percent: number): number {
+  const p = Math.max(0, Math.min(100, percent));
+  const mapped = stage === WHISPERX_ALIGN_STAGE
+    ? TRANSCRIBE_SPAN + (p * (99 - TRANSCRIBE_SPAN)) / 100
+    : (p * TRANSCRIBE_SPAN) / 100;
+  return Math.max(0, Math.min(99, Math.round(mapped)));
 }
 
 function findOnPath(names: string[]): string | null {
@@ -1089,11 +1112,23 @@ export class WhisperXRuntime {
     const pyScript = [
       'import sys',
       'from huggingface_hub import snapshot_download',
-      'repo_id, cache_dir = sys.argv[1], sys.argv[2]',
+      'repo_id, cache_dir, extra_rev = sys.argv[1], sys.argv[2], sys.argv[3]',
       'print(f"Downloading {repo_id}", flush=True)',
       'path = snapshot_download(repo_id=repo_id, cache_dir=cache_dir, ignore_patterns=["*.onnx", "flax_model*", "tf_model*", "*.msgpack", "*.h5", "*.ot"])',
       'print(f"Downloaded {repo_id} -> {path}", flush=True)',
-    ].join('; ');
+      'if extra_rev:',
+      '    print(f"Downloading {repo_id} safetensors ({extra_rev})", flush=True)',
+      '    p2 = snapshot_download(repo_id=repo_id, cache_dir=cache_dir, revision=extra_rev, allow_patterns=["model.safetensors", "config.json"])',
+      '    print(f"Downloaded {repo_id} ({extra_rev}) -> {p2}", flush=True)',
+      'if extra_rev:',
+      '    import io, os, urllib.request, zipfile',
+      '    dest = os.path.join(cache_dir, "nltk_data", "tokenizers")',
+      '    print("Downloading nltk punkt_tab", flush=True)',
+      '    data = urllib.request.urlopen("https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/tokenizers/punkt_tab.zip", timeout=60).read()',
+      '    zipfile.ZipFile(io.BytesIO(data)).extractall(dest)',
+      '    print("Downloaded nltk punkt_tab", flush=True)',
+    ].join('\n');
+    const extraRevision = spec.kind === 'align' ? WHISPERX_JA_ALIGN_SAFETENSORS_REVISION : '';
 
     let prevBytes = dirSizeBytes(repoDir);
     let prevTime = Date.now();
@@ -1137,7 +1172,7 @@ export class WhisperXRuntime {
     try {
       await runCommand(
         pythonExe,
-        ['-c', pyScript, spec.repoId, cacheDir],
+        ['-c', pyScript, spec.repoId, cacheDir, extraRevision],
         { cwd: cacheDir, env, signal },
         chunk => {
           pushChunk(chunk);

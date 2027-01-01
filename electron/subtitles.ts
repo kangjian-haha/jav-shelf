@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import type { MediaTools, SpeechEngine, SpeechOptions, SubtitleOutput } from '../shared/plugins';
 import type { JobRunner } from './videoQueue';
 import { deviceArgs, verifyBackend, type InferenceDevice } from './speechDevice';
-import { buildWhisperXArgs, parseWhisperXProgress } from './whisperx';
+import { buildWhisperXArgs, mapWhisperXStagePercent, nltkDataDir, parseWhisperXProgress } from './whisperx';
 
 const run = promisify(execFile);
 const needsShell = (cmd: string) => process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
@@ -211,6 +211,7 @@ export function buildWhisperXEnv(
     HF_HOME: speech.cacheDir,
     HF_HUB_CACHE: speech.cacheDir,
     TORCH_HOME: speech.cacheDir,
+    NLTK_DATA: nltkDataDir(speech.cacheDir),
     PATH: currentPath ? `${ffmpegDir}${path.delimiter}${currentPath}` : ffmpegDir,
   };
   if (hfEndpoint) {
@@ -255,7 +256,14 @@ async function runWhisperX(
       { cwd: stage, windowsHide: true, signal, maxBuffer: 32 * 1024 * 1024, env, ...(needsShell(speech.executablePath) ? { shell: true } : {}) },
       (error, stdout, stderr) => {
         if (!error) return resolve();
-        const detail = `${stderr}\n${stdout}`.trim().slice(-700);
+        // stdout is full of "Progress/Transcript" lines that bury the real traceback, so keep stderr first.
+        const strip = (text: string) => text.split(/\r?\n/)
+          .filter(line => line.trim() && !/Progress:\s*[0-9.]+%|^\s*Transcript:\s*\[/i.test(line))
+          .join('\n');
+        const errText = strip(String(stderr)).slice(-900);
+        const exit = error as NodeJS.ErrnoException & { code?: number | string; signal?: string };
+        const exitInfo = `退出码 ${exit.code ?? '?'}${exit.signal ? `，信号 ${exit.signal}` : ''}`;
+        const detail = (errText || strip(String(stdout)).slice(-400) || error.message) + `\n（${exitInfo}，阶段：${activeStage}）`;
         const hints: string[] = [];
         if (/Torch not compiled with CUDA enabled/i.test(detail)) {
           hints.push('提示：当前 WhisperX 环境中的 PyTorch 不含 CUDA 支持，请在「管理模型 → WhisperX」点击「重装 CUDA 版」，或将计算设备改为 CPU。');
@@ -270,7 +278,8 @@ async function runWhisperX(
       const update = parseWhisperXProgress(String(data));
       if (!update) return;
       if (update.stage) activeStage = update.stage;
-      report(activeStage, update.percent ?? null, undefined, deviceLabel);
+      const percent = update.percent === undefined ? null : mapWhisperXStagePercent(activeStage, update.percent);
+      report(activeStage, percent, undefined, deviceLabel);
     };
     child.stdout?.on('data', onChunk);
     child.stderr?.on('data', onChunk);
