@@ -71,76 +71,51 @@
   --titlebar-height: 36px;
 }
 
-:root[data-bg='midnight'] {
-  --bg-canvas: #0a0c13;
-  --bg-rail: #0f121c;
-  --bg-titlebar: #0c0f18;
-  --bg-surface: #151926;
-  --bg-surface-hover: #1d2233;
-  --bg-elevated: #22283c;
-  --bg-header-glass: rgba(10, 12, 19, 0.84);
-  --bg-overlay: rgba(6, 8, 14, 0.84);
+:root[data-bg='graphite'] {
+  /* Linear / macOS Sequoia Neutral Carbon */
+  --bg-canvas: #131417;
+  --bg-rail: #191a1f;
+  --bg-titlebar: #15161b;
+  --bg-surface: #212329;
+  --bg-surface-hover: #2a2d35;
+  --bg-elevated: #31343e;
+  --bg-header-glass: rgba(19, 20, 23, 0.86);
+  --bg-overlay: rgba(8, 9, 12, 0.84);
 
-  --border-subtle: rgba(226, 232, 255, 0.075);
-  --border-default: rgba(226, 232, 255, 0.135);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.145);
 
-  --text-primary: #eef1f9;
-  --text-secondary: #a1a9c0;
-  --text-muted: #6b748f;
+  --text-primary: #f2f3f5;
+  --text-secondary: #a6aab5;
+  --text-muted: #767b87;
 }
 
-:root[data-bg='slate'] {
-  --bg-canvas: #11151c;
-  --bg-rail: #161b24;
-  --bg-titlebar: #131820;
-  --bg-surface: #1e2531;
-  --bg-surface-hover: #273040;
-  --bg-elevated: #2d3749;
-  --bg-header-glass: rgba(17, 21, 28, 0.86);
-  --bg-overlay: rgba(10, 13, 18, 0.84);
+:root[data-bg='velvet'] {
+  /* Rosé Pine / Catppuccin Mocha Muted Plum Velvet */
+  --bg-canvas: #14121d;
+  --bg-rail: #1b1826;
+  --bg-titlebar: #171421;
+  --bg-surface: #232032;
+  --bg-surface-hover: #2c283f;
+  --bg-elevated: #342f4a;
+  --bg-header-glass: rgba(20, 18, 29, 0.86);
+  --bg-overlay: rgba(10, 9, 16, 0.85);
 
-  --border-subtle: rgba(226, 232, 240, 0.085);
-  --border-default: rgba(226, 232, 240, 0.15);
+  --border-subtle: rgba(235, 228, 255, 0.08);
+  --border-default: rgba(235, 228, 255, 0.145);
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #a7b4c7;
-  --text-muted: #75849c;
+  --text-primary: #eeeaf8;
+  --text-secondary: #aba4c2;
+  --text-muted: #787194;
 }
 
-:root[data-bg='warm'] {
-  --bg-canvas: #100e0d;
-  --bg-rail: #161311;
-  --bg-titlebar: #13100e;
-  --bg-surface: #1f1b18;
-  --bg-surface-hover: #292420;
-  --bg-elevated: #302a25;
-  --bg-header-glass: rgba(16, 14, 13, 0.86);
-  --bg-overlay: rgba(10, 8, 7, 0.85);
-
-  --border-subtle: rgba(245, 237, 226, 0.08);
-  --border-default: rgba(245, 237, 226, 0.14);
-
-  --text-primary: #f5efe7;
-  --text-secondary: #b0a69b;
-  --text-muted: #7b7268;
-}
-
-:root[data-bg='ocean'] {
-  --bg-canvas: #081016;
-  --bg-rail: #0d1821;
-  --bg-titlebar: #0a141c;
-  --bg-surface: #13222e;
-  --bg-surface-hover: #1a2d3d;
-  --bg-elevated: #20374a;
-  --bg-header-glass: rgba(8, 16, 22, 0.85);
-  --bg-overlay: rgba(4, 10, 15, 0.85);
-
-  --border-subtle: rgba(214, 240, 255, 0.08);
-  --border-default: rgba(214, 240, 255, 0.145);
-
-  --text-primary: #ecf5fa;
-  --text-secondary: #98b2c4;
-  --text-muted: #627d91;
+:root[data-mode='light'] {
+  --accent-crimson: #dc2626;
+  --accent-crimson-soft: rgba(220, 38, 38, 0.12);
+  --accent-emerald: #059669;
+  --accent-emerald-soft: rgba(5, 150, 105, 0.12);
+  --accent-sky: #0284c7;
+  --accent-sky-soft: rgba(2, 132, 199, 0.12);
 }
 
 :root[data-bg='paper'] {
@@ -160,13 +135,50 @@
   --text-secondary: #4b5563;
   --text-muted: #6b7280;
 
-  --accent-crimson: #dc2626;
-  --accent-crimson-soft: rgba(220, 38, 38, 0.12);
-  --accent-emerald: #059669;
-  --accent-emerald-soft: rgba(5, 150, 105, 0.12);
-  --accent-sky: #0284c7;
-  --accent-sky-soft: rgba(2, 132, 199, 0.12);
-
   --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.08);
   --shadow-modal: 0 24px 60px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-bg='cream'] {
+  /* Flexoki Warm Paper */
+  --bg-canvas: #f5f2ea;
+  --bg-rail: #fbf9f4;
+  --bg-titlebar: #ece7db;
+  --bg-surface: #fffdf9;
+  --bg-surface-hover: #f2ede2;
+  --bg-elevated: #fffdf9;
+  --bg-header-glass: rgba(245, 242, 234, 0.88);
+  --bg-overlay: rgba(28, 25, 23, 0.45);
+
+  --border-subtle: rgba(41, 37, 36, 0.085);
+  --border-default: rgba(41, 37, 36, 0.15);
+
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #78716c;
+
+  --shadow-card: 0 8px 24px rgba(41, 37, 36, 0.075);
+  --shadow-modal: 0 24px 60px rgba(28, 25, 23, 0.22);
+}
+
+:root[data-bg='sage'] {
+  /* Soft Signal / Nordic Celadon Mist */
+  --bg-canvas: #edf3f1;
+  --bg-rail: #f6faf8;
+  --bg-titlebar: #e3ece9;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #e7f0ed;
+  --bg-elevated: #ffffff;
+  --bg-header-glass: rgba(237, 243, 241, 0.88);
+  --bg-overlay: rgba(15, 31, 28, 0.45);
+
+  --border-subtle: rgba(18, 38, 34, 0.085);
+  --border-default: rgba(18, 38, 34, 0.15);
+
+  --text-primary: #152421;
+  --text-secondary: #485e59;
+  --text-muted: #6c827d;
+
+  --shadow-card: 0 8px 24px rgba(18, 38, 34, 0.075);
+  --shadow-modal: 0 24px 60px rgba(15, 31, 28, 0.22);
 }

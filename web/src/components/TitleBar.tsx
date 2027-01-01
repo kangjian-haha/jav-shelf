@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Moon, Palette, Pipette, Sun } from 'lucide-react';
+import { ArrowUpCircle, Check, Moon, Palette, Pipette, Sun } from 'lucide-react';
+import type { UpdaterState } from '../../../shared/updater';
 import {
   ACCENT_PRESETS,
   BASE_BG_THEMES,
@@ -14,12 +15,21 @@ import { AppLogo } from './AppLogo';
 
 interface TitleBarProps {
   themeConfig: ThemeConfig;
+  updateState: UpdaterState | null;
   onChangeTheme: (patch: Partial<ThemeConfig>, origin?: ThemeTransitionOrigin) => void;
   onToggleDayNight: (origin?: ThemeTransitionOrigin) => void;
   onGoHome: () => void;
+  onOpenUpdate: () => void;
 }
 
-export function TitleBar({ themeConfig, onChangeTheme, onToggleDayNight, onGoHome }: TitleBarProps) {
+export function TitleBar({
+  themeConfig,
+  updateState,
+  onChangeTheme,
+  onToggleDayNight,
+  onGoHome,
+  onOpenUpdate,
+}: TitleBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -41,6 +51,16 @@ export function TitleBar({ themeConfig, onChangeTheme, onToggleDayNight, onGoHom
   const activeBg = getBaseBgTheme(themeConfig.bg);
   const activeAccentHex = resolveAccentHex(themeConfig.accent);
   const activeAccentName = resolveAccentName(themeConfig.accent);
+  const updateStatus = updateState?.status;
+  const hasUpdateNotice =
+    updateStatus === 'available' || updateStatus === 'downloading' || updateStatus === 'downloaded';
+  const updatePct = updateState?.progress ? Math.round(updateState.progress.percent) : 0;
+  const updateLabel =
+    updateStatus === 'downloaded'
+      ? `v${updateState?.availableVersion ?? ''} 待安装`
+      : updateStatus === 'downloading'
+        ? `更新中 ${updatePct}%`
+        : `新版本 v${updateState?.availableVersion ?? ''}`;
 
   return (
     <header className="electron-titlebar">
@@ -54,7 +74,25 @@ export function TitleBar({ themeConfig, onChangeTheme, onToggleDayNight, onGoHom
           <AppLogo size={18} />
           <span className="electron-titlebar-title">JAV Shelf</span>
         </button>
-        <span className="electron-titlebar-version mono">v{__APP_VERSION__}</span>
+        <button
+          type="button"
+          className="electron-titlebar-version mono"
+          onClick={onOpenUpdate}
+          title="查看应用更新"
+        >
+          v{__APP_VERSION__}
+        </button>
+        {hasUpdateNotice && (
+          <button
+            type="button"
+            className={`electron-titlebar-update-btn ${updateStatus === 'downloaded' ? 'is-ready' : ''}`}
+            onClick={onOpenUpdate}
+            title="点击前往「设置 → 应用更新」查看详情并更新"
+          >
+            <ArrowUpCircle size={12} />
+            <span className="mono">{updateLabel}</span>
+          </button>
+        )}
         <span className="electron-titlebar-pill">本地影库 · 局域网影院</span>
       </div>
 

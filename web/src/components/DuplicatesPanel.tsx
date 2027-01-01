@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api, formatBytes, mediaUrl } from '../api/client';
 import type { DuplicateGroupsResponse, MovieSummary } from '../types';
+import { MovieSpecBadges } from './MovieSpecBadges';
 import { PosterImage } from './PosterImage';
 import { PageControls } from './PageControls';
 
@@ -156,11 +157,7 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
                               {m.driveOnline ? <HardDrive size={10} /> : <Unplug size={10} />}
                               {m.driveName}
                             </span>
-                            {m.is4k && <span className="badge badge-4k">4K</span>}
-                            {m.hasSubtitle && <span className="badge badge-sub">中字</span>}
-                            {m.isLtx && <span className="badge badge-ltx">LTX</span>}
-                            {m.isUncensored && <span className="badge badge-uncensored">无码</span>}
-                            {m.isLeaked && <span className="badge badge-leaked">流出</span>}
+                            <MovieSpecBadges movie={m} variant="inline" />
                           </div>
 
                           <div className="mono" style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)' }}>

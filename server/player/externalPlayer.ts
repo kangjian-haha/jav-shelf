@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { AppSettings } from '../db/database.js';
 
@@ -75,20 +76,46 @@ export function launchExternalPlayer(
   }
 }
 
+interface ElectronShellLike {
+  showItemInFolder: (fullPath: string) => void;
+  openPath: (targetPath: string) => Promise<string>;
+}
+
+function getElectronShell(): ElectronShellLike | null {
+  if (!process.versions.electron) return null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('electron') as { shell?: Partial<ElectronShellLike> };
+    if (typeof mod?.shell?.showItemInFolder === 'function' && typeof mod?.shell?.openPath === 'function') {
+      return mod.shell as ElectronShellLike;
+    }
+  } catch {
+    // Not running inside Electron main process
+  }
+  return null;
+}
+
 export function revealInFileExplorer(filePath: string): { ok: boolean; error?: string } {
-  if (!fs.existsSync(filePath)) {
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) {
     return { ok: false, error: '文件当前不存在或硬盘已离线' };
   }
   try {
+    const electronShell = getElectronShell();
+    if (electronShell) {
+      electronShell.showItemInFolder(resolved);
+      return { ok: true };
+    }
     if (process.platform === 'win32') {
-      spawnDetached('explorer.exe', [`/select,${filePath}`]);
+      // explorer.exe expects /select,"C:\path with spaces\file" — NOT "/select,C:\path..."
+      spawnDetached('explorer.exe', [`/select,"${resolved}"`], { windowsVerbatimArguments: true });
       return { ok: true };
     }
     if (process.platform === 'darwin') {
-      spawnDetached('open', ['-R', filePath]);
+      spawnDetached('open', ['-R', resolved]);
       return { ok: true };
     }
-    spawnDetached('xdg-open', [filePath]);
+    spawnDetached('xdg-open', [path.dirname(resolved)]);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -96,19 +123,25 @@ export function revealInFileExplorer(filePath: string): { ok: boolean; error?: s
 }
 
 export function openDirectoryInExplorer(dirPath: string): { ok: boolean; error?: string } {
-  if (!fs.existsSync(dirPath)) {
+  const resolved = path.resolve(dirPath);
+  if (!fs.existsSync(resolved)) {
     return { ok: false, error: '目录不存在' };
   }
   try {
+    const electronShell = getElectronShell();
+    if (electronShell) {
+      void electronShell.openPath(resolved);
+      return { ok: true };
+    }
     if (process.platform === 'win32') {
-      spawnDetached('explorer.exe', [dirPath]);
+      spawnDetached('explorer.exe', [`"${resolved}"`], { windowsVerbatimArguments: true });
       return { ok: true };
     }
     if (process.platform === 'darwin') {
-      spawnDetached('open', [dirPath]);
+      spawnDetached('open', [resolved]);
       return { ok: true };
     }
-    spawnDetached('xdg-open', [dirPath]);
+    spawnDetached('xdg-open', [resolved]);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -135,11 +168,16 @@ function resolveExecutable(configured: string, fallbacks: string[]): string | nu
   return fallbacks.find((p) => fs.existsSync(p)) ?? null;
 }
 
-function spawnDetached(command: string, args: string[]): void {
+function spawnDetached(
+  command: string,
+  args: string[],
+  extraOpts?: { windowsVerbatimArguments?: boolean },
+): void {
   const child = spawn(command, args, {
     detached: true,
     stdio: 'ignore',
     windowsHide: false,
+    ...extraOpts,
   });
   child.unref();
 }

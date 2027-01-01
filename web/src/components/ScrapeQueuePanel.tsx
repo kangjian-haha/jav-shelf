@@ -96,7 +96,7 @@ export function ScrapeQueuePanel({ stats, onViewFailed, onChanged, onNotify }: S
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ width: '100%', maxWidth: 1200, marginInline: 'auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>自动刮削中心</h1>

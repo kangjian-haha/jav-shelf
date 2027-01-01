@@ -15,9 +15,9 @@ export const providers: Record<ProviderId, { name: string; url: string; free?: b
   },
   bing: {
     name: 'Bing 翻译（免费）',
-    url: 'https://api-edge.cognitive.microsofttranslator.com',
+    url: 'https://www.bing.com/translator',
     free: true,
-    note: '无需 API Key，基于 Edge 免费翻译接口，国内网络通常可直连，原生支持批量对齐翻译。',
+    note: '无需 API Key，基于 Bing 网页版免费翻译接口，国内网络通常可直连，适合日常快速翻译标题、简介与字幕。',
   },
   deepseek: { name: 'DeepSeek', url: 'https://api.deepseek.com' },
   compatible: { name: 'OpenAI 兼容服务', url: '' },
@@ -26,7 +26,7 @@ export const providers: Record<ProviderId, { name: string; url: string; free?: b
 
 const FREE_MODEL_LABELS: Record<string, string> = {
   'gtx-free': 'Google 免费翻译',
-  'edge-free': 'Bing / Edge 免费翻译',
+  'edge-free': 'Bing 网页版免费翻译',
 };
 
 export function isFreeProviderId(provider: ProviderId): boolean {

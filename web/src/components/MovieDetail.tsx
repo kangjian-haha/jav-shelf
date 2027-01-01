@@ -31,6 +31,7 @@ import type { FileAction } from '../../../shared/plugins';
 import { CustomSelect } from './CustomSelect';
 import { InlineVideoPlayer } from './InlineVideoPlayer';
 import { MovieEditModal } from './MovieEditModal';
+import { MovieSpecBadges } from './MovieSpecBadges';
 import { PosterImage } from './PosterImage';
 import { RescrapeModal } from './RescrapeModal';
 import { SiteLogo, SourceBadge } from './SiteLogo';
@@ -670,11 +671,7 @@ export function MovieDetail({
                   <span>{movie.code}</span>
                   {codeCopied ? <Check size={13} /> : <Copy size={12} className="detail-code-copy-icon" />}
                 </button>
-                {movie.is4k && <span className="badge badge-4k">4K</span>}
-                {movie.hasSubtitle && <span className="badge badge-sub">中文字幕</span>}
-                {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
-                {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
-                {movie.isLeaked && <span className="badge badge-leaked">流出</span>}
+                <MovieSpecBadges movie={movie} variant="inline" verbose />
                 {onTranslate && (
                   <button className="btn btn-secondary btn-sm" onClick={onTranslate}>
                     <Languages size={14} /> {movie.titleZh || movie.plotZh ? '编辑译文' : '翻译资料'}

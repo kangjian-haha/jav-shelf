@@ -98,13 +98,17 @@ describe('desktop AI settings and translation', () => {
         }
         return Response.json([[[`译:${q}`, q]]]);
       }
-      if (target === 'https://edge.microsoft.com/translate/auth') {
-        return new Response('MOCK-EDGE-JWT', { status: 200 });
+      if (target === 'https://www.bing.com/translator') {
+        const html = '<script>IG:"ABCDEF0123456789ABCDEF0123456789";var params_AbusePreventionHelper = [1788995349630, "MOCK-BING-TOKEN", 3600000];</script><div data-iid="translator.5025"></div>';
+        return new Response(html, { status: 200 });
       }
-      if (target.startsWith('https://api-edge.cognitive.microsofttranslator.com/translate')) {
-        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer MOCK-EDGE-JWT');
-        const items = JSON.parse(String(init?.body ?? '[]')) as { Text: string }[];
-        return Response.json(items.map(item => ({ translations: [{ text: `必应:${item.Text}` }] })));
+      if (target.startsWith('https://www.bing.com/ttranslatev3?')) {
+        const body = new URLSearchParams(String(init?.body ?? ''));
+        expect(body.get('token')).toBe('MOCK-BING-TOKEN');
+        expect(body.get('key')).toBe('1788995349630');
+        const text = body.get('text') ?? '';
+        const translated = text.split('\n[[[JSL_SEP]]]\n').map(s => `必应:${s}`).join('\n[[[JSL_SEP]]]\n');
+        return Response.json([{ translations: [{ text: translated }] }]);
       }
       throw new Error('Unexpected URL: ' + target);
     });

@@ -1,6 +1,6 @@
 {
   "name": "jav-shelf",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "description": "JAV Shelf — Windows 本地影片管理桌面应用（零改动原文件、多移动硬盘管理、自动刮削、PotPlayer 联动与手机局域网播放）",
   "private": true,
   "main": "dist-electron/main.js",

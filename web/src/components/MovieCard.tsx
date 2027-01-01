@@ -2,6 +2,7 @@ import { movieTitle } from './movieTitle';
 import { CheckSquare, Unplug, Heart, Play, Square, Star } from 'lucide-react';
 import { formatBytes, formatDuration, mediaUrl } from '../api/client';
 import type { MovieSummary } from '../types';
+import { MovieSpecBadges } from './MovieSpecBadges';
 import { PosterImage } from './PosterImage';
 
 interface MovieCardProps {
@@ -172,11 +173,7 @@ export function MovieCard({
 
         <div className="poster-badges-top">
           <div className="badge-group">
-            {movie.is4k && <span className="badge badge-4k">4K</span>}
-            {movie.hasSubtitle && <span className="badge badge-sub">中字</span>}
-            {movie.isLtx && <span className="badge badge-ltx">LTX</span>}
-            {movie.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
-            {movie.isLeaked && <span className="badge badge-leaked">流出</span>}
+            <MovieSpecBadges movie={movie} variant="overlay" />
             {movie.files.length > 1 && (
               <span className="badge badge-part">
                 {movie.files.length}{movie.files.every((f) => f.partLabel) ? 'P' : ' 个文件'}
@@ -192,8 +189,8 @@ export function MovieCard({
             ) : (
               <>
                 {movie.isFavorite && (
-                  <span className="badge" style={{ background: 'rgba(20,20,24,0.78)', color: 'var(--accent-crimson)' }}>
-                    <Heart size={11} fill="currentColor" />
+                  <span className="cover-fav-badge cover-fav-badge-md" title="已收藏" aria-label="已收藏">
+                    <Heart size={13} fill="currentColor" />
                   </span>
                 )}
                 {!movie.driveOnline && (

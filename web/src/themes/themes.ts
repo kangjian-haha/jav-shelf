@@ -1,4 +1,4 @@
-export type BaseBgId = 'midnight' | 'obsidian' | 'slate' | 'warm' | 'ocean' | 'paper';
+export type BaseBgId = 'obsidian' | 'graphite' | 'velvet' | 'paper' | 'cream' | 'sage';
 
 export interface BaseBgTheme {
   id: BaseBgId;
@@ -20,11 +20,12 @@ export interface AccentPreset {
 
 export interface ThemeConfig {
   bg: BaseBgId;
-  accent: string; // preset id (e.g. 'indigo') or custom hex '#rrggbb'
+  accent: string; // preset id (e.g. 'rose') or custom hex '#rrggbb'
 }
 
 export const THEME_CONFIG_STORAGE_KEY = 'jav-shelf-theme-config';
 export const LAST_DARK_BG_STORAGE_KEY = 'jav-shelf-last-dark-bg';
+export const LAST_LIGHT_BG_STORAGE_KEY = 'jav-shelf-last-light-bg';
 
 export interface ThemeTransitionOrigin {
   x: number;
@@ -48,44 +49,24 @@ export const BASE_BG_THEMES: BaseBgTheme[] = [
     titlebarSymbol: '#d4d4d8',
   },
   {
-    id: 'midnight',
-    name: '午夜深蓝',
-    subtitle: '深邃夜空蓝黑基底',
-    canvasBg: '#0a0c13',
-    railBg: '#0f121c',
-    surfaceBg: '#151926',
-    titlebarBg: '#0c0f18',
-    titlebarSymbol: '#cbd5e1',
+    id: 'graphite',
+    name: '微光碳灰',
+    subtitle: 'Linear 风格中性碳灰，柔和护眼',
+    canvasBg: '#131417',
+    railBg: '#191a1f',
+    surfaceBg: '#212329',
+    titlebarBg: '#15161b',
+    titlebarSymbol: '#d4d6dc',
   },
   {
-    id: 'slate',
-    name: '柔和石墨',
-    subtitle: '低对比护眼灰黑底',
-    canvasBg: '#11151c',
-    railBg: '#161b24',
-    surfaceBg: '#1e2531',
-    titlebarBg: '#131820',
-    titlebarSymbol: '#cbd5e1',
-  },
-  {
-    id: 'warm',
-    name: '暖棕暗室',
-    subtitle: '柔和暖调放映室底色',
-    canvasBg: '#100e0d',
-    railBg: '#161311',
-    surfaceBg: '#1f1b18',
-    titlebarBg: '#13100e',
-    titlebarSymbol: '#d6cfc4',
-  },
-  {
-    id: 'ocean',
-    name: '深海蓝灰',
-    subtitle: '冷静青灰深海基底',
-    canvasBg: '#081016',
-    railBg: '#0d1821',
-    surfaceBg: '#13222e',
-    titlebarBg: '#0a141c',
-    titlebarSymbol: '#cbd5e1',
+    id: 'velvet',
+    name: '暮色紫绒',
+    subtitle: 'Rosé Pine 暮色紫绒，暗调质感',
+    canvasBg: '#14121d',
+    railBg: '#1b1826',
+    surfaceBg: '#232032',
+    titlebarBg: '#171421',
+    titlebarSymbol: '#d8d2ec',
   },
   {
     id: 'paper',
@@ -98,15 +79,37 @@ export const BASE_BG_THEMES: BaseBgTheme[] = [
     titlebarBg: '#eaeef5',
     titlebarSymbol: '#1e293b',
   },
+  {
+    id: 'cream',
+    name: '暖米宣纸',
+    subtitle: 'Flexoki 暖调宣纸，久看护眼',
+    isLight: true,
+    canvasBg: '#f5f2ea',
+    railBg: '#fbf9f4',
+    surfaceBg: '#fffdf9',
+    titlebarBg: '#ece7db',
+    titlebarSymbol: '#292524',
+  },
+  {
+    id: 'sage',
+    name: '青瓷雾白',
+    subtitle: '北欧青瓷雾白，通透清冷',
+    isLight: true,
+    canvasBg: '#edf3f1',
+    railBg: '#f6faf8',
+    surfaceBg: '#ffffff',
+    titlebarBg: '#e3ece9',
+    titlebarSymbol: '#1e322e',
+  },
 ];
 
 export const ACCENT_PRESETS: AccentPreset[] = [
+  { id: 'rose', name: '樱花玫粉', hex: '#f472b6' },
   { id: 'indigo', name: '极光靛蓝', hex: '#7c8cff' },
   { id: 'sky', name: '晴空蔚蓝', hex: '#38bdf8' },
   { id: 'teal', name: '松石青碧', hex: '#2dd4bf' },
   { id: 'emerald', name: '翡翠翠绿', hex: '#34d399' },
   { id: 'violet', name: '梦幻紫罗兰', hex: '#a78bfa' },
-  { id: 'rose', name: '樱花玫粉', hex: '#f472b6' },
   { id: 'crimson', name: '影院绯红', hex: '#f43f5e' },
   { id: 'amber', name: '暖阳琥珀', hex: '#e0a458' },
 ];
@@ -188,7 +191,7 @@ export function getStoredThemeConfig(): ThemeConfig {
 export function getLastDarkBg(): BaseBgId {
   try {
     const raw = localStorage.getItem(LAST_DARK_BG_STORAGE_KEY);
-    if (isValidBaseBgId(raw) && raw !== 'paper') {
+    if (isValidBaseBgId(raw) && !getBaseBgTheme(raw).isLight) {
       return raw;
     }
   } catch {
@@ -198,9 +201,30 @@ export function getLastDarkBg(): BaseBgId {
 }
 
 export function saveLastDarkBg(bg: BaseBgId): void {
-  if (bg === 'paper') return;
+  if (getBaseBgTheme(bg).isLight) return;
   try {
     localStorage.setItem(LAST_DARK_BG_STORAGE_KEY, bg);
+  } catch {
+    // ignore
+  }
+}
+
+export function getLastLightBg(): BaseBgId {
+  try {
+    const raw = localStorage.getItem(LAST_LIGHT_BG_STORAGE_KEY);
+    if (isValidBaseBgId(raw) && Boolean(getBaseBgTheme(raw).isLight)) {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'paper';
+}
+
+export function saveLastLightBg(bg: BaseBgId): void {
+  if (!getBaseBgTheme(bg).isLight) return;
+  try {
+    localStorage.setItem(LAST_LIGHT_BG_STORAGE_KEY, bg);
   } catch {
     // ignore
   }
@@ -282,6 +306,7 @@ export function applyThemeConfig(config: ThemeConfig): void {
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
     root.setAttribute('data-bg', bgTheme.id);
+    root.setAttribute('data-mode', bgTheme.isLight ? 'light' : 'dark');
     root.style.setProperty('--accent', accentHex);
     root.style.setProperty('--accent-hover', hoverHex);
     root.style.setProperty('--accent-deep', deepHex);

@@ -22,7 +22,7 @@ const FREE_PROVIDERS: Record<'google' | 'bing', ProviderInfo> = {
   bing: {
     provider: 'bing',
     model: 'edge-free',
-    url: 'https://api-edge.cognitive.microsofttranslator.com',
+    url: 'https://www.bing.com/translator',
     hasKey: false,
     models: ['edge-free'],
   },
@@ -64,13 +64,24 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-const GOOGLE_SEP = '[[[JSL_SEP]]]';
-const GOOGLE_SEP_RE = /\s*\[\[\[JSL_SEP\]\]\]\s*/;
+const BATCH_SEP = '[[[JSL_SEP]]]';
+const BATCH_SEP_RE = /\s*\[\[\[JSL_SEP\]\]\]\s*/;
+const BING_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+interface BingSession {
+  origin: string;
+  ig: string;
+  iid: string;
+  key: string;
+  token: string;
+  cookie: string;
+  expiresAt: number;
+}
 
 export class AiService {
   private config: Config;
   private readonly file: string;
-  private bingToken?: { value: string; expiresAt: number };
+  private bingSession?: BingSession;
 
   constructor(root: string, private vault: Vault, private request: typeof fetch = fetch) {
     this.file = path.join(root, 'ai-services.json');
@@ -176,13 +187,13 @@ export class AiService {
     let currentLen = 0;
     for (const raw of texts) {
       const clean = raw.replace(/\r\n?/g, '\n');
-      if (current.length > 0 && (currentLen + clean.length + GOOGLE_SEP.length + 2 > 1800 || current.length >= 15)) {
+      if (current.length > 0 && (currentLen + clean.length + BATCH_SEP.length + 2 > 1800 || current.length >= 15)) {
         chunks.push(current);
         current = [];
         currentLen = 0;
       }
       current.push(clean);
-      currentLen += clean.length + GOOGLE_SEP.length + 2;
+      currentLen += clean.length + BATCH_SEP.length + 2;
     }
     if (current.length > 0) chunks.push(current);
 
@@ -194,9 +205,9 @@ export class AiService {
         results.push(single || chunk[0]);
         continue;
       }
-      const joined = chunk.join(`\n${GOOGLE_SEP}\n`);
+      const joined = chunk.join(`\n${BATCH_SEP}\n`);
       const translatedJoined = await this.requestGoogleChunk(joined, signal);
-      const parts = translatedJoined.split(GOOGLE_SEP_RE).map(s => s.trim());
+      const parts = translatedJoined.split(BATCH_SEP_RE).map(s => s.trim());
       if (parts.length === chunk.length && parts.every(Boolean)) {
         results.push(...parts);
       } else {
@@ -211,21 +222,100 @@ export class AiService {
     return results;
   }
 
-  private async getBingToken(signal?: AbortSignal, forceRefresh = false): Promise<string> {
-    if (!forceRefresh && this.bingToken && Date.now() < this.bingToken.expiresAt) {
-      return this.bingToken.value;
+  private async getBingSession(signal?: AbortSignal, forceRefresh = false): Promise<BingSession> {
+    if (!forceRefresh && this.bingSession && Date.now() < this.bingSession.expiresAt) {
+      return this.bingSession;
     }
-    const response = await this.request('https://edge.microsoft.com/translate/auth', {
+    const response = await this.request('https://www.bing.com/translator', {
       method: 'GET',
+      headers: {
+        'User-Agent': BING_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      },
       signal: withTimeout(signal, 20000),
     });
     if (!response.ok) {
       throw new Error(`Bing 翻译认证失败（HTTP ${response.status}），请检查网络或代理设置`);
     }
-    const token = (await response.text()).trim();
-    if (!token) throw new Error('Bing 翻译未返回有效令牌');
-    this.bingToken = { value: token, expiresAt: Date.now() + 8 * 60 * 1000 };
-    return token;
+    const html = await response.text();
+    const origin = response.url ? new URL(response.url).origin : 'https://www.bing.com';
+    const ig = html.match(/IG:"([A-Za-z0-9]+)"/)?.[1];
+    const iid = html.match(/data-iid="([^"]+)"/)?.[1] || 'translator.5028';
+    const helper = html.match(/params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\]/);
+    if (!ig || !helper) {
+      throw new Error('Bing 翻译认证凭证解析失败，请稍后重试或检查代理设置');
+    }
+    const rawCookies = typeof response.headers.getSetCookie === 'function'
+      ? response.headers.getSetCookie()
+      : (response.headers.get('set-cookie') ? [response.headers.get('set-cookie')!] : []);
+    const cookie = rawCookies.map(c => c.split(';')[0].trim()).filter(Boolean).join('; ');
+    const durationMs = Number(helper[3]) || 3_600_000;
+    const ttlMs = Math.max(60_000, Math.min(durationMs, 3_600_000) - 60_000);
+    this.bingSession = {
+      origin,
+      ig,
+      iid,
+      key: helper[1],
+      token: helper[2],
+      cookie,
+      expiresAt: Date.now() + ttlMs,
+    };
+    return this.bingSession;
+  }
+
+  private async requestBingChunk(text: string, signal?: AbortSignal): Promise<string> {
+    let lastError: Error | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const session = await this.getBingSession(signal, attempt > 0);
+      const url = `${session.origin}/ttranslatev3?isVertical=1&IG=${encodeURIComponent(session.ig)}&IID=${encodeURIComponent(session.iid)}`;
+      const response = await this.request(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': BING_UA,
+          Accept: '*/*',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          Referer: `${session.origin}/translator`,
+          Origin: session.origin,
+          'Sec-Fetch-Dest': 'empty',
+          'Sec-Fetch-Mode': 'cors',
+          'Sec-Fetch-Site': 'same-origin',
+          ...(session.cookie ? { Cookie: session.cookie } : {}),
+        },
+        body: new URLSearchParams({
+          fromLang: 'auto-detect',
+          to: 'zh-Hans',
+          text,
+          key: session.key,
+          token: session.token,
+          tryFetchingGenderDebiasedTranslations: 'true',
+        }).toString(),
+        signal: withTimeout(signal, 30000),
+      });
+      if (response.ok) {
+        const data = await response.json() as { translations?: { text?: string }[]; statusCode?: number; errorMessage?: string } | { translations?: { text?: string }[] }[];
+        if (Array.isArray(data) && typeof data[0]?.translations?.[0]?.text === 'string') {
+          return data[0].translations[0].text.trim();
+        }
+        const statusCode = !Array.isArray(data) ? data?.statusCode : undefined;
+        lastError = new Error(`Bing 翻译返回异常${statusCode ? `（${statusCode}）` : ''}，请稍后重试`);
+        if (attempt < 2) {
+          this.bingSession = undefined;
+          await sleep(400 * (attempt + 1), signal);
+          continue;
+        }
+        throw lastError;
+      }
+      lastError = new Error(`Bing 翻译请求失败（HTTP ${response.status}）${response.status === 429 ? '，请稍后重试' : ''}`);
+      if ((response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500) && attempt < 2) {
+        if (response.status === 401 || response.status === 403) this.bingSession = undefined;
+        await sleep(400 * (attempt + 1), signal);
+        continue;
+      }
+      throw lastError;
+    }
+    throw lastError ?? new Error('Bing 翻译请求失败');
   }
 
   private async translateBing(texts: string[], signal?: AbortSignal): Promise<string[]> {
@@ -235,51 +325,36 @@ export class AiService {
     let currentLen = 0;
     for (const raw of texts) {
       const clean = raw.replace(/\r\n?/g, '\n');
-      if (current.length > 0 && (currentLen + clean.length > 4500 || current.length >= 25)) {
+      if (current.length > 0 && (currentLen + clean.length + BATCH_SEP.length + 2 > 900 || current.length >= 12)) {
         chunks.push(current);
         current = [];
         currentLen = 0;
       }
       current.push(clean);
-      currentLen += clean.length;
+      currentLen += clean.length + BATCH_SEP.length + 2;
     }
     if (current.length > 0) chunks.push(current);
 
-    const url = 'https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to=zh-Hans';
     for (let c = 0; c < chunks.length; c++) {
       if (c > 0) await sleep(150, signal);
       const chunk = chunks[c];
-      let translatedChunk: string[] | null = null;
-      let lastError: Error | undefined;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const token = await this.getBingToken(signal, attempt > 0);
-        const response = await this.request(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(chunk.map(Text => ({ Text }))),
-          signal: withTimeout(signal, 30000),
-        });
-        if (response.ok) {
-          const data = await response.json() as { translations?: { text?: string }[] }[];
-          if (!Array.isArray(data) || data.length !== chunk.length) {
-            throw new Error('Bing 翻译返回条目数量不一致');
-          }
-          translatedChunk = data.map((item, idx) => item.translations?.[0]?.text?.trim() || chunk[idx]);
-          break;
-        }
-        lastError = new Error(`Bing 翻译请求失败（HTTP ${response.status}）${response.status === 429 ? '，请稍后重试' : ''}`);
-        if ((response.status === 401 || response.status === 429 || response.status >= 500) && attempt < 2) {
-          if (response.status === 401) this.bingToken = undefined;
-          await sleep(400 * (attempt + 1), signal);
-          continue;
-        }
-        throw lastError;
+      if (chunk.length === 1) {
+        const single = await this.requestBingChunk(chunk[0], signal);
+        results.push(single || chunk[0]);
+        continue;
       }
-      if (!translatedChunk) throw lastError ?? new Error('Bing 翻译请求失败');
-      results.push(...translatedChunk);
+      const joined = chunk.join(`\n${BATCH_SEP}\n`);
+      const translatedJoined = await this.requestBingChunk(joined, signal);
+      const parts = translatedJoined.split(BATCH_SEP_RE).map(s => s.trim());
+      if (parts.length === chunk.length && parts.every(Boolean)) {
+        results.push(...parts);
+      } else {
+        for (let i = 0; i < chunk.length; i++) {
+          if (i > 0) await sleep(120, signal);
+          const single = await this.requestBingChunk(chunk[i], signal);
+          results.push(single || chunk[i]);
+        }
+      }
     }
     return results;
   }

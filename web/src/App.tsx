@@ -35,11 +35,13 @@ import {
   applyThemeConfig,
   getBaseBgTheme,
   getLastDarkBg,
+  getLastLightBg,
   getStoredThemeConfig,
   isHexColor,
   isValidBaseBgId,
   runCircularThemeTransition,
   saveLastDarkBg,
+  saveLastLightBg,
   ACCENT_PRESETS,
   type ThemeConfig,
   type ThemeTransitionOrigin,
@@ -253,7 +255,9 @@ export function App() {
       accent: patch.accent ?? prev.accent,
     };
 
-    if (next.bg !== 'paper') {
+    if (getBaseBgTheme(next.bg).isLight) {
+      saveLastLightBg(next.bg);
+    } else {
       saveLastDarkBg(next.bg);
     }
 
@@ -286,10 +290,11 @@ export function App() {
       const current = themeConfigRef.current;
       const isLight = Boolean(getBaseBgTheme(current.bg).isLight);
       if (isLight) {
+        saveLastLightBg(current.bg);
         handleChangeTheme({ bg: getLastDarkBg() }, origin);
       } else {
         saveLastDarkBg(current.bg);
-        handleChangeTheme({ bg: 'paper' }, origin);
+        handleChangeTheme({ bg: getLastLightBg() }, origin);
       }
     },
     [handleChangeTheme],
@@ -620,9 +625,15 @@ export function App() {
     <div className="app-frame">
       <TitleBar
         themeConfig={themeConfig}
+        updateState={updateState}
         onChangeTheme={handleChangeTheme}
         onToggleDayNight={handleToggleDayNight}
         onGoHome={goHomeLibrary}
+        onOpenUpdate={() => {
+          setSettingsSection('update');
+          setTab('settings');
+          setUpdateBannerDismissed(true);
+        }}
       />
       <div className="app-shell">
         {/* Desktop Sidebar */}

@@ -248,20 +248,14 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
         </div>
         <button
           type="button"
-          className="btn btn-secondary btn-sm actor-favorite-button"
+          className="actor-wall-fav-toggle"
           aria-pressed={favoriteOnly}
           onClick={() => setFilters({ ...filters, favoriteOnly: !favoriteOnly, page: 1 })}
         >
-          <Heart size={15} fill={favoriteOnly ? 'currentColor' : 'none'} />
-          我的收藏
-          <span className="actor-gender-tab-count mono">{favoriteCount}</span>
+          <Heart className="actor-wall-fav-heart" size={15} fill={favoriteOnly ? 'currentColor' : 'none'} />
+          <span>我的收藏</span>
+          <span className="actor-wall-fav-count mono">{favoriteCount}</span>
         </button>
-        <PageControls
-          page={page}
-          total={genderCounts[genderFilter]}
-          pageSize={PAGE_SIZE}
-          onChange={(page) => setFilters({ ...filters, page })}
-        />
       </div>
 
       {syncStatus?.lastError && !isSyncing && (
@@ -311,6 +305,7 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
           )}
         </div>
       ) : (
+        <>
         <div className="actor-grid">
           {items.map((actor) => {
             const avatarUrl = mediaUrl(actor.avatarPath);
@@ -396,6 +391,20 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
             );
           })}
         </div>
+        {genderCounts[genderFilter] > PAGE_SIZE && (
+          <div className="actor-wall-pagination">
+            <PageControls
+              page={page}
+              total={genderCounts[genderFilter]}
+              pageSize={PAGE_SIZE}
+              onChange={(nextPage) => {
+                setFilters({ ...filters, page: nextPage });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          </div>
+        )}
+        </>
       )}
     </div>
   );

@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { ChevronRight, Dices, Film, HardDrive, Heart, Play, Undo2, UserRound } from 'lucide-react';
 import { api, formatDuration, mediaUrl } from '../api/client';
 import type { MovieSummary } from '../types';
+import { MovieSpecBadges } from './MovieSpecBadges';
 
 interface HomePanelProps {
   onOpenMovie: (movie: MovieSummary, originRect?: DOMRect) => void;
@@ -256,7 +257,7 @@ export function HomePanel({
                       disabled={busy}
                       onClick={() => void toggleFavorite()}
                     >
-                      <Heart size={19} fill={current.isFavorite ? 'currentColor' : 'none'} />
+                      <Heart size={18} fill={current.isFavorite ? 'currentColor' : 'none'} />
                     </button>
                   </>
                 ) : (
@@ -291,11 +292,7 @@ export function HomePanel({
             {current.releaseDate && <span className="home-min-num">{current.releaseDate}</span>}
             {current.durationSec && current.durationSec > 0 ? <span className="home-min-num">{formatDuration(current.durationSec)}</span> : null}
             {current.studio && <span>{current.studio}</span>}
-            {current.is4k && <span className="badge badge-4k">4K</span>}
-            {current.hasSubtitle && <span className="badge badge-sub">中字</span>}
-            {current.isLtx && <span className="badge badge-ltx">LTX</span>}
-            {current.isUncensored && <span className="badge badge-uncensored">无码/破解</span>}
-            {current.isLeaked && <span className="badge badge-leaked">流出</span>}
+            <MovieSpecBadges movie={current} variant="inline" />
           </div>
           <div className="home-min-actions">
             <button
@@ -334,6 +331,39 @@ export function HomePanel({
 
       <section className="home-shelf">
         <div className="home-shelf-heading">
+          <h2>最近入库</h2>
+          <button type="button" onClick={onBrowseRecent}>查看全部 <ChevronRight size={14} /></button>
+        </div>
+        <div className="home-shelf-row home-recent">
+          {recentlyAdded.map((movie) => {
+            const cover = coverOf(movie);
+            return (
+              <button
+                type="button"
+                key={movie.id}
+                className="home-recent-film"
+                title={movieTitle(movie)}
+                onClick={(event) => onOpenMovie(movie, event.currentTarget.getBoundingClientRect())}
+              >
+                <span className="home-thumb">
+                  {cover ? <img src={cover} alt="" loading="lazy" /> : <Film size={24} />}
+                  {!movie.driveOnline && <span className="badge badge-offline">离线</span>}
+                  {movie.isFavorite && (
+                    <span className="cover-fav-badge cover-fav-badge-sm home-thumb-heart" aria-label="已收藏">
+                      <Heart size={12} fill="currentColor" />
+                    </span>
+                  )}
+                </span>
+                <strong className="home-ellipsis mono">{movie.code}</strong>
+                {movieTitle(movie) !== movie.code && <span className="home-ellipsis">{movieTitle(movie)}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="home-shelf">
+        <div className="home-shelf-heading">
           <h2>最近收藏的演员</h2>
           <button type="button" onClick={() => onBrowseActors(favoriteActors.length > 0)}>
             {favoriteActors.length ? '查看全部' : '去演员墙'} <ChevronRight size={14} />
@@ -357,35 +387,6 @@ export function HomePanel({
         ) : (
           <p className="home-actors-empty">在演员墙点亮头像上的爱心，收藏的演员就会出现在这里。</p>
         )}
-      </section>
-
-      <section className="home-shelf">
-        <div className="home-shelf-heading">
-          <h2>最近入库</h2>
-          <button type="button" onClick={onBrowseRecent}>查看全部 <ChevronRight size={14} /></button>
-        </div>
-        <div className="home-shelf-row home-recent">
-          {recentlyAdded.map((movie) => {
-            const cover = coverOf(movie);
-            return (
-              <button
-                type="button"
-                key={movie.id}
-                className="home-recent-film"
-                title={movieTitle(movie)}
-                onClick={(event) => onOpenMovie(movie, event.currentTarget.getBoundingClientRect())}
-              >
-                <span className="home-thumb">
-                  {cover ? <img src={cover} alt="" loading="lazy" /> : <Film size={24} />}
-                  {!movie.driveOnline && <span className="badge badge-offline">离线</span>}
-                  {movie.isFavorite && <Heart size={14} fill="currentColor" className="home-thumb-heart" />}
-                </span>
-                <strong className="home-ellipsis mono">{movie.code}</strong>
-                {movieTitle(movie) !== movie.code && <span className="home-ellipsis">{movieTitle(movie)}</span>}
-              </button>
-            );
-          })}
-        </div>
       </section>
     </div>
   );

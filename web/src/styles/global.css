@@ -164,10 +164,47 @@ img {
   font-weight: 600;
   line-height: 1.4;
   color: var(--accent);
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--accent-soft);
   border: 1px solid var(--border-subtle);
+  -webkit-app-region: no-drag;
+  transition: background 0.15s ease, border-color 0.15s ease, filter 0.15s ease;
+}
+
+.electron-titlebar-version:hover {
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+.electron-titlebar-update-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 1px 8px 1px 6px;
+  border-radius: 999px;
+  color: #3b2a00;
+  background: linear-gradient(90deg, #f7d774, #d4a017);
+  border: 1px solid rgba(247, 215, 116, 0.7);
+  box-shadow: 0 0 10px rgba(212, 160, 23, 0.28);
+  -webkit-app-region: no-drag;
+  transition: transform 0.14s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.electron-titlebar-update-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+  box-shadow: 0 2px 12px rgba(212, 160, 23, 0.4);
+}
+
+.electron-titlebar-update-btn.is-ready {
+  color: #052e16;
+  background: linear-gradient(90deg, #86efac, #22c55e);
+  border-color: rgba(134, 239, 172, 0.7);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.28);
 }
 
 .electron-titlebar-pill {
@@ -665,8 +702,8 @@ input[type='checkbox'] {
 }
 
 /* Unified Confirm Dialog */
-.confirm-dialog-backdrop {
-  z-index: 160;
+.modal-backdrop.confirm-dialog-backdrop {
+  z-index: 200;
 }
 
 .confirm-dialog {

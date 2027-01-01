@@ -21,12 +21,12 @@ interface AppSettingsSummary {
 }
 
 const THEME_TITLEBAR_MAP: Record<string, { color: string; symbolColor: string; backgroundColor: string }> = {
-  midnight: { color: '#0c0f18', symbolColor: '#cbd5e1', backgroundColor: '#0a0c13' },
   obsidian: { color: '#0d0d10', symbolColor: '#d4d4d8', backgroundColor: '#09090b' },
-  slate: { color: '#131820', symbolColor: '#cbd5e1', backgroundColor: '#11151c' },
-  warm: { color: '#13100e', symbolColor: '#d6cfc4', backgroundColor: '#100e0d' },
-  ocean: { color: '#0a141c', symbolColor: '#cbd5e1', backgroundColor: '#081016' },
+  graphite: { color: '#15161b', symbolColor: '#d4d6dc', backgroundColor: '#131417' },
+  velvet: { color: '#171421', symbolColor: '#d8d2ec', backgroundColor: '#14121d' },
   paper: { color: '#eaeef5', symbolColor: '#1e293b', backgroundColor: '#f3f5f9' },
+  cream: { color: '#ece7db', symbolColor: '#292524', backgroundColor: '#f5f2ea' },
+  sage: { color: '#e3ece9', symbolColor: '#1e322e', backgroundColor: '#edf3f1' },
 };
 
 interface RunningServer {
