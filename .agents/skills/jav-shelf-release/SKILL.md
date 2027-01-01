@@ -36,11 +36,23 @@ Automate version bumping, pre-release verification, and GitHub Tag pushing for J
      `npm run typecheck && npm run build`
    - Do not proceed to commit or tag if typecheck or build fails.
 
-6. Commit, tag, and push to GitHub:
-   - Stage all intended release changes, commit with a concise release message (for example, `chore(release): vX.Y.Z` or a summary of included features plus version bump), push `main`, create tag `vX.Y.Z`, and push tag `vX.Y.Z`.
+6. Write concise Chinese release notes into the annotated Git tag:
+   - Summarize all user-facing changes since the previous `v*` tag in clear Chinese bullet points (e.g., `新增` / `优化` / `修复`).
+   - Do NOT use a bare placeholder like `Release vX.Y.Z` as the tag message.
+   - Example:
+     ```bash
+     git tag -a vX.Y.Z -m "### 更新内容
+     - **新增**：...
+     - **优化**：...
+     - **修复**：..."
+     ```
+   - `.github/workflows/build-windows.yml` (`publish-release`) automatically extracts the annotated tag message and publishes it to GitHub Releases (and the Windows in-app updater dialog), appending the standard Windows/macOS installer instructions below it.
 
-7. Report release status concisely:
-   - State the published version, commit hash, tag `vX.Y.Z`, and direct links to GitHub Actions (`https://github.com/kangjian-haha/jav-shelf/actions`) and Releases (`https://github.com/kangjian-haha/jav-shelf/releases`).
+7. Commit, tag, and push to GitHub:
+   - Stage all intended release changes, commit with a concise release message (for example, `chore(release): vX.Y.Z` or a summary of included features plus version bump), create the annotated tag `vX.Y.Z` with the Chinese release notes, and push `main` + tag (`git push origin main --follow-tags`).
+
+8. Report release status concisely:
+   - State the published version, commit hash, tag `vX.Y.Z`, a brief summary of the included release notes, and direct links to GitHub Actions (`https://github.com/kangjian-haha/jav-shelf/actions`) and Releases (`https://github.com/kangjian-haha/jav-shelf/releases`).
    - Confirm that GitHub Actions will build Windows NSIS (`x64`, with `latest.yml` and `.blockmap` for in-app auto-update) and macOS DMG (`arm64` + `x64`), with no portable build.
 
 ## Gotchas

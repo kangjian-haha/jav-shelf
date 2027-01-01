@@ -79,6 +79,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository for tag notes
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download all installer artifacts
         uses: actions/download-artifact@v4
         with:
@@ -91,12 +96,40 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
+          TAG="${GITHUB_REF_NAME}"
+          TAG_NOTES="$(git tag -l --format='%(contents)' "${TAG}" | sed -e 's/[[:space:]]*$//')"
+          # Treat lightweight tags or bare "Release vX.Y.Z" messages as empty so we fall back to commit log
+          if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || echo commit)" != "tag" ] || echo "${TAG_NOTES}" | grep -Eq '^[[:space:]]*(Release[[:space:]]+)?v?[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$'; then
+            TAG_NOTES=""
+          fi
+
+          if [ -z "${TAG_NOTES}" ]; then
+            PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+            if [ -n "${PREV_TAG}" ]; then
+              TAG_NOTES="$(git log --no-merges --pretty=format:'- %s' "${PREV_TAG}..${TAG}")"
+            else
+              TAG_NOTES="$(git log -n 10 --no-merges --pretty=format:'- %s' "${TAG}")"
+            fi
+          fi
+
+          {
+            if [ -n "${TAG_NOTES}" ]; then
+              if echo "${TAG_NOTES}" | head -n 1 | grep -q '^#'; then
+                printf '%s\n\n' "${TAG_NOTES}"
+              else
+                printf '### 更新内容\n%s\n\n' "${TAG_NOTES}"
+              fi
+            fi
+            printf '%s\n' '### 安装包说明'
+            printf '%s\n' '- **Windows (x64)**：`JAV-Shelf-*-x64-setup.exe`（NSIS 安装版；已安装旧版用户可在「设置 → 软件更新」直接在线检查并更新）'
+            printf '%s\n' '- **macOS (Apple Silicon / Intel)**：`JAV-Shelf-*-mac-arm64.dmg` / `JAV-Shelf-*-mac-x64.dmg`（首次打开如提示未签名，可在终端执行 `xattr -cr "/Applications/JAV Shelf.app"` 后打开）'
+          } > release-notes.md
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" --title "JAV Shelf ${TAG}" --notes-file release-notes.md
           else
-            gh release create "${GITHUB_REF_NAME}" release-assets/* \
-              --title "JAV Shelf ${GITHUB_REF_NAME}" \
-              --notes "### 安装包说明
-          - **Windows (x64)**：\`JAV-Shelf-*-x64-setup.exe\`（NSIS 安装版；已安装旧版用户可在「设置 → 软件更新」直接在线检查并更新）
-          - **macOS (Apple Silicon / Intel)**：\`JAV-Shelf-*-mac-arm64.dmg\` / \`JAV-Shelf-*-mac-x64.dmg\`（首次打开如提示未签名，可在终端执行 \`xattr -cr \"/Applications/JAV Shelf.app\"\` 后打开）"
+            gh release create "${TAG}" release-assets/* \
+              --title "JAV Shelf ${TAG}" \
+              --notes-file release-notes.md
           fi
