@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import type { MediaTools, SpeechEngine, SpeechOptions, SubtitleOutput } from '../shared/plugins';
 import type { JobRunner } from './videoQueue';
 import { deviceArgs, verifyBackend, type InferenceDevice } from './speechDevice';
-import { buildWhisperXArgs, mapWhisperXStagePercent, nltkDataDir, parseWhisperXProgress } from './whisperx';
+import { buildWhisperXArgs, inspectWhisperXModels, mapWhisperXStagePercent, nltkDataDir, normalizeWhisperXModel, parseWhisperXProgress } from './whisperx';
 
 const run = promisify(execFile);
 const needsShell = (cmd: string) => process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
@@ -245,6 +245,15 @@ async function runWhisperX(
     language: speech.language,
   });
   const env = buildWhisperXEnv(speech);
+  // Models are pre-downloaded by design; when everything needed is cached, go offline so a flaky
+  // huggingface.co connection (revision lookups) can't fail the job.
+  if (speech.language === 'ja') {
+    const installed = new Set(inspectWhisperXModels(speech.cacheDir).filter(m => m.installed).map(m => m.id));
+    if (installed.has(normalizeWhisperXModel(speech.model)) && installed.has('align-ja')) {
+      env.HF_HUB_OFFLINE = '1';
+      env.TRANSFORMERS_OFFLINE = '1';
+    }
+  }
   let activeStage = 'WhisperX 识别对白';
   const deviceLabel = `WhisperX · ${speech.wxDevice === 'cuda' ? 'CUDA (float16)' : 'CPU (int8)'}`;
   report(activeStage, null, undefined, deviceLabel);
