@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { PluginBridge, PluginState } from '../shared/plugins';
+import type { UpdaterBridge, UpdaterState } from '../shared/updater';
 
 contextBridge.exposeInMainWorld('javShelfDesktop', {
   isElectron: true,
@@ -18,6 +19,17 @@ contextBridge.exposeInMainWorld('javShelfDesktop', {
       return () => { ipcRenderer.removeListener('plugins:changed', listener); };
     },
   } satisfies PluginBridge,
+  updater: {
+    state: () => ipcRenderer.invoke('updater:state'),
+    check: () => ipcRenderer.invoke('updater:check'),
+    download: () => ipcRenderer.invoke('updater:download'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    subscribe: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: UpdaterState) => callback(state);
+      ipcRenderer.on('updater:changed', listener);
+      return () => { ipcRenderer.removeListener('updater:changed', listener); };
+    },
+  } satisfies UpdaterBridge,
   pickFolder: () => ipcRenderer.invoke('jav-shelf:pick-folder') as Promise<string | null>,
   pickExecutable: () => ipcRenderer.invoke('jav-shelf:pick-executable') as Promise<string | null>,
   relaunchApp: () => ipcRenderer.invoke('jav-shelf:relaunch') as Promise<void>,

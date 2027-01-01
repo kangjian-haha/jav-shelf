@@ -457,6 +457,7 @@ declare global {
     javShelfDesktop?: {
       isElectron: boolean;
       plugins: import('../../../shared/plugins').PluginBridge;
+      updater?: import('../../../shared/updater').UpdaterBridge;
       pickFolder: () => Promise<string | null>;
       pickExecutable: () => Promise<string | null>;
       relaunchApp: () => Promise<void>;

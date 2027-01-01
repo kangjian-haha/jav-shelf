@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { api, formatBytes } from '../api/client';
 import { AiSettings, aiError } from './AiSettings';
+import { UpdateSettings } from './UpdateSettings';
 import { RuntimeSettings } from './RuntimeSettings';
 import { PluginStoragePanel } from './PluginStoragePanel';
 import { PluginSettings, pluginSettings } from './PluginSettings';
@@ -56,6 +57,7 @@ const generalSections = [
   { id: 'scrapers', name: '刮削与数据源', icon: Globe, keywords: 'JavBus JavDB 自定义 JSON API Cookie 代理 优先级 请求间隔 域名' },
   { id: 'userscript', name: '浏览器联动', icon: Puzzle, keywords: '油猴 脚本 Tampermonkey 监听 域名 剪藏' },
   { id: 'ai', name: 'AI 服务', icon: Server, keywords: 'DeepSeek OpenAI Ollama API Key 连接 默认模型 密钥' },
+  { id: 'update', name: '软件更新', icon: Download, keywords: '更新 版本 升级 自动更新 GitHub Release 安装包' },
 ];
 
 interface SettingsPanelProps {
@@ -118,6 +120,10 @@ export function SettingsPanel({
     setLoadError('');
     api.getSettings().then(setSaved).catch((err) => setLoadError(err instanceof Error ? err.message : '无法加载设置'));
   };
+
+  useEffect(() => {
+    if (initialSection) setSection(initialSection);
+  }, [initialSection]);
 
   useEffect(() => {
     loadSettings();
@@ -1104,6 +1110,9 @@ export function SettingsPanel({
               <AiSettings ai={plugins.ai} />
             </div>
           )}
+          <div hidden={active?.id !== 'update'}>
+            <UpdateSettings onNotify={onNotify} />
+          </div>
           {plugins && plugin && (
             <PluginSettings key={plugin.id} plugin={plugin} state={plugins} onNotify={onNotify}
               onServices={() => { setQuery(''); select('ai'); }} />

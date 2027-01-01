@@ -7,6 +7,7 @@ import { WhisperXRuntime } from './whisperx';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, safeStorage } from 'electron';
 import type { InstallConfirmation } from './pluginRegistry';
 import { PluginCenter } from './pluginCenter';
+import { registerAppUpdater } from './updater';
 import type { MediaTools, PluginAction, ProviderInput, ServiceChoice } from '../shared/plugins';
 
 interface AppSettingsSummary {
@@ -620,8 +621,32 @@ if (!gotLock) {
     const activePort = await startEmbeddedServer();
     const uiUrl = isDev ? process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173' : `http://127.0.0.1:${activePort}`;
     await registerPlugins(serverInstance!, uiUrl);
+    const updater = registerAppUpdater({
+      uiUrl,
+      getWindow: () => mainWindow,
+      getProxyConfig: () => {
+        const s = serverInstance?.repo.getSettings();
+        return {
+          proxyEnabled: Boolean(s?.proxyEnabled),
+          proxyUrl: s?.proxyUrl ?? '',
+        };
+      },
+      prepareForQuit: async () => {
+        isQuitting = true;
+        if (plugins) {
+          await plugins.stop().catch(() => {});
+        }
+        if (serverInstance) {
+          await serverInstance.stop().catch(() => {});
+          serverInstance = null;
+        }
+      },
+    });
     createWindow(uiUrl);
     setupTray(activePort);
+    setTimeout(() => {
+      void updater.checkSilently();
+    }, 6000);
   });
 
   app.on('before-quit', async (event) => {

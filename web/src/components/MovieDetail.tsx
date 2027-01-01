@@ -85,10 +85,24 @@ export function MovieDetail({
     javbus: 'https://www.javbus.com',
     javdb: 'https://javdb.com',
   });
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 960px)').matches : false,
+  );
   const touchStartXRef = useRef<number | null>(null);
   const lightboxRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const detailSplitRef = useRef<HTMLDivElement | null>(null);
+  const detailRightRef = useRef<HTMLDivElement | null>(null);
   const wheelCooldownRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 960px)');
+    const update = () => setIsMobileViewport(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   useDialogA11y(
     true,
@@ -272,6 +286,11 @@ export function MovieDetail({
       return;
     }
     setShowWebPlayer(true);
+    if (isMobileViewport) {
+      detailSplitRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      detailRightRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     try {
       const res = await api.playMovie(movie.id, activeFile?.id, true);
       onUpdated(res.movie);
@@ -413,7 +432,20 @@ export function MovieDetail({
           <X size={18} />
         </button>
 
-        <div className="detail-split">
+        <div className="detail-split" ref={detailSplitRef}>
+          {isMobileViewport && showWebPlayer && activeFile && driveOnline && (
+            <div className="detail-mobile-player-slot">
+              <InlineVideoPlayer
+                movie={movie}
+                activeFile={activeFile}
+                absoluteStreamUrl={absoluteStreamUrl}
+                onCopyStreamUrl={() => void copyStreamUrl()}
+                onUpdated={onUpdated}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
+
           <aside className="detail-left">
             {fanartUrl && (
               <div className="detail-left-bg" style={{ backgroundImage: `url(${fanartUrl})` }} />
@@ -626,7 +658,7 @@ export function MovieDetail({
           </aside>
 
           {/* RIGHT PANE: Scrollable Metadata, Actors, Tags, Notes, Stills */}
-          <div className="detail-right">
+          <div className="detail-right" ref={detailRightRef}>
             <div className="detail-right-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingRight: 36 }}>
                 <button
@@ -679,8 +711,8 @@ export function MovieDetail({
               {display === 'both' && movie.titleZh && <div className="ai-note">{movie.title}</div>}
             </div>
 
-            {/* Upgraded HTML5 Mobile/LAN Video Player with Subtitles, Resume, Speed, Rotation, PiP */}
-            {showWebPlayer && activeFile && driveOnline && (
+            {/* Upgraded HTML5 Desktop/LAN Video Player (on mobile it pins to the top of detail-split) */}
+            {!isMobileViewport && showWebPlayer && activeFile && driveOnline && (
               <InlineVideoPlayer
                 movie={movie}
                 activeFile={activeFile}

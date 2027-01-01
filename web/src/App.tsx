@@ -65,6 +65,7 @@ import { DashboardPanel } from './components/DashboardPanel';
 import { HomePanel } from './components/HomePanel';
 import { PluginCenterPanel, type PluginView } from './components/PluginCenterPanel';
 import type { FileAction, PluginState } from '../../shared/plugins';
+import type { UpdaterState } from '../../shared/updater';
 
 type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'studios' | 'taxonomy' | 'drives' | 'scraper' | 'plugins' | 'settings';
 type ViewMode = 'poster' | 'landscape' | 'list' | 'folder';
@@ -200,11 +201,29 @@ export function App() {
   const [jobCount, setJobCount] = useState(0);
   const [pluginView, setPluginView] = useState<PluginView>('list');
   const [settingsSection, setSettingsSection] = useState<string>();
+  const [updateState, setUpdateState] = useState<UpdaterState | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const themeConfigRef = useRef<ThemeConfig>(themeConfig);
   themeConfigRef.current = themeConfig;
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    const updater = window.javShelfDesktop?.updater;
+    if (!updater) return;
+    const sync = (next: UpdaterState) => {
+      setUpdateState((prev) => {
+        if (prev?.status !== next.status && (next.status === 'available' || next.status === 'downloaded')) {
+          setUpdateBannerDismissed(false);
+        }
+        return next;
+      });
+    };
+    const unsubscribe = updater.subscribe(sync);
+    updater.state().then(sync).catch(() => {});
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -726,6 +745,12 @@ export function App() {
               settings: {
                 label: '设置',
                 icon: <Settings size={17} />,
+                badge:
+                  updateState?.status === 'downloaded'
+                    ? '可安装'
+                    : updateState?.status === 'available'
+                      ? '新版本'
+                      : undefined,
                 active: tab === 'settings',
                 onSelect: () => {
                   setSettingsSection(undefined);
@@ -1652,6 +1677,55 @@ export function App() {
       )}
       {showLanModal && <LanConnectModal onClose={() => setShowLanModal(false)} onNotify={notify} />}
 
+      {!updateBannerDismissed && updateState && (updateState.status === 'available' || updateState.status === 'downloaded') && (
+        <div className="update-floating-banner" role="status">
+          <Sparkles size={16} color="var(--accent)" style={{ flexShrink: 0 }} />
+          <div className="update-floating-text">
+            <strong>
+              {updateState.status === 'downloaded'
+                ? `v${updateState.availableVersion ?? ''} 已下载就绪`
+                : `发现新版本 v${updateState.availableVersion ?? ''}`}
+            </strong>
+            <span>
+              {updateState.status === 'downloaded'
+                ? '重启应用即可自动完成安装'
+                : '可前往「设置 → 软件更新」下载并安装'}
+            </span>
+          </div>
+          {updateState.status === 'downloaded' ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                notify('正在关闭本地服务并启动更新安装程序…');
+                void window.javShelfDesktop?.updater?.install();
+              }}
+            >
+              重启安装
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                setSettingsSection('update');
+                setTab('settings');
+                setUpdateBannerDismissed(true);
+              }}
+            >
+              查看更新
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label="关闭更新提示"
+            onClick={() => setUpdateBannerDismissed(true)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {toast && <div className="toast">{toast}</div>}
       </div>
     </div>
