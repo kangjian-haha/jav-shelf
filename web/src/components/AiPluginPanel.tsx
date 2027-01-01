@@ -74,9 +74,12 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
 
   async function submit(preview: boolean) {
     if (translating && choice) {
+      const free = Boolean(providers[choice.provider]?.free);
       const ok = await confirm({
         title: `发送到 ${providers[choice.provider].name} 翻译字幕？`,
-        message: `将仅发送字幕文本给 ${choice.model}，不会上传音视频文件。使用在线服务可能产生费用。`,
+        message: free
+          ? '将仅发送字幕文本至免费在线翻译服务，不会上传音视频文件，不产生调用费用。'
+          : `将仅发送字幕文本给 ${choice.model}，不会上传音视频文件。使用在线服务可能产生费用。`,
         confirmLabel: '发送并翻译',
         cancelLabel: '取消',
       });

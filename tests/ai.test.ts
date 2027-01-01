@@ -77,6 +77,42 @@ describe('desktop AI settings and translation', () => {
     await expect(registry.install(Buffer.from(JSON.stringify({ ...manifest, id: 'javshelf.translate' })), async () => true)).rejects.toThrow('官方插件');
     expect(() => registry.authorizeAi('ai.translate')).toThrow('未安装');
   });
+
+  it('provides built-in free Google and Bing translators without API keys', async () => {
+    const request = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url);
+      if (target.startsWith('https://translate.googleapis.com/translate_a/single')) {
+        const body = new URLSearchParams(String(init?.body ?? ''));
+        const q = body.get('q') ?? '';
+        if (q.includes('[[[JSL_SEP]]]')) {
+          return Response.json([[['你好\n[[[JSL_SEP]]]\n再见', q]]]);
+        }
+        return Response.json([[[`译:${q}`, q]]]);
+      }
+      if (target === 'https://edge.microsoft.com/translate/auth') {
+        return new Response('MOCK-EDGE-JWT', { status: 200 });
+      }
+      if (target.startsWith('https://api-edge.cognitive.microsofttranslator.com/translate')) {
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer MOCK-EDGE-JWT');
+        const items = JSON.parse(String(init?.body ?? '[]')) as { Text: string }[];
+        return Response.json(items.map(item => ({ translations: [{ text: `必应:${item.Text}` }] })));
+      }
+      throw new Error('Unexpected URL: ' + target);
+    });
+
+    const ai = new AiService(root, vault, request);
+    expect(ai.info().preferred).toBe('google');
+    expect(ai.info().providers.map(p => p.provider)).toEqual(['google', 'bing']);
+
+    const googleRes = await ai.translator({ provider: 'google', model: 'gtx-free' })(['こんにちは', 'さようなら']);
+    expect(googleRes).toEqual(['你好', '再见']);
+
+    const bingRes = await ai.translator({ provider: 'bing', model: 'edge-free' })(['おはよう', 'ありがとう']);
+    expect(bingRes).toEqual(['必应:おはよう', '必应:ありがとう']);
+
+    ai.save({ provider: 'bing', url: '', key: '', model: 'edge-free' }, ['edge-free'], true);
+    expect(ai.info().preferred).toBe('bing');
+  });
 });
 
 describe('subtitle output', () => {

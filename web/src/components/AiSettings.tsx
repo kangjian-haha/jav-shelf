@@ -6,18 +6,39 @@ import { useConfirm } from './ConfirmDialog';
 import '../styles/ai.css';
 
 const bridge = window.javShelfDesktop?.plugins;
-export const providers = {
+export const providers: Record<ProviderId, { name: string; url: string; free?: boolean; note?: string }> = {
+  google: {
+    name: 'Google 翻译（免费）',
+    url: 'https://translate.googleapis.com',
+    free: true,
+    note: '无需 API Key，开箱即用。自动复用软件内配置的代理，适合日常快速翻译标题、简介与字幕。',
+  },
+  bing: {
+    name: 'Bing 翻译（免费）',
+    url: 'https://api-edge.cognitive.microsofttranslator.com',
+    free: true,
+    note: '无需 API Key，基于 Edge 免费翻译接口，国内网络通常可直连，原生支持批量对齐翻译。',
+  },
   deepseek: { name: 'DeepSeek', url: 'https://api.deepseek.com' },
   compatible: { name: 'OpenAI 兼容服务', url: '' },
   ollama: { name: 'Ollama 本地服务', url: 'http://127.0.0.1:11434/v1' },
 };
+
+const FREE_MODEL_LABELS: Record<string, string> = {
+  'gtx-free': 'Google 免费翻译',
+  'edge-free': 'Bing / Edge 免费翻译',
+};
+
+export function isFreeProviderId(provider: ProviderId): boolean {
+  return Boolean(providers[provider]?.free);
+}
 
 export function aiError(error: unknown) {
   return String(error).replace(/^Error: Error invoking remote method '[^']+': Error: /, '');
 }
 
 export function defaultService(ai: AiInfo) {
-  const selected = ai.providers.find(p => p.provider === ai.preferred);
+  const selected = ai.providers.find(p => p.provider === ai.preferred) ?? ai.providers[0];
   return selected && { provider: selected.provider, model: selected.model };
 }
 
@@ -26,16 +47,21 @@ export function ServicePicker({ ai, value, onChange, disabled }: {
 }) {
   const selected = ai.providers.find(p => p.provider === value?.provider);
   if (!selected || !value) return <p className="ai-note">请先在「设置 → AI 服务」添加翻译服务并选择默认模型。</p>;
+  const isFree = isFreeProviderId(value.provider);
   return (
     <div className="ai-grid">
       <div>翻译服务
         <CustomSelect disabled={disabled} value={value.provider}
-          options={ai.providers.map(p => ({ value: p.provider, label: providers[p.provider].name }))}
+          options={ai.providers.map(p => ({
+            value: p.provider,
+            label: providers[p.provider].name,
+            tag: providers[p.provider].free ? '免 Key' : undefined,
+          }))}
           onChange={provider => onChange({ provider, model: ai.providers.find(p => p.provider === provider)!.model })} />
       </div>
-      <div>翻译模型
-        <CustomSelect disabled={disabled} value={value.model}
-          options={selected.models.map(model => ({ value: model, label: model }))}
+      <div>{isFree ? '当前引擎' : '翻译模型'}
+        <CustomSelect disabled={disabled || isFree} value={value.model}
+          options={selected.models.map(model => ({ value: model, label: FREE_MODEL_LABELS[model] ?? model }))}
           onChange={model => onChange({ ...value, model })} />
       </div>
     </div>
@@ -45,6 +71,7 @@ export function ServicePicker({ ai, value, onChange, disabled }: {
 function ProviderEditor({ ai, provider }: { ai: AiInfo; provider: ProviderId }) {
   const confirm = useConfirm();
   const record = ai.providers.find(p => p.provider === provider);
+  const isFree = isFreeProviderId(provider);
   const [url, setUrl] = useState(record?.url ?? providers[provider].url);
   const [key, setKey] = useState('');
   const [model, setModel] = useState(record?.model ?? '');
@@ -64,11 +91,11 @@ function ProviderEditor({ ai, provider }: { ai: AiInfo; provider: ProviderId }) 
         const list = await bridge!.listModels(input);
         setModels(list);
         if (!list.includes(model)) setModel(list[0]);
-        setStatus(`连接成功 · 已获取 ${list.length} 个模型`);
+        setStatus(isFree ? '连接成功 · 免费翻译接口可用' : `连接成功 · 已获取 ${list.length} 个模型`);
       } else if (action === 'save') {
-        await bridge!.run({ type: 'saveProvider', input, models, preferred });
+        await bridge!.run({ type: 'saveProvider', input, models, preferred: isFree ? true : preferred });
         setKey('');
-        setStatus('已保存此服务');
+        setStatus(isFree ? `已将「${providers[provider].name}」设为默认翻译服务` : '已保存此服务');
       } else if (await confirm({
         title: `删除「${providers[provider].name}」配置？`,
         message: '将移除该服务配置及本机加密保存的 API Key，已保存的影片译文不会被删除。',
@@ -88,6 +115,34 @@ function ProviderEditor({ ai, provider }: { ai: AiInfo; provider: ProviderId }) 
     } finally {
       setBusy(false);
     }
+  }
+
+  if (isFree) {
+    const isDefault = ai.preferred === provider;
+    return (
+      <div className="ai-stack">
+        <div className="plugin-row ai-hardware">
+          <div>
+            <strong>{providers[provider].name}</strong>
+            <p className="ai-note">{providers[provider].note}</p>
+          </div>
+          {isDefault && <span className="ai-success"><Check size={14} /> 当前默认</span>}
+        </div>
+        <div className="plugin-row">
+          <span className="ai-note">无需填写 API Key 或模型 ID，安装「AI 翻译」插件后立即可用。</span>
+          <div className="plugin-actions">
+            <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void apply('test')}>
+              <PlugZap size={14} /> 测试连接
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy || isDefault} onClick={() => void apply('save')}>
+              {isDefault ? '已是默认服务' : '设为默认翻译服务'}
+            </button>
+          </div>
+        </div>
+        {status && <div role="status" className="ai-success">{status}</div>}
+        {error && <div role="alert" className="plugin-error">{error}</div>}
+      </div>
+    );
   }
 
   return (
@@ -131,7 +186,7 @@ function ProviderEditor({ ai, provider }: { ai: AiInfo; provider: ProviderId }) 
 
 export function AiSettings({ ai }: { ai: AiInfo }) {
   const [selected, setSelected] = useState<ProviderId>();
-  const provider = selected ?? ai.preferred ?? 'deepseek';
+  const provider = selected ?? ai.preferred ?? 'google';
 
   return (
     <section className="panel-card ai-stack ai-settings">

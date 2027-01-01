@@ -202,7 +202,12 @@ function setupTray(activePort: number): void {
 async function registerPlugins(server: RunningServer, uiUrl: string) {
   const sibling = path.resolve(__dirname, '../../jav-shelf-plugins/plugins.json');
   const network = session.fromPartition('plugin-downloads');
-  const ai = new AiService(app.getPath('userData'), safeStorage);
+  const aiFetch: typeof fetch = async (input, init) => {
+    const settings = server.repo.getSettings();
+    await network.setProxy(settings.proxyEnabled ? { proxyRules: settings.proxyUrl } : { mode: 'system' });
+    return network.fetch(input as string | Request, { ...init, credentials: 'omit' });
+  };
+  const ai = new AiService(app.getPath('userData'), safeStorage, aiFetch);
   const cores = os.cpus();
   const cpu = cores[0].model;
   const ram = os.totalmem();

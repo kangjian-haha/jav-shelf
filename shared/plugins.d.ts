@@ -41,7 +41,7 @@ export interface PluginListing extends PluginIdentity {
   sha256: string;
 }
 
-export type ProviderId = 'deepseek' | 'compatible' | 'ollama';
+export type ProviderId = 'google' | 'bing' | 'deepseek' | 'compatible' | 'ollama';
 
 export interface ServiceChoice {
   provider: ProviderId;

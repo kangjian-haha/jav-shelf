@@ -50,9 +50,12 @@ export function TranslationDialog({ ids, onClose, onSaved }: Props) {
 
   async function preview() {
     if (!choice) return;
+    const free = Boolean(providers[choice.provider]?.free);
     const ok = await confirm({
-      title: '发送至在线 AI 服务翻译？',
-      message: `将 ${targets.length} 部影片的标题${includePlot ? '及简介' : ''}发送至 ${providers[choice.provider].name}（${choice.model}）翻译。在线接口可能产生调用费用。`,
+      title: free ? `使用 ${providers[choice.provider].name} 翻译？` : '发送至在线 AI 服务翻译？',
+      message: free
+        ? `将 ${targets.length} 部影片的标题${includePlot ? '及简介' : ''}发送至 ${providers[choice.provider].name}，不产生调用费用。`
+        : `将 ${targets.length} 部影片的标题${includePlot ? '及简介' : ''}发送至 ${providers[choice.provider].name}（${choice.model}）翻译。在线接口可能产生调用费用。`,
       confirmLabel: '开始翻译',
       cancelLabel: '取消',
     });
