@@ -88,6 +88,42 @@ export function parseSilenceIntervals(stderr: string): SilenceInterval[] {
   return intervals;
 }
 
+const SAME_VOWEL_KANA_RUNS = [
+  /[あぁ]{4,}/g,
+  /[いぃ]{4,}/g,
+  /[うぅ]{4,}/g,
+  /[えぇ]{4,}/g,
+  /[おぉ]{4,}/g,
+  /[アァ]{4,}/g,
+  /[イィ]{4,}/g,
+  /[ウゥ]{4,}/g,
+  /[エェ]{4,}/g,
+  /[オォ]{4,}/g,
+];
+
+/**
+ * Collapse excessive vocalization/interjection repetitions (e.g. "ああああああ" -> "あああ…",
+ * "啊啊啊啊啊啊" -> "啊啊啊…", "はぁはぁはぁはぁ" -> "はぁはぁはぁ…") while leaving normal
+ * dialogue and numbers untouched.
+ */
+export function compactSubtitleRepetitions(text: string): string {
+  let out = text
+    .replace(/[ー]{3,}/g, 'ーー')
+    .replace(/[〜～]{3,}/g, '〜〜');
+  for (const re of SAME_VOWEL_KANA_RUNS) {
+    out = out.replace(re, (match) => match.slice(0, 3) + '…');
+  }
+  out = out.replace(/([\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff])\1{3,}/g, '$1$1$1…');
+  out = out.replace(
+    /([\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]{1,3})([、,， \t…・]*)\1(?:[、,， \t…・]*\1){2,}/g,
+    '$1$2$1$2$1…',
+  );
+  out = out
+    .replace(/[…]{2,}/g, '…')
+    .replace(/\.{4,}/g, '…');
+  return out;
+}
+
 function estimateCueBoundsMs(text: string): { minMs: number; maxMs: number } {
   const compact = text.replace(/\s+/g, '');
   const cjkChars = (compact.match(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length;
@@ -105,18 +141,19 @@ function estimateCueBoundsMs(text: string): { minMs: number; maxMs: number } {
 }
 
 /**
- * Trim trailing silence and cap abnormally stretched cue durations produced by whisper.cpp.
+ * Compact repetitive vocalizations, trim trailing silence, and cap abnormally stretched cue durations.
  */
 export function refineSubtitleTimeline(cues: SrtCue[], silences: SilenceInterval[]): SrtCue[] {
   const tailPadMs = 250;
   return cues.map((cue) => {
+    const text = compactSubtitleRepetitions(cue.text);
     const match = SRT_TIME_RE.exec(cue.time);
-    if (!match) return cue;
+    if (!match) return { ...cue, text };
     const startMs = parseSrtTimeMs(match[1], match[2], match[3], match[4]);
     let endMs = parseSrtTimeMs(match[5], match[6], match[7], match[8]);
-    if (endMs <= startMs) return cue;
+    if (endMs <= startMs) return { ...cue, text };
 
-    const { minMs, maxMs } = estimateCueBoundsMs(cue.text);
+    const { minMs, maxMs } = estimateCueBoundsMs(text);
 
     // 1. If a detected silence covers the tail of this cue, snap endMs back to silence_start + tailPadMs.
     for (const silence of silences) {
@@ -131,13 +168,14 @@ export function refineSubtitleTimeline(cues: SrtCue[], silences: SilenceInterval
       }
     }
 
-    // 2. Reading-speed ceiling to guard against whisper.cpp stretching short lines across noisy gaps.
+    // 2. Reading-speed ceiling to guard against whisper stretching short lines across noisy gaps.
     if (endMs - startMs > maxMs) {
       endMs = startMs + maxMs;
     }
 
     return {
       ...cue,
+      text,
       time: `${formatSrtTimeMs(startMs)} --> ${formatSrtTimeMs(endMs)}`,
     };
   });
@@ -368,7 +406,7 @@ export function subtitleJob(input: string, directory: string, output: SubtitleOu
         const group = cues.slice(start, start + 25);
         const lines = await translate!(group.map(cue => cue.text), signal);
         group.forEach((cue, i) => {
-          const translated = lines[i].replace(/\s*[\r\n]+\s*/g, ' ');
+          const translated = compactSubtitleRepetitions(lines[i].replace(/\s*[\r\n]+\s*/g, ' '));
           results.push([cue.id, cue.time, translated, ...(output === 'bilingual' ? [cue.text] : [])].join('\r\n'));
         });
       }

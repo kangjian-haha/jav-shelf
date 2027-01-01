@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AiService } from '../electron/aiService.js';
-import { buildWhisperXEnv, parseSilenceIntervals, parseSrt, refineSubtitleTimeline, subtitleJob } from '../electron/subtitles.js';
+import { buildWhisperXEnv, compactSubtitleRepetitions, parseSilenceIntervals, parseSrt, refineSubtitleTimeline, subtitleJob } from '../electron/subtitles.js';
 import { SpeechModels } from '../electron/speechModels.js';
 import { PluginRegistry } from '../electron/pluginRegistry.js';
 import {
@@ -186,6 +186,28 @@ describe('subtitle output', () => {
     expect(refined[2].time).toBe('00:00:24,600 --> 00:00:25,400');
   });
 
+  it('compacts excessive vocalization repetitions while keeping normal dialogue and numbers intact', () => {
+    expect(compactSubtitleRepetitions('ああああああ')).toBe('あああ…');
+    expect(compactSubtitleRepetitions('あぁぁぁぁ')).toBe('あぁぁ…');
+    expect(compactSubtitleRepetitions('啊啊啊啊啊啊')).toBe('啊啊啊…');
+    expect(compactSubtitleRepetitions('はぁはぁはぁはぁはぁ')).toBe('はぁはぁはぁ…');
+    expect(compactSubtitleRepetitions('あっ、あっ、あっ、あっ、あっ')).toBe('あっ、あっ、あっ…');
+    expect(compactSubtitleRepetitions('んっんっんっんっ')).toBe('んっんっんっ…');
+    expect(compactSubtitleRepetitions('哈啊哈啊哈啊哈啊')).toBe('哈啊哈啊哈啊…');
+    expect(compactSubtitleRepetitions('あーーーーー')).toBe('あーー');
+    expect(compactSubtitleRepetitions('あああ')).toBe('あああ');
+    expect(compactSubtitleRepetitions('ありがとうございます')).toBe('ありがとうございます');
+    expect(compactSubtitleRepetitions('はい、わかりました')).toBe('はい、わかりました');
+    expect(compactSubtitleRepetitions('待って、待って、待って')).toBe('待って、待って、待って');
+    expect(compactSubtitleRepetitions('10000円と20000円')).toBe('10000円と20000円');
+
+    const refined = refineSubtitleTimeline([
+      { id: '1', time: '00:00:01,000 --> 00:00:12,000', text: 'ああああああああああああ' },
+    ], []);
+    expect(refined[0].text).toBe('あああ…');
+    expect(refined[0].time).toBe('00:00:01,000 --> 00:00:04,500');
+  });
+
   it('builds WhisperX arguments with Japanese wav2vec2 alignment, compute type and python mode', () => {
     expect(isPythonExecutable('C:\\venv\\Scripts\\python.exe')).toBe(true);
     expect(isPythonExecutable('/usr/bin/python3.11')).toBe(true);
@@ -269,10 +291,10 @@ describe('subtitle output', () => {
             'shift',
             'goto loop',
             ':done',
-            'type nul > "%out%"',
+            'if not "%out%"=="-" type nul > "%out%"',
             '',
           ].join('\r\n')
-        : '#!/bin/sh\nout=""\nfor arg in "$@"; do out="$arg"; done\ntouch "$out"\n',
+        : '#!/bin/sh\nout=""\nfor arg in "$@"; do out="$arg"; done\nif [ "$out" != "-" ]; then touch "$out"; fi\n',
       { mode: 0o755 },
     );
     const mockWx = path.join(root, isWin ? 'mock-whisperx.cmd' : 'mock-whisperx.sh');
