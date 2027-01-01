@@ -9,6 +9,7 @@ import { deviceArgs, verifyBackend, type InferenceDevice } from './speechDevice'
 import { buildWhisperXArgs, parseWhisperXProgress } from './whisperx';
 
 const run = promisify(execFile);
+const needsShell = (cmd: string) => process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
 type Translate = (texts: string[], signal: AbortSignal) => Promise<string[]>;
 export type WhisperCppSpeech = Omit<SpeechOptions, 'device' | 'engine'> & {
   engine?: 'whisper.cpp';
@@ -227,7 +228,7 @@ async function runWhisperX(
     const child = execFile(
       speech.executablePath,
       args,
-      { cwd: stage, windowsHide: true, signal, maxBuffer: 32 * 1024 * 1024, env },
+      { cwd: stage, windowsHide: true, signal, maxBuffer: 32 * 1024 * 1024, env, ...(needsShell(speech.executablePath) ? { shell: true } : {}) },
       (error, stdout, stderr) => {
         if (!error) return resolve();
         const detail = `${stderr}\n${stdout}`.trim().slice(-700);
@@ -269,7 +270,7 @@ export function subtitleJob(input: string, directory: string, output: SubtitleOu
         report('提取音轨', null);
         await run(speech.tools.ffmpegPath, ['-nostdin', '-v', 'error', '-i', input, '-map', '0:a:0',
           ...(speech.preview ? ['-t', '180'] : []), '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', audio],
-          { windowsHide: true, signal });
+          { windowsHide: true, signal, ...(needsShell(speech.tools.ffmpegPath) ? { shell: true } : {}) });
         if (engine === 'whisperx' && speech.engine === 'whisperx') {
           report('启动 WhisperX', null);
           await runWhisperX(speech, stage, signal, report);

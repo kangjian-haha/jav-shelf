@@ -240,30 +240,69 @@ describe('subtitle output', () => {
     expect(detected.available).toBe(true);
     expect(detected.customPath).toBe(fakePython);
 
-    const mockFfmpeg = path.join(root, 'mock-ffmpeg.sh');
-    fs.writeFileSync(mockFfmpeg, '#!/bin/sh\nout=""\nfor arg in "$@"; do out="$arg"; done\ntouch "$out"\n', { mode: 0o755 });
-    const mockWx = path.join(root, 'mock-whisperx.sh');
+    const isWin = process.platform === 'win32';
+    const mockFfmpeg = path.join(root, isWin ? 'mock-ffmpeg.cmd' : 'mock-ffmpeg.sh');
+    fs.writeFileSync(
+      mockFfmpeg,
+      isWin
+        ? [
+            '@echo off',
+            'setlocal',
+            ':loop',
+            'if "%~1"=="" goto done',
+            'set "out=%~1"',
+            'shift',
+            'goto loop',
+            ':done',
+            'type nul > "%out%"',
+            '',
+          ].join('\r\n')
+        : '#!/bin/sh\nout=""\nfor arg in "$@"; do out="$arg"; done\ntouch "$out"\n',
+      { mode: 0o755 },
+    );
+    const mockWx = path.join(root, isWin ? 'mock-whisperx.cmd' : 'mock-whisperx.sh');
     fs.writeFileSync(
       mockWx,
-      [
-        '#!/bin/sh',
-        'echo ">>Performing transcription..."',
-        'echo "Progress: 50.0%..."',
-        'echo ">>Performing alignment..."',
-        'echo "Progress: 100.0%..."',
-        'outdir="."',
-        'prev=""',
-        'for arg in "$@"; do',
-        '  if [ "$prev" = "--output_dir" ]; then outdir="$arg"; fi',
-        '  prev="$arg"',
-        'done',
-        'cat << \'EOF\' > "$outdir/speech.srt"',
-        '1',
-        '00:00:01,000 --> 00:00:02,400',
-        'おはよう',
-        'EOF',
-        '',
-      ].join('\n'),
+      isWin
+        ? [
+            '@echo off',
+            'setlocal',
+            'echo ^>^>Performing transcription...',
+            'echo Progress: 50.0%%...',
+            'echo ^>^>Performing alignment...',
+            'echo Progress: 100.0%%...',
+            'set "outdir=."',
+            ':loop',
+            'if "%~1"=="" goto done',
+            'if "%~1"=="--output_dir" (',
+            '  set "outdir=%~2"',
+            '  shift',
+            ')',
+            'shift',
+            'goto loop',
+            ':done',
+            `node -e "require('fs').writeFileSync(require('path').join(process.argv[1],'speech.srt'),'1\\n00:00:01,000 --> 00:00:02,400\\nおはよう\\n','utf8')" "%outdir%"`,
+            '',
+          ].join('\r\n')
+        : [
+            '#!/bin/sh',
+            'echo ">>Performing transcription..."',
+            'echo "Progress: 50.0%..."',
+            'echo ">>Performing alignment..."',
+            'echo "Progress: 100.0%..."',
+            'outdir="."',
+            'prev=""',
+            'for arg in "$@"; do',
+            '  if [ "$prev" = "--output_dir" ]; then outdir="$arg"; fi',
+            '  prev="$arg"',
+            'done',
+            'cat << \'EOF\' > "$outdir/speech.srt"',
+            '1',
+            '00:00:01,000 --> 00:00:02,400',
+            'おはよう',
+            'EOF',
+            '',
+          ].join('\n'),
       { mode: 0o755 },
     );
     const videoFile = path.join(root, 'TEST-001.mp4');
