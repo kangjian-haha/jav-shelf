@@ -12,7 +12,9 @@ import {
   PYTORCH_OFFICIAL_CUDA_INDEX,
   WHISPERX_JA_ALIGN_MODEL,
   WhisperXRuntime,
+  buildTorchInstallArgs,
   buildWhisperXArgs,
+  buildWhisperXPackageArgs,
   dirSizeBytes,
   hfRepoCacheFolderName,
   inspectWhisperXModels,
@@ -374,6 +376,19 @@ describe('subtitle output', () => {
     const mirrorCuda = resolveWhisperXIndexes('cuda', 'mirror', 'win32');
     expect(mirrorCuda.torchIndex).toBe(PYTORCH_MIRROR_CUDA_INDEX);
     expect(mirrorCuda.pypiIndex).toBe(PYPI_MIRROR_INDEX);
+
+    const torchArgs = buildTorchInstallArgs('/venv/bin/python', mirrorCuda);
+    expect(torchArgs).toContain('--index-url');
+    expect(torchArgs[torchArgs.indexOf('--index-url') + 1]).toBe(PYTORCH_MIRROR_CUDA_INDEX);
+    expect(torchArgs).toContain('first-index');
+    expect(torchArgs).not.toContain('unsafe-best-match');
+
+    const wxArgs = buildWhisperXPackageArgs('/venv/bin/python', mirrorCuda, {
+      torch: '2.6.0+cu124',
+      torchaudio: '2.6.0+cu124',
+    });
+    expect(wxArgs).toContain('torch==2.6.0+cu124');
+    expect(wxArgs).toContain('torchaudio==2.6.0+cu124');
 
     const officialCuda = resolveWhisperXIndexes('cuda', 'official', 'win32');
     expect(officialCuda.torchIndex).toBe(PYTORCH_OFFICIAL_CUDA_INDEX);

@@ -167,6 +167,17 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
                   className="btn btn-secondary btn-sm"
                   disabled={busy || wxBusy}
                   onClick={() => void runWxAction(
+                    { type: 'installWhisperX', variant: wx.variant === 'cpu' ? 'cpu' : 'cuda', mirror: wxMirror },
+                    wx.variant === 'cpu' ? '已重新安装 CPU 版 WhisperX' : '已重新安装 CUDA 版 WhisperX',
+                  )}
+                >
+                  <RefreshCw size={14} /> 重装 {wx.variant === 'cpu' ? 'CPU 版' : 'CUDA 版'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy || wxBusy}
+                  onClick={() => void runWxAction(
                     { type: 'installWhisperX', variant: wx.variant === 'cuda' ? 'cpu' : 'cuda', mirror: wxMirror },
                     wx.variant === 'cuda' ? '已切换安装 CPU 版 WhisperX' : '已切换安装 CUDA 版 WhisperX',
                   )}

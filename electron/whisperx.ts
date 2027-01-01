@@ -191,6 +191,41 @@ export function resolveWhisperXIndexes(
   };
 }
 
+export function buildTorchInstallArgs(venvPython: string, indexes: WhisperXIndexConfig): string[] {
+  if (!indexes.torchIndex) {
+    return [
+      'pip', 'install', '--python', venvPython, 'torch', 'torchaudio',
+      ...(indexes.pypiIndex ? ['--index-url', indexes.pypiIndex] : []),
+    ];
+  }
+  // IMPORTANT: use first-index so torch/torchaudio ALWAYS resolve from torchIndex (+cu124/+cpu)
+  // instead of being shadowed by a newer CPU-only wheel on PyPI.
+  return [
+    'pip', 'install', '--python', venvPython, 'torch', 'torchaudio',
+    '--index-url', indexes.torchIndex,
+    ...(indexes.pypiIndex ? ['--extra-index-url', indexes.pypiIndex] : []),
+    '--index-strategy', 'first-index',
+  ];
+}
+
+export function buildWhisperXPackageArgs(
+  venvPython: string,
+  indexes: WhisperXIndexConfig,
+  pinnedTorch?: { torch: string; torchaudio: string },
+): string[] {
+  const specs = ['whisperx'];
+  if (pinnedTorch) {
+    specs.push(`torch==${pinnedTorch.torch}`, `torchaudio==${pinnedTorch.torchaudio}`);
+  }
+  return [
+    'pip', 'install', '--python', venvPython, ...specs,
+    ...(indexes.pypiIndex ? ['--index-url', indexes.pypiIndex] : []),
+    ...(indexes.torchIndex
+      ? ['--extra-index-url', indexes.torchIndex, '--index-strategy', 'unsafe-best-match']
+      : []),
+  ];
+}
+
 export interface ParsedUvLine {
   cleanLine: string;
   stepDetail?: string;
@@ -914,17 +949,20 @@ export class WhisperXRuntime {
 
       // 4. Install PyTorch + WhisperX
       const venvPython = this.getManagedPythonPath();
+      const inspectInstalledTorch = async () => {
+        const { stdout } = await run(
+          venvPython,
+          ['-c', 'import json, torch, torchaudio; print(json.dumps({"torch": torch.__version__, "torchaudio": torchaudio.__version__, "cuda": torch.version.cuda or ""}))'],
+          { cwd: runtimeDir, env: uvEnv, windowsHide: true, timeout: 30000 },
+        );
+        return JSON.parse(stdout.trim()) as { torch: string; torchaudio: string; cuda: string };
+      };
 
+      let pinnedTorch: { torch: string; torchaudio: string } | undefined;
       if (indexes.torchIndex) {
         lastStepDetail = variant === 'cuda' ? '正在解析 PyTorch CUDA 依赖' : '正在解析 PyTorch CPU 依赖';
         appendLogLine(`PyTorch 索引源：${indexes.torchIndex}`);
-        const torchArgs = [
-          'pip', 'install', '--python', venvPython, 'torch', 'torchaudio',
-          '--index-url', indexes.torchIndex,
-          ...(indexes.pypiIndex
-            ? ['--extra-index-url', indexes.pypiIndex, '--index-strategy', 'unsafe-best-match']
-            : []),
-        ];
+        const torchArgs = buildTorchInstallArgs(venvPython, indexes);
         await runWithDownloadMonitor({
           label: variant === 'cuda' ? '下载并安装 PyTorch CUDA 加速库' : '下载并安装 PyTorch CPU 运行库',
           basePct: 42,
@@ -933,17 +971,17 @@ export class WhisperXRuntime {
           watchDirs: [uvCacheDir],
           work: onOutput => runCommand(uvPath, torchArgs, { cwd: runtimeDir, env: uvEnv, signal }, onOutput),
         });
+        const installedTorch = await inspectInstalledTorch();
+        appendLogLine(`已安装 PyTorch ${installedTorch.torch}（CUDA: ${installedTorch.cuda || '无'}）`);
+        if (variant === 'cuda' && !installedTorch.cuda) {
+          throw new Error(`PyTorch CUDA 校验失败：当前安装的 torch (${installedTorch.torch}) 不含 CUDA 支持，请切换「官方源」后重试。`);
+        }
+        pinnedTorch = { torch: installedTorch.torch, torchaudio: installedTorch.torchaudio };
       }
 
       lastStepDetail = '正在解析 WhisperX 及对齐依赖';
       appendLogLine(`WhisperX 索引源：${indexes.pypiIndex ?? 'PyPI 官方源'}`);
-      const wxInstallArgs = [
-        'pip', 'install', '--python', venvPython, 'whisperx',
-        ...(indexes.pypiIndex ? ['--index-url', indexes.pypiIndex] : []),
-        ...(indexes.torchIndex
-          ? ['--extra-index-url', indexes.torchIndex, '--index-strategy', 'unsafe-best-match']
-          : []),
-      ];
+      const wxInstallArgs = buildWhisperXPackageArgs(venvPython, indexes, pinnedTorch);
       await runWithDownloadMonitor({
         label: '安装 WhisperX 及对齐依赖',
         basePct: 72,
@@ -953,11 +991,17 @@ export class WhisperXRuntime {
         work: onOutput => runCommand(uvPath, wxInstallArgs, { cwd: runtimeDir, env: uvEnv, signal }, onOutput),
       });
 
-      // 5. Verify installed executable
-      lastStepDetail = '正在校验 whisperx 可执行文件';
+      // 5. Verify installed executable and CUDA build integrity
+      lastStepDetail = '正在校验 whisperx 与 PyTorch 运行环境';
       progress('验证 WhisperX 运行环境', 95, { detail: formatDetail(), logs: [...logs] });
       const managedExe = this.getManagedWhisperXPath();
       await this.verifier(managedExe, false);
+      if (variant === 'cuda') {
+        const finalTorch = await inspectInstalledTorch();
+        if (!finalTorch.cuda) {
+          throw new Error(`安装 WhisperX 后 PyTorch (${finalTorch.torch}) 丢失 CUDA 支持，请重试安装。`);
+        }
+      }
 
       const meta: ManagedMeta = {
         variant,

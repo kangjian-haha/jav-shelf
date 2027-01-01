@@ -256,11 +256,14 @@ async function runWhisperX(
       (error, stdout, stderr) => {
         if (!error) return resolve();
         const detail = `${stderr}\n${stdout}`.trim().slice(-700);
-        const hfNetworkIssue = /huggingface\.co|hf-mirror\.com|SSLEOFError|SSLError|MaxRetryError|ConnectionError/i.test(detail);
-        const hint = hfNetworkIssue
-          ? '\n提示：无法连接模型仓库下载语音模型。请在 AI 字幕页切换「模型下载源（国内镜像 hf-mirror / 官方源）」，或在「网络与代理」中确认代理可用后重试。'
-          : '';
-        reject(new Error((detail || error.message) + hint));
+        const hints: string[] = [];
+        if (/Torch not compiled with CUDA enabled/i.test(detail)) {
+          hints.push('提示：当前 WhisperX 环境中的 PyTorch 不含 CUDA 支持，请在「管理模型 → WhisperX」点击「重装 CUDA 版」，或将计算设备改为 CPU。');
+        }
+        if (/huggingface\.co|hf-mirror\.com|SSLEOFError|SSLError|MaxRetryError|ConnectionError/i.test(detail)) {
+          hints.push('提示：无法连接模型仓库下载语音模型。请在 AI 字幕页切换「模型下载源（国内镜像 hf-mirror / 官方源）」，或在「网络与代理」中确认代理可用后重试。');
+        }
+        reject(new Error((detail || error.message) + (hints.length ? '\n' + hints.join('\n') : '')));
       },
     );
     const onChunk = (data: unknown) => {
