@@ -8,12 +8,142 @@ import type {
   SpeechOptions,
   WhisperXInfo,
   WhisperXMirror,
+  WhisperXModelInfo,
   WhisperXVariant,
 } from '../shared/plugins';
 
 const run = promisify(execFile);
 
 export const WHISPERX_JA_ALIGN_MODEL = 'jonatasgrosman/wav2vec2-large-xlsr-53-japanese';
+export const HF_MIRROR_ENDPOINT = 'https://hf-mirror.com';
+
+export interface WhisperXModelSpec {
+  id: string;
+  label: string;
+  repoId: string;
+  kind: 'asr' | 'align';
+  size: number;
+  hint: string;
+  requiredFiles: string[];
+}
+
+export const WHISPERX_MODELS: WhisperXModelSpec[] = [
+  {
+    id: 'large-v3-turbo',
+    label: 'large-v3-turbo',
+    repoId: 'mobiuslabsgmbh/faster-whisper-large-v3-turbo',
+    kind: 'asr',
+    size: 1_620_000_000,
+    hint: '推荐 · 日语识别精度与速度均衡',
+    requiredFiles: ['model.bin'],
+  },
+  {
+    id: 'large-v3',
+    label: 'large-v3',
+    repoId: 'Systran/faster-whisper-large-v3',
+    kind: 'asr',
+    size: 3_090_000_000,
+    hint: '高精度 · 建议 6GB+ 显存',
+    requiredFiles: ['model.bin'],
+  },
+  {
+    id: 'medium',
+    label: 'medium',
+    repoId: 'Systran/faster-whisper-medium',
+    kind: 'asr',
+    size: 1_530_000_000,
+    hint: '中等模型 · 4GB 显存友好',
+    requiredFiles: ['model.bin'],
+  },
+  {
+    id: 'small',
+    label: 'small',
+    repoId: 'Systran/faster-whisper-small',
+    kind: 'asr',
+    size: 484_000_000,
+    hint: '轻量模型 · 低显存 / CPU 可试',
+    requiredFiles: ['model.bin'],
+  },
+  {
+    id: 'base',
+    label: 'base',
+    repoId: 'Systran/faster-whisper-base',
+    kind: 'asr',
+    size: 145_000_000,
+    hint: '快速试跑',
+    requiredFiles: ['model.bin'],
+  },
+  {
+    id: 'tiny',
+    label: 'tiny',
+    repoId: 'Systran/faster-whisper-tiny',
+    kind: 'asr',
+    size: 75_000_000,
+    hint: '入门测试',
+    requiredFiles: ['model.bin'],
+  },
+  {
+    id: 'align-ja',
+    label: '日语对齐模型 (wav2vec2)',
+    repoId: WHISPERX_JA_ALIGN_MODEL,
+    kind: 'align',
+    size: 1_260_000_000,
+    hint: '日语逐词时间轴对齐必备，提前下载后可离线识别',
+    requiredFiles: ['pytorch_model.bin', 'model.safetensors'],
+  },
+];
+
+export function hfRepoCacheFolderName(repoId: string): string {
+  return `models--${repoId.replace(/\//g, '--')}`;
+}
+
+function hasCompleteHfSnapshot(repoDir: string, requiredFiles: string[]): boolean {
+  try {
+    const blobsDir = path.join(repoDir, 'blobs');
+    if (fs.existsSync(blobsDir)) {
+      const blobs = fs.readdirSync(blobsDir);
+      if (blobs.some(name => name.endsWith('.incomplete'))) return false;
+    }
+    const snapshotsDir = path.join(repoDir, 'snapshots');
+    if (!fs.existsSync(snapshotsDir)) return false;
+    const revisions = fs.readdirSync(snapshotsDir);
+    for (const rev of revisions) {
+      const revDir = path.join(snapshotsDir, rev);
+      if (requiredFiles.some(file => fs.existsSync(path.join(revDir, file)))) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function inspectWhisperXModels(cacheDir: string): WhisperXModelInfo[] {
+  return WHISPERX_MODELS.map(spec => {
+    const folder = hfRepoCacheFolderName(spec.repoId);
+    const candidates = [path.join(cacheDir, folder), path.join(cacheDir, 'hub', folder)];
+    let installed = false;
+    let diskBytes = 0;
+    for (const dir of candidates) {
+      if (!fs.existsSync(dir)) continue;
+      diskBytes += dirSizeBytes(dir);
+      if (!installed && hasCompleteHfSnapshot(dir, spec.requiredFiles)) {
+        installed = true;
+      }
+    }
+    return {
+      id: spec.id,
+      label: spec.label,
+      repoId: spec.repoId,
+      kind: spec.kind,
+      size: spec.size,
+      hint: spec.hint,
+      installed,
+      diskBytes,
+    };
+  });
+}
 const UV_RELEASE_BASE = 'https://github.com/astral-sh/uv/releases/latest/download';
 export const PYTORCH_OFFICIAL_CUDA_INDEX = 'https://download.pytorch.org/whl/cu124';
 export const PYTORCH_OFFICIAL_CPU_INDEX = 'https://download.pytorch.org/whl/cpu';
@@ -324,7 +454,7 @@ interface ManagedMeta {
 export class WhisperXRuntime {
   private readonly configPath: string;
   private customPath = '';
-  private cached: WhisperXInfo;
+  private cached: Omit<WhisperXInfo, 'models'>;
 
   constructor(
     userDataDir: string,
@@ -419,12 +549,14 @@ export class WhisperXRuntime {
   info(): WhisperXInfo {
     const managedInstalled = fs.existsSync(this.getManagedWhisperXPath());
     const meta = managedInstalled ? this.readManagedMeta() : null;
+    const cacheDir = this.getCacheDir();
     return {
       ...this.cached,
       managed: managedInstalled,
       variant: this.cached.variant ?? meta?.variant,
-      cacheDir: this.getCacheDir(),
+      cacheDir,
       cachedBytes: dirSizeBytes(this.getUvCacheDir()),
+      models: inspectWhisperXModels(cacheDir),
     };
   }
 
@@ -862,6 +994,179 @@ export class WhisperXRuntime {
     } finally {
       await files.rm(stage, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  private async resolvePythonForDownload(): Promise<string> {
+    const current = this.cached.available ? this.info() : await this.detect();
+    if (!current.available || !current.executablePath) {
+      throw new Error('请先安装或配置 WhisperX 运行环境，再下载语音模型');
+    }
+    if (current.source === 'managed') {
+      const py = this.getManagedPythonPath();
+      if (fs.existsSync(py)) return py;
+    }
+    if (current.viaPython) return current.executablePath;
+    const dir = path.dirname(current.executablePath);
+    const candidates = process.platform === 'win32'
+      ? ['python.exe', 'python3.exe']
+      : ['python3', 'python'];
+    for (const name of candidates) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    throw new Error('未在 WhisperX 同目录找到 Python 可执行文件，请改用托管环境或直接指定 python.exe 路径');
+  }
+
+  async downloadModel(
+    modelId: string,
+    signal: AbortSignal,
+    progress: (label: string, percent: number | null, extra?: WhisperXProgressExtra) => void,
+    proxyUrl = '',
+    mirror: WhisperXMirror = 'mirror',
+  ): Promise<WhisperXInfo> {
+    const spec = WHISPERX_MODELS.find(item => item.id === modelId);
+    if (!spec) throw new Error(`未知的 WhisperX 模型：${modelId}`);
+    const pythonExe = await this.resolvePythonForDownload();
+    const cacheDir = this.getCacheDir();
+    await files.mkdir(cacheDir, { recursive: true });
+
+    const folder = hfRepoCacheFolderName(spec.repoId);
+    const repoDir = path.join(cacheDir, folder);
+    const sourceLabel = mirror === 'official' ? '官方源（huggingface.co）' : '国内镜像（hf-mirror.com）';
+    const connLabel = proxyUrl ? `代理 ${proxyUrl}` : '直连';
+    const netContext = `${sourceLabel} · ${connLabel}`;
+    const label = spec.kind === 'align' ? `下载 ${spec.label}` : `下载 WhisperX ${spec.label} 模型`;
+
+    const logs: string[] = [];
+    let lastStepDetail = `正在连接 ${mirror === 'official' ? 'huggingface.co' : 'hf-mirror.com'}`;
+    const appendLog = (line: string) => {
+      if (logs[logs.length - 1] === line) return;
+      logs.push(line);
+      if (logs.length > MAX_LOG_LINES) logs.splice(0, logs.length - MAX_LOG_LINES);
+    };
+    const pushChunk = (chunk: string) => {
+      for (const raw of chunk.split(/[\r\n]+/)) {
+        const parsed = parseUvOutputLine(raw);
+        if (!parsed) continue;
+        appendLog(parsed.cleanLine);
+        if (parsed.stepDetail) lastStepDetail = parsed.stepDetail;
+      }
+    };
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PYTHONUTF8: '1',
+      PYTHONIOENCODING: 'utf-8',
+      HF_HOME: cacheDir,
+      HF_HUB_CACHE: cacheDir,
+      TORCH_HOME: cacheDir,
+      HF_HUB_DISABLE_TELEMETRY: '1',
+      ...(mirror === 'official' ? {} : { HF_ENDPOINT: HF_MIRROR_ENDPOINT }),
+      ...(proxyUrl
+        ? {
+            HTTP_PROXY: proxyUrl,
+            HTTPS_PROXY: proxyUrl,
+            ALL_PROXY: proxyUrl,
+            http_proxy: proxyUrl,
+            https_proxy: proxyUrl,
+            all_proxy: proxyUrl,
+          }
+        : {}),
+    };
+    if (mirror === 'official') {
+      delete env.HF_ENDPOINT;
+    }
+
+    const pyScript = [
+      'import sys',
+      'from huggingface_hub import snapshot_download',
+      'repo_id, cache_dir = sys.argv[1], sys.argv[2]',
+      'print(f"Downloading {repo_id}", flush=True)',
+      'path = snapshot_download(repo_id=repo_id, cache_dir=cache_dir, ignore_patterns=["*.onnx", "flax_model*", "tf_model*", "*.msgpack", "*.h5", "*.ot"])',
+      'print(f"Downloaded {repo_id} -> {path}", flush=True)',
+    ].join('; ');
+
+    let prevBytes = dirSizeBytes(repoDir);
+    let prevTime = Date.now();
+    let lastGrowthAt = prevTime;
+    let speedBps = 0;
+    let currentPct = prevBytes > 0 ? Math.min(95, Math.max(2, Math.floor((prevBytes / spec.size) * 96))) : 2;
+    let lastEmitAt = 0;
+
+    const emit = (stalled: boolean, downloadedBytes: number) => {
+      progress(label, currentPct, {
+        detail: `${lastStepDetail} · ${netContext}`,
+        speedBps,
+        downloadedBytes,
+        totalBytes: spec.size,
+        stalled,
+        logs: [...logs],
+      });
+      lastEmitAt = Date.now();
+    };
+
+    appendLog(`准备下载 ${spec.repoId}（${netContext}）`);
+    emit(false, prevBytes);
+
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const curBytes = dirSizeBytes(repoDir);
+      const dtSec = Math.max(0.2, (now - prevTime) / 1000);
+      const delta = Math.max(0, curBytes - prevBytes);
+      speedBps = Math.round(delta / dtSec);
+      if (delta > 0) {
+        lastGrowthAt = now;
+        lastStepDetail = `正在下载 ${spec.repoId}`;
+      }
+      prevBytes = curBytes;
+      prevTime = now;
+      currentPct = Math.max(currentPct, Math.min(98, 2 + Math.floor(Math.min(0.96, curBytes / spec.size) * 96)));
+      const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
+      emit(stalled, curBytes);
+    }, 1000);
+
+    try {
+      await runCommand(
+        pythonExe,
+        ['-c', pyScript, spec.repoId, cacheDir],
+        { cwd: cacheDir, env, signal },
+        chunk => {
+          pushChunk(chunk);
+          const now = Date.now();
+          if (now - lastEmitAt >= 350) {
+            const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
+            emit(stalled, prevBytes);
+          }
+        },
+      );
+      progress(`${spec.label} 下载完成`, 100, {
+        detail: netContext,
+        downloadedBytes: dirSizeBytes(repoDir),
+        totalBytes: spec.size,
+        logs: [...logs],
+      });
+      return this.info();
+    } catch (err) {
+      if (signal.aborted) throw err;
+      const msg = (err as Error).message;
+      const netErr = /huggingface\.co|hf-mirror\.com|SSLEOFError|SSLError|MaxRetryError|ConnectionError/i.test(msg);
+      if (netErr) {
+        throw new Error(`${msg}\n提示：无法连接模型仓库，请尝试切换「国内镜像（hf-mirror）」或在「网络与代理」中开启代理后重试（已下载文件会自动断点续传）。`);
+      }
+      throw err;
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  async removeModel(modelId: string): Promise<WhisperXInfo> {
+    const spec = WHISPERX_MODELS.find(item => item.id === modelId);
+    if (!spec) throw new Error(`未知的 WhisperX 模型：${modelId}`);
+    const cacheDir = this.getCacheDir();
+    const folder = hfRepoCacheFolderName(spec.repoId);
+    await files.rm(path.join(cacheDir, folder), { recursive: true, force: true }).catch(() => {});
+    await files.rm(path.join(cacheDir, 'hub', folder), { recursive: true, force: true }).catch(() => {});
+    return this.info();
   }
 
   async clearCache(): Promise<WhisperXInfo> {

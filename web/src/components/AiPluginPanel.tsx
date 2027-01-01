@@ -95,7 +95,7 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
       const cleanedOutputDir = outputDir.trim().replace(/^["']|["']$/g, '');
       const speechPayload: SpeechOptions | undefined = recognize
         ? isWhisperX
-          ? { engine: 'whisperx', model: wxModel, device: wxDevice, language, vad: true, preview }
+          ? { engine: 'whisperx', model: wxModel, device: wxDevice, language, vad: true, preview, mirror: wxMirror }
           : { engine: 'whisper.cpp', model, device: selection.device, language, vad, preview }
         : undefined;
       const queued = await window.javShelfDesktop!.plugins.run({
@@ -213,29 +213,27 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
               </div>
             </div>
 
-            {!wx?.available && (
-              <div className="plugin-row wx-mirror-row">
-                <span className="plugin-title"><Globe size={15} /> 安装下载源</span>
-                <div className="plugin-actions">
-                  {Boolean(wx?.cachedBytes && wx.cachedBytes > 0) && (
-                    <span className="ai-note">已有缓存 {formatBytes(wx!.cachedBytes!)}（重试可续传）</span>
-                  )}
-                  <CustomSelect<WhisperXMirror>
-                    value={wxMirror}
-                    disabled={busy || Boolean(state.operation)}
-                    menuMinWidth={290}
-                    onChange={(next) => {
-                      setWxMirror(next);
-                      localStorage.setItem(WX_MIRROR_STORAGE_KEY, next);
-                    }}
-                    options={[
-                      { value: 'mirror', label: '国内镜像（阿里云 + 清华源）', tag: '直连推荐' },
-                      { value: 'official', label: '官方源（PyTorch / PyPI）', tag: '代理 / 海外' },
-                    ]}
-                  />
-                </div>
+            <div className="plugin-row wx-mirror-row">
+              <span className="plugin-title"><Globe size={15} /> {wx?.available ? '模型下载源' : '安装与模型下载源'}</span>
+              <div className="plugin-actions">
+                {!wx?.available && Boolean(wx?.cachedBytes && wx.cachedBytes > 0) && (
+                  <span className="ai-note">已有缓存 {formatBytes(wx!.cachedBytes!)}（重试可续传）</span>
+                )}
+                <CustomSelect<WhisperXMirror>
+                  value={wxMirror}
+                  disabled={busy || Boolean(state.operation)}
+                  menuMinWidth={310}
+                  onChange={(next) => {
+                    setWxMirror(next);
+                    localStorage.setItem(WX_MIRROR_STORAGE_KEY, next);
+                  }}
+                  options={[
+                    { value: 'mirror', label: '国内镜像（阿里云 / 清华 / hf-mirror）', tag: '直连推荐' },
+                    { value: 'official', label: '官方源（PyTorch / HuggingFace）', tag: '代理 / 海外' },
+                  ]}
+                />
               </div>
-            )}
+            </div>
 
             <div className="plugin-row">
               <strong className="plugin-title"><Cpu size={16} /> 计算设备</strong>
@@ -263,8 +261,16 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
                     setWxModel(next);
                     localStorage.setItem(WX_MODEL_STORAGE_KEY, next);
                   }}
-                  menuMinWidth={360}
-                  options={WHISPERX_MODELS}
+                  menuMinWidth={380}
+                  options={WHISPERX_MODELS.map(item => {
+                    const info = wx?.models?.find(m => m.id === item.value);
+                    return {
+                      value: item.value,
+                      label: item.label,
+                      badge: info ? formatBytes(info.installed && info.diskBytes > 0 ? info.diskBytes : info.size) : undefined,
+                      tag: [item.tag, info?.installed && '已下载'].filter(Boolean).join(' · '),
+                    };
+                  })}
                 />
               </div>
               <div>原声语言
@@ -272,8 +278,57 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
                   options={[{ value: 'ja', label: '日语' }, { value: 'auto', label: '自动识别' }, { value: 'en', label: '英语' }, { value: 'zh', label: '中文' }]} />
               </div>
             </div>
+            {(() => {
+              const selectedAsr = wx?.models?.find(m => m.id === wxModel);
+              const alignJa = wx?.models?.find(m => m.id === 'align-ja');
+              const needAsr = Boolean(selectedAsr && !selectedAsr.installed);
+              const needAlignJa = Boolean(language === 'ja' && alignJa && !alignJa.installed);
+              return (
+                <div className="plugin-row ai-hardware">
+                  <div>
+                    <strong>
+                      {selectedAsr?.installed
+                        ? `WhisperX ${wxModel} 已下载`
+                        : `WhisperX ${wxModel} 未下载`}
+                      {language === 'ja' && alignJa
+                        ? ` · 日语对齐模型${alignJa.installed ? '已下载' : '未下载'}`
+                        : ''}
+                    </strong>
+                    <p>
+                      {!needAsr && !needAlignJa
+                        ? '所需模型均已缓存到本地，可直接离线识别与对齐。'
+                        : '可先点击右侧按钮提前下载模型（实时显示网速与进度），也可直接加入队列自动下载。'}
+                    </p>
+                  </div>
+                  {wx?.available && (needAsr || needAlignJa) && (
+                    <div className="plugin-actions">
+                      {needAsr && selectedAsr && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy || Boolean(state.operation)}
+                          onClick={() => run({ type: 'downloadWhisperXModel', model: wxModel, mirror: wxMirror })}
+                        >
+                          下载模型 · {formatBytes(selectedAsr.size)}
+                        </button>
+                      )}
+                      {needAlignJa && alignJa && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy || Boolean(state.operation)}
+                          onClick={() => run({ type: 'downloadWhisperXModel', model: 'align-ja', mirror: wxMirror })}
+                        >
+                          下载日语对齐模型 · {formatBytes(alignJa.size)}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             <p className="ai-note">
-              使用 faster-whisper + wav2vec2 逐词强制对齐（日语自动使用 wav2vec2-large-xlsr-53-japanese），语音结束即收尾。首次运行会自动下载模型到插件存储目录，无需 HuggingFace Token。
+              WhisperX 与 whisper.cpp 模型不共用，使用 faster-whisper + wav2vec2 逐词强制对齐（日语自动使用 wav2vec2-large-xlsr-53-japanese），语音结束即收尾，无需 HuggingFace Token。
             </p>
           </>
         ) : (

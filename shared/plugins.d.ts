@@ -62,6 +62,17 @@ export interface ProviderInfo extends ServiceChoice {
 export type WhisperXVariant = 'cuda' | 'cpu';
 export type WhisperXMirror = 'mirror' | 'official';
 
+export interface WhisperXModelInfo {
+  id: string;
+  label: string;
+  repoId: string;
+  kind: 'asr' | 'align';
+  size: number;
+  hint: string;
+  installed: boolean;
+  diskBytes: number;
+}
+
 export interface WhisperXInfo {
   available: boolean;
   source: 'managed' | 'custom' | 'system' | 'none';
@@ -72,6 +83,7 @@ export interface WhisperXInfo {
   viaPython: boolean;
   cacheDir: string;
   cachedBytes?: number;
+  models: WhisperXModelInfo[];
   error?: string;
 }
 
@@ -115,6 +127,7 @@ export interface SpeechOptions {
   language: 'ja' | 'en' | 'zh' | 'auto';
   preview: boolean;
   vad: boolean;
+  mirror?: WhisperXMirror;
 }
 
 export interface PluginManifest extends PluginIdentity {
@@ -216,6 +229,8 @@ export type PluginAction =
   | { type: 'setWhisperXPath'; path: string | null }
   | { type: 'pickWhisperXPath' | 'detectWhisperX' | 'removeWhisperX' | 'clearWhisperXCache' }
   | { type: 'installWhisperX'; variant: WhisperXVariant; mirror?: WhisperXMirror }
+  | { type: 'downloadWhisperXModel'; model: string; mirror?: WhisperXMirror }
+  | { type: 'removeWhisperXModel'; model: string }
   | { type: 'saveTranslation'; movieId: string; translation: Translation }
   | { type: 'subtitles'; speech?: SpeechOptions; fileId?: string; inputPaths?: string[]; output: SubtitleOutput; service?: ServiceChoice; besideSource: boolean; outputDir?: string };
 

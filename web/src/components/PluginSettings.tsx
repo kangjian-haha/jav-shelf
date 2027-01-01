@@ -290,6 +290,69 @@ function SubtitleSettings({ state, onNotify }: { state: PluginState; onNotify: (
             )}
           </div>
         </div>
+
+        {wx?.models && wx.models.length > 0 && (
+          <>
+            <div className="plugin-row" style={{ marginTop: 6 }}>
+              <strong>WhisperX 语音与对齐模型</strong>
+              <span className="ai-note">
+                {wx.models.filter(m => m.installed).length} / {wx.models.length} 已下载
+              </span>
+            </div>
+            <p className="ai-note">
+              WhisperX 使用 faster-whisper + wav2vec2 模型（与下方 whisper.cpp 的 GGML 模型不共用）。提前下载后转字幕即可直接离线运行，下载走上方选定的下载源并支持断点续传。
+            </p>
+            {wx.models.map(item => (
+              <div className="plugin-row ai-model" key={item.id}>
+                <div>
+                  <strong>{item.kind === 'align' ? item.label : `WhisperX ${item.label}`}</strong>
+                  {' · '}
+                  {formatBytes(item.installed && item.diskBytes > 0 ? item.diskBytes : item.size)}{' '}
+                  {item.id === 'large-v3-turbo' && <span className="plugin-status completed">推荐</span>}
+                  {item.kind === 'align' && <span className="plugin-status pending">日语对齐</span>}
+                  <p className="ai-note">{item.hint}</p>
+                </div>
+                <div className="plugin-actions">
+                  {item.installed ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={busy || wxBusy}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: `移除 WhisperX 模型「${item.label}」？`,
+                            message: '已生成的字幕文件会保留，之后可随时重新下载该模型。',
+                            confirmLabel: '移除模型',
+                            cancelLabel: '保留模型',
+                            tone: 'danger',
+                          });
+                          if (ok) void runWxAction({ type: 'removeWhisperXModel', model: item.id }, `已移除 ${item.label}`);
+                        }}
+                      >
+                        <Trash2 size={14} /> 移除模型
+                      </button>
+                      <span className="ai-success"><Check size={14} /> 已就绪</span>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={!wx.available || busy || wxBusy}
+                      title={!wx.available ? '请先在上方一键安装或配置 WhisperX 运行环境' : undefined}
+                      onClick={() => void runWxAction(
+                        { type: 'downloadWhisperXModel', model: item.id, mirror: wxMirror },
+                        `${item.label} 下载完成`,
+                      )}
+                    >
+                      <Download size={14} /> 下载模型
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </>
+        )}
       </section>
 
       <section className="panel-card ai-stack">

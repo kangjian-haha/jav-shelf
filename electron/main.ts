@@ -361,6 +361,30 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
         await whisperx!.clearCache();
         notify();
         break;
+      case 'downloadWhisperXModel': {
+        const settings = server.repo.getSettings();
+        const proxyUrl = settings.proxyEnabled ? settings.proxyUrl : '';
+        await plugins.runSubtitleOperation(
+          `准备下载 WhisperX 模型（${action.model}）`,
+          async (signal, progress) => {
+            await whisperx!.downloadModel(
+              action.model,
+              signal,
+              progress,
+              proxyUrl,
+              action.mirror ?? 'mirror',
+            );
+          },
+        );
+        notify();
+        break;
+      }
+      case 'removeWhisperXModel':
+        await plugins.runSubtitleOperation(`移除 WhisperX 模型（${action.model}）`, async () => {
+          await whisperx!.removeModel(action.model);
+        });
+        notify();
+        break;
       case 'removeWhisperX':
         await plugins.runSubtitleOperation('正在移除托管 WhisperX 环境', async () => {
           await whisperx!.uninstall();
@@ -525,12 +549,18 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
                 wxDevice = 'cpu';
               }
             }
+            const settings = server.repo.getSettings();
+            const proxyUrl = settings.proxyEnabled ? settings.proxyUrl : '';
+            const hfEndpoint = action.speech.mirror === 'official' ? undefined : 'https://hf-mirror.com';
             speech = {
               engine: 'whisperx',
               model: action.speech.model,
               language: action.speech.language,
               preview: action.speech.preview,
               vad: action.speech.vad,
+              mirror: action.speech.mirror,
+              proxyUrl,
+              hfEndpoint,
               ...wxRuntime,
               wxDevice,
               tools: plugins.tools,

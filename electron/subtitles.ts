@@ -22,6 +22,8 @@ export type WhisperXSpeech = Omit<SpeechOptions, 'device' | 'engine'> & {
   viaPython: boolean;
   cacheDir: string;
   wxDevice: 'cuda' | 'cpu';
+  proxyUrl?: string;
+  hfEndpoint?: string;
 };
 export type SpeechRuntimeInput = WhisperCppSpeech | WhisperXSpeech;
 
@@ -194,6 +196,37 @@ async function runWhisperCpp(
   });
 }
 
+export function buildWhisperXEnv(
+  speech: Pick<WhisperXSpeech, 'cacheDir' | 'tools' | 'proxyUrl' | 'hfEndpoint'>,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const ffmpegDir = path.dirname(speech.tools.ffmpegPath);
+  const currentPath = baseEnv.PATH ?? '';
+  const proxy = speech.proxyUrl?.trim() || '';
+  const hfEndpoint = speech.hfEndpoint?.trim() || '';
+  const env: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
+    HF_HOME: speech.cacheDir,
+    HF_HUB_CACHE: speech.cacheDir,
+    TORCH_HOME: speech.cacheDir,
+    PATH: currentPath ? `${ffmpegDir}${path.delimiter}${currentPath}` : ffmpegDir,
+  };
+  if (hfEndpoint) {
+    env.HF_ENDPOINT = hfEndpoint;
+  }
+  if (proxy) {
+    env.HTTP_PROXY = proxy;
+    env.HTTPS_PROXY = proxy;
+    env.ALL_PROXY = proxy;
+    env.http_proxy = proxy;
+    env.https_proxy = proxy;
+    env.all_proxy = proxy;
+  }
+  return env;
+}
+
 async function runWhisperX(
   speech: WhisperXSpeech,
   stage: string,
@@ -210,16 +243,7 @@ async function runWhisperX(
     device: speech.wxDevice,
     language: speech.language,
   });
-  const ffmpegDir = path.dirname(speech.tools.ffmpegPath);
-  const currentPath = process.env.PATH ?? '';
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    PYTHONUTF8: '1',
-    PYTHONIOENCODING: 'utf-8',
-    HF_HOME: speech.cacheDir,
-    TORCH_HOME: speech.cacheDir,
-    PATH: currentPath ? `${ffmpegDir}${path.delimiter}${currentPath}` : ffmpegDir,
-  };
+  const env = buildWhisperXEnv(speech);
   let activeStage = 'WhisperX 识别对白';
   const deviceLabel = `WhisperX · ${speech.wxDevice === 'cuda' ? 'CUDA (float16)' : 'CPU (int8)'}`;
   report(activeStage, null, undefined, deviceLabel);
@@ -232,7 +256,11 @@ async function runWhisperX(
       (error, stdout, stderr) => {
         if (!error) return resolve();
         const detail = `${stderr}\n${stdout}`.trim().slice(-700);
-        reject(new Error(detail || error.message));
+        const hfNetworkIssue = /huggingface\.co|hf-mirror\.com|SSLEOFError|SSLError|MaxRetryError|ConnectionError/i.test(detail);
+        const hint = hfNetworkIssue
+          ? '\n提示：无法连接模型仓库下载语音模型。请在 AI 字幕页切换「模型下载源（国内镜像 hf-mirror / 官方源）」，或在「网络与代理」中确认代理可用后重试。'
+          : '';
+        reject(new Error((detail || error.message) + hint));
       },
     );
     const onChunk = (data: unknown) => {

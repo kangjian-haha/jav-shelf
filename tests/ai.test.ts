@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AiService } from '../electron/aiService.js';
-import { parseSilenceIntervals, parseSrt, refineSubtitleTimeline, subtitleJob } from '../electron/subtitles.js';
+import { buildWhisperXEnv, parseSilenceIntervals, parseSrt, refineSubtitleTimeline, subtitleJob } from '../electron/subtitles.js';
 import { SpeechModels } from '../electron/speechModels.js';
 import { PluginRegistry } from '../electron/pluginRegistry.js';
 import {
@@ -14,6 +14,8 @@ import {
   WhisperXRuntime,
   buildWhisperXArgs,
   dirSizeBytes,
+  hfRepoCacheFolderName,
+  inspectWhisperXModels,
   isPythonExecutable,
   parseUvOutputLine,
   parseWhisperXProgress,
@@ -406,5 +408,38 @@ describe('subtitle output', () => {
     const cleared = await wx.clearCache();
     expect(cleared.cachedBytes).toBe(0);
     expect(fs.existsSync(uvCacheDir)).toBe(false);
+
+    const env = buildWhisperXEnv({
+      cacheDir,
+      tools: { ffmpegPath: '/usr/bin/ffmpeg', ffprobePath: '/usr/bin/ffprobe' },
+      proxyUrl: 'http://127.0.0.1:7890',
+      hfEndpoint: 'https://hf-mirror.com',
+    }, {});
+    expect(env.HF_ENDPOINT).toBe('https://hf-mirror.com');
+    expect(env.HTTP_PROXY).toBe('http://127.0.0.1:7890');
+    expect(env.HTTPS_PROXY).toBe('http://127.0.0.1:7890');
+    expect(env.ALL_PROXY).toBe('http://127.0.0.1:7890');
+    expect(env.http_proxy).toBe('http://127.0.0.1:7890');
+    expect(env.HF_HUB_CACHE).toBe(cacheDir);
+
+    // Inspect & remove pre-downloaded WhisperX models
+    const turboFolder = hfRepoCacheFolderName('mobiuslabsgmbh/faster-whisper-large-v3-turbo');
+    const turboSnap = path.join(cacheDir, turboFolder, 'snapshots', 'rev1');
+    fs.mkdirSync(turboSnap, { recursive: true });
+    fs.writeFileSync(path.join(turboSnap, 'model.bin'), Buffer.alloc(1024));
+    const modelsBefore = inspectWhisperXModels(cacheDir);
+    const turbo = modelsBefore.find(m => m.id === 'large-v3-turbo')!;
+    expect(turbo.installed).toBe(true);
+    expect(turbo.diskBytes).toBe(1024);
+    expect(modelsBefore.find(m => m.id === 'align-ja')!.installed).toBe(false);
+
+    // Incomplete blob prevents false-positive installed status
+    const blobsDir = path.join(cacheDir, turboFolder, 'blobs');
+    fs.mkdirSync(blobsDir, { recursive: true });
+    fs.writeFileSync(path.join(blobsDir, 'abc.incomplete'), '');
+    expect(inspectWhisperXModels(cacheDir).find(m => m.id === 'large-v3-turbo')!.installed).toBe(false);
+
+    await wx.removeModel('large-v3-turbo');
+    expect(fs.existsSync(path.join(cacheDir, turboFolder))).toBe(false);
   });
 });
