@@ -203,6 +203,9 @@ describe('subtitle output', () => {
     expect(jaCudaArgs.slice(0, 3)).toEqual(['-m', 'whisperx', 'speech.wav']);
     expect(jaCudaArgs).toContain('large-v3-turbo');
     expect(jaCudaArgs).toContain('float16');
+    expect(jaCudaArgs[jaCudaArgs.indexOf('--chunk_size') + 1]).toBe('8');
+    expect(jaCudaArgs[jaCudaArgs.indexOf('--max_line_width') + 1]).toBe('22');
+    expect(jaCudaArgs[jaCudaArgs.indexOf('--max_line_count') + 1]).toBe('1');
     expect(jaCudaArgs).toContain('--align_model');
     expect(jaCudaArgs).toContain(WHISPERX_JA_ALIGN_MODEL);
     expect(jaCudaArgs).toContain('--language');
@@ -219,6 +222,9 @@ describe('subtitle output', () => {
     });
     expect(autoCpuArgs[0]).toBe('speech.wav');
     expect(autoCpuArgs).toContain('int8');
+    expect(autoCpuArgs[autoCpuArgs.indexOf('--chunk_size') + 1]).toBe('8');
+    expect(autoCpuArgs[autoCpuArgs.indexOf('--max_line_width') + 1]).toBe('42');
+    expect(autoCpuArgs[autoCpuArgs.indexOf('--max_line_count') + 1]).toBe('1');
     expect(autoCpuArgs).not.toContain('--language');
     expect(autoCpuArgs).not.toContain('--align_model');
 
@@ -445,11 +451,11 @@ describe('subtitle output', () => {
     expect(turbo.diskBytes).toBe(1024);
     expect(modelsBefore.find(m => m.id === 'align-ja')!.installed).toBe(false);
 
-    // Incomplete blob prevents false-positive installed status
+    // Stale .incomplete blobs must not invalidate an already-completed snapshot
     const blobsDir = path.join(cacheDir, turboFolder, 'blobs');
     fs.mkdirSync(blobsDir, { recursive: true });
     fs.writeFileSync(path.join(blobsDir, 'abc.incomplete'), '');
-    expect(inspectWhisperXModels(cacheDir).find(m => m.id === 'large-v3-turbo')!.installed).toBe(false);
+    expect(inspectWhisperXModels(cacheDir).find(m => m.id === 'large-v3-turbo')!.installed).toBe(true);
 
     await wx.removeModel('large-v3-turbo');
     expect(fs.existsSync(path.join(cacheDir, turboFolder))).toBe(false);

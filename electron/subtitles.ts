@@ -327,7 +327,10 @@ export function subtitleJob(input: string, directory: string, output: SubtitleOu
           if (!existsSync(wxSrtPath)) {
             throw new Error('WhisperX 运行完成但未生成 speech.srt，请检查模型或日志输出');
           }
-          cues = parseSrt(await fs.readFile(wxSrtPath, 'utf8'));
+          report('校准时间轴', 99);
+          const rawCues = parseSrt(await fs.readFile(wxSrtPath, 'utf8'));
+          const silences = await detectAudioSilences(speech.tools.ffmpegPath, audio, signal);
+          cues = refineSubtitleTimeline(rawCues, silences);
           signal.throwIfAborted();
           const normalizedSource = path.join(stage, 'whisperx-normalized.srt');
           await fs.writeFile(normalizedSource, serializeSrt(cues), 'utf8');

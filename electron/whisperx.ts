@@ -372,6 +372,8 @@ export function buildWhisperXArgs(input: WhisperXArgsInput): string[] {
   const model = normalizeWhisperXModel(input.model);
   const computeType = input.device === 'cuda' ? 'float16' : 'int8';
   const batchSize = input.device === 'cuda' ? '8' : '4';
+  const isCjk = input.language === 'ja' || input.language === 'zh';
+  const maxLineWidth = isCjk ? '22' : '42';
   return [
     ...(input.viaPython ? ['-m', 'whisperx'] : []),
     input.audioFile,
@@ -381,6 +383,11 @@ export function buildWhisperXArgs(input: WhisperXArgsInput): string[] {
     '--device', input.device,
     '--compute_type', computeType,
     '--batch_size', batchSize,
+    // Default chunk_size=30 merges up to 30s of speech into one giant block (especially for Japanese).
+    // 8s chunks + single-line max_line_width keep cues concise and prevent half-screen walls of text.
+    '--chunk_size', '8',
+    '--max_line_width', maxLineWidth,
+    '--max_line_count', '1',
     '--model_dir', input.cacheDir,
     '--print_progress', 'True',
     ...(input.language !== 'auto' ? ['--language', input.language] : []),
