@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AiService } from './aiService';
-import { subtitleJob } from './subtitles';
+import { subtitleJob, type SpeechRuntimeInput } from './subtitles';
+import { WhisperXRuntime } from './whisperx';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, safeStorage } from 'electron';
 import type { InstallConfirmation } from './pluginRegistry';
 import { PluginCenter } from './pluginCenter';
@@ -206,8 +207,10 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
   const cpu = cores[0].model;
   const ram = os.totalmem();
   const suggestedModel = ram >= 8 * 1024 ** 3 && cores.length >= 8 ? 'small' : 'base';
+  let whisperx: WhisperXRuntime | null = null;
   const snapshot = () => ({
-    ...plugins.state(), ai: { ...ai.info(), ...plugins.speech.info(), cpu, ram, suggestedModel },
+    ...plugins.state(),
+    ai: { ...ai.info(), ...plugins.speech.info(), whisperx: whisperx!.info(), cpu, ram, suggestedModel },
   });
   const notify = () => {
     server.repo.desktopTools = plugins.tools ?? null;
@@ -215,18 +218,24 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
       mainWindow.webContents.send('plugins:changed', snapshot());
     }
   };
+  const downloadRequest = async (url: string, signal: AbortSignal) => {
+    const settings = server.repo.getSettings();
+    await network.setProxy(settings.proxyEnabled ? { proxyRules: settings.proxyUrl } : { mode: 'system' });
+    return network.fetch(url, { signal, credentials: 'omit' });
+  };
   plugins = new PluginCenter(
     path.join(app.getPath('userData'), 'plugins'),
     notify,
-    async (url, signal) => {
-      const settings = server.repo.getSettings();
-      await network.setProxy(settings.proxyEnabled ? { proxyRules: settings.proxyUrl } : { mode: 'system' });
-      return network.fetch(url, { signal, credentials: 'omit' });
-    },
+    downloadRequest,
     !app.isPackaged && fs.existsSync(sibling) ? sibling : undefined,
     () => server.repo.runtimeUsers,
   );
+  whisperx = new WhisperXRuntime(
+    app.getPath('userData'),
+    () => path.join(plugins.storage.directory, 'speech', 'whisperx-cache'),
+  );
   await plugins.initialize(server.repo.getCustomMediaPaths());
+  await whisperx.detect().catch(() => {});
   server.repo.desktopTools = plugins.tools ?? null;
 
   // Only the local desktop page can install tools or start processes.
@@ -285,6 +294,21 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
     const [titleZh, plot] = await ai.translator(service)(texts);
     return { titleZh, plotZh: plot ?? movie.plotZh ?? '' };
   });
+  ipcMain.handle('plugins:pick-files', async (event, kind: 'video' | 'subtitle') => {
+    requireDesktop(event);
+    const isSubtitle = kind === 'subtitle';
+    const selection = await dialog.showOpenDialog(mainWindow!, {
+      title: isSubtitle ? '选择 UTF-8 SRT 字幕（可多选）' : '选择本地视频（可多选）',
+      properties: ['openFile', 'multiSelections'],
+      filters: isSubtitle
+        ? [{ name: '字幕', extensions: ['srt'] }, { name: '所有文件', extensions: ['*'] }]
+        : [
+            { name: '视频', extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'm4v', 'flv', 'mpg', 'mpeg'] },
+            { name: '所有文件', extensions: ['*'] },
+          ],
+    });
+    return selection.canceled ? [] : selection.filePaths;
+  });
   ipcMain.handle('plugins:run', async (event, action: PluginAction) => {
     requireDesktop(event);
     switch (action.type) {
@@ -307,6 +331,48 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
       case 'removeModel':
         await plugins.manageModel(action.model, action.type === 'removeModel');
         break;
+      case 'installWhisperX': {
+        const settings = server.repo.getSettings();
+        const proxyUrl = settings.proxyEnabled ? settings.proxyUrl : '';
+        await plugins.runSubtitleOperation(
+          action.variant === 'cuda' ? '准备安装 WhisperX（CUDA 版）' : '准备安装 WhisperX（CPU 版）',
+          async (signal, progress) => {
+            await whisperx!.install(action.variant, signal, progress, downloadRequest, proxyUrl);
+          },
+        );
+        notify();
+        break;
+      }
+      case 'removeWhisperX':
+        await plugins.runSubtitleOperation('正在移除托管 WhisperX 环境', async () => {
+          await whisperx!.uninstall();
+        });
+        notify();
+        break;
+      case 'setWhisperXPath':
+        plugins.authorizeAi('ai.subtitle');
+        await whisperx!.setCustomPath(action.path);
+        notify();
+        break;
+      case 'detectWhisperX':
+        plugins.authorizeAi('ai.subtitle');
+        await whisperx!.detect();
+        notify();
+        break;
+      case 'pickWhisperXPath': {
+        plugins.authorizeAi('ai.subtitle');
+        const choice = await dialog.showOpenDialog(mainWindow!, {
+          title: '选择 WhisperX 或 Python 可执行文件（whisperx.exe / python.exe）',
+          properties: ['openFile'],
+          filters: process.platform === 'win32'
+            ? [{ name: '可执行程序', extensions: ['exe', 'cmd'] }, { name: '所有文件', extensions: ['*'] }]
+            : [{ name: '所有文件', extensions: ['*'] }],
+        });
+        if (choice.canceled || !choice.filePaths[0]) return false;
+        await whisperx!.setCustomPath(choice.filePaths[0]);
+        notify();
+        break;
+      }
       case 'saveTranslation':
         plugins.authorizeAi('ai.translate');
         server.repo.saveTranslation(action.movieId, action.translation.titleZh, action.translation.plotZh);
@@ -365,28 +431,55 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
         const subtitleFile = action.type === 'subtitles' && !action.speech;
         if (subtitleFile && action.fileId !== undefined) throw new Error('请选择一个 SRT 文件');
         let inputs: string[] = [];
-        if (action.fileId === undefined) {
-          const selection = await dialog.showOpenDialog(mainWindow!, {
-            title: subtitleFile ? '选择 UTF-8 SRT 字幕' : '选择视频（可多选）', properties: ['openFile', 'multiSelections'],
-            filters: subtitleFile ? [{ name: '字幕', extensions: ['srt'] }] : [{ name: '视频', extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'm4v', 'flv', 'mpg', 'mpeg'] }],
-          });
-          if (selection.canceled) return false;
-          inputs = selection.filePaths;
-        }
-        let outputDir: string | null = null;
-        if (!action.besideSource) {
-          const directory = await dialog.showOpenDialog(mainWindow!, {
-            title: '选择输出文件夹（不会覆盖已有文件）', properties: ['openDirectory', 'createDirectory'],
-          });
-          if (directory.canceled) return false;
-          outputDir = directory.filePaths[0];
-        }
         if (action.fileId !== undefined) {
           const file = server.repo.getMovieFileById(action.fileId);
           if (!file?.driveOnline) throw new Error('文件不存在或所在硬盘离线');
           const input = path.join(file.driveRootPath, file.relativePath);
           if (!fs.existsSync(input)) throw new Error('原视频文件不存在');
           inputs = [input];
+        } else if (action.inputPaths && action.inputPaths.length > 0) {
+          const cleaned = Array.from(new Set(
+            action.inputPaths
+              .map((p) => p.trim().replace(/^["']|["']$/g, ''))
+              .filter(Boolean),
+          ));
+          if (cleaned.length === 0) {
+            throw new Error(subtitleFile ? '请选择或输入至少一个 SRT 字幕路径' : '请选择或输入至少一个视频路径');
+          }
+          for (const input of cleaned) {
+            if (!fs.existsSync(input) || !fs.statSync(input).isFile()) {
+              throw new Error(`找不到文件：${input}`);
+            }
+          }
+          inputs = cleaned;
+        } else {
+          const selection = await dialog.showOpenDialog(mainWindow!, {
+            title: subtitleFile ? '选择 UTF-8 SRT 字幕' : '选择视频（可多选）', properties: ['openFile', 'multiSelections'],
+            filters: subtitleFile
+              ? [{ name: '字幕', extensions: ['srt'] }, { name: '所有文件', extensions: ['*'] }]
+              : [
+                  { name: '视频', extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'm4v', 'flv', 'mpg', 'mpeg'] },
+                  { name: '所有文件', extensions: ['*'] },
+                ],
+          });
+          if (selection.canceled) return false;
+          inputs = selection.filePaths;
+        }
+        let outputDir: string | null = null;
+        if (!action.besideSource) {
+          const customDir = action.outputDir?.trim().replace(/^["']|["']$/g, '');
+          if (customDir) {
+            if (!fs.existsSync(customDir) || !fs.statSync(customDir).isDirectory()) {
+              throw new Error(`找不到输出文件夹：${customDir}`);
+            }
+            outputDir = customDir;
+          } else {
+            const directory = await dialog.showOpenDialog(mainWindow!, {
+              title: '选择输出文件夹（不会覆盖已有文件）', properties: ['openDirectory', 'createDirectory'],
+            });
+            if (directory.canceled) return false;
+            outputDir = directory.filePaths[0];
+          }
         }
         if (action.type === 'convert') {
           plugins.enqueue(action.pluginId, inputs, outputDir, action.options, action.fileId !== undefined);
@@ -398,13 +491,37 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
         if (action.output !== 'original') requires.push(plugins.authorizeAi('ai.translate').id);
         if (requires.length && !action.service) throw new Error('请选择翻译服务');
         const translate = requires.length ? ai.translator(action.service!) : undefined;
-        let speech;
+        let speech: SpeechRuntimeInput | undefined;
         if (action.speech) {
           if (!plugins.tools) throw new Error('请先配置 FFmpeg 运行库');
           if (!['ja', 'zh', 'en', 'auto'].includes(action.speech.language)) throw new Error('不支持的识别语言');
-          const runtime = await plugins.speech.resolve(action.speech.model, action.speech.device);
-          if (plugins.state().operation?.moving) throw new Error('请等待资源迁移完成');
-          speech = { ...action.speech, ...runtime, tools: plugins.tools };
+          if (action.speech.engine === 'whisperx') {
+            const wxRuntime = await whisperx.resolve();
+            let wxDevice: 'cuda' | 'cpu' = action.speech.device === 'cpu' ? 'cpu' : 'cuda';
+            if (action.speech.device !== 'cpu' && action.speech.device !== 'cuda') {
+              try {
+                const hw = await plugins.speech.hardware();
+                const hasNvidia = Boolean(hw.cuda || hw.cards.some(c => /NVIDIA/i.test(c.name)));
+                wxDevice = hasNvidia ? 'cuda' : 'cpu';
+              } catch {
+                wxDevice = 'cpu';
+              }
+            }
+            speech = {
+              engine: 'whisperx',
+              model: action.speech.model,
+              language: action.speech.language,
+              preview: action.speech.preview,
+              vad: action.speech.vad,
+              ...wxRuntime,
+              wxDevice,
+              tools: plugins.tools,
+            };
+          } else {
+            const runtime = await plugins.speech.resolve(action.speech.model, action.speech.device);
+            if (plugins.state().operation?.moving) throw new Error('请等待资源迁移完成');
+            speech = { ...action.speech, engine: 'whisper.cpp', ...runtime, tools: plugins.tools };
+          }
         }
         for (const input of inputs) {
           const job = subtitleJob(input, outputDir ?? path.dirname(input), action.output, speech, translate);

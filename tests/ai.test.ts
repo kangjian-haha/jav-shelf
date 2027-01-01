@@ -3,9 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AiService } from '../electron/aiService.js';
-import { parseSrt, subtitleJob } from '../electron/subtitles.js';
+import { parseSilenceIntervals, parseSrt, refineSubtitleTimeline, subtitleJob } from '../electron/subtitles.js';
 import { SpeechModels } from '../electron/speechModels.js';
 import { PluginRegistry } from '../electron/pluginRegistry.js';
+import {
+  WHISPERX_JA_ALIGN_MODEL,
+  WhisperXRuntime,
+  buildWhisperXArgs,
+  isPythonExecutable,
+  parseWhisperXProgress,
+  uvReleaseAsset,
+} from '../electron/whisperx.js';
 
 const vault = {
   isEncryptionAvailable: () => true,
@@ -111,5 +119,171 @@ describe('subtitle output', () => {
     await expect(speech.install('tiny', new AbortController().signal, () => {})).rejects.toThrow('校验失败');
     expect(fs.readdirSync(root)).toEqual([]);
     expect(speech.info().engine).toBe(false);
+  });
+
+  it('trims trailing silence and caps stretched cue durations from whisper.cpp', () => {
+    const silences = parseSilenceIntervals([
+      '[silencedetect @ 0x1] silence_start: 2.100',
+      '[silencedetect @ 0x1] silence_end: 12.000 | silence_duration: 9.900',
+      '[silencedetect @ 0x1] silence_start: 25.000',
+    ].join('\n'));
+    expect(silences).toEqual([
+      { startMs: 2100, endMs: 12000 },
+      { startMs: 25000, endMs: Number.POSITIVE_INFINITY },
+    ]);
+    const refined = refineSubtitleTimeline([
+      { id: '1', time: '00:00:00,500 --> 00:00:12,000', text: 'ありがとう' },
+      { id: '2', time: '00:00:13,000 --> 00:00:24,500', text: 'はい' },
+      { id: '3', time: '00:00:24,600 --> 00:00:26,000', text: 'またね' },
+    ], silences);
+    expect(refined[0].time).toBe('00:00:00,500 --> 00:00:02,350');
+    expect(refined[1].time).toBe('00:00:13,000 --> 00:00:16,500');
+    expect(refined[2].time).toBe('00:00:24,600 --> 00:00:25,400');
+  });
+
+  it('builds WhisperX arguments with Japanese wav2vec2 alignment, compute type and python mode', () => {
+    expect(isPythonExecutable('C:\\venv\\Scripts\\python.exe')).toBe(true);
+    expect(isPythonExecutable('/usr/bin/python3.11')).toBe(true);
+    expect(isPythonExecutable('C:\\venv\\Scripts\\whisperx.exe')).toBe(false);
+
+    const jaCudaArgs = buildWhisperXArgs({
+      viaPython: true,
+      audioFile: 'speech.wav',
+      model: 'large-v3-turbo-q5_0',
+      outputDir: '/tmp/stage',
+      cacheDir: '/tmp/cache',
+      device: 'cuda',
+      language: 'ja',
+    });
+    expect(jaCudaArgs.slice(0, 3)).toEqual(['-m', 'whisperx', 'speech.wav']);
+    expect(jaCudaArgs).toContain('large-v3-turbo');
+    expect(jaCudaArgs).toContain('float16');
+    expect(jaCudaArgs).toContain('--align_model');
+    expect(jaCudaArgs).toContain(WHISPERX_JA_ALIGN_MODEL);
+    expect(jaCudaArgs).toContain('--language');
+    expect(jaCudaArgs).toContain('ja');
+
+    const autoCpuArgs = buildWhisperXArgs({
+      viaPython: false,
+      audioFile: 'speech.wav',
+      model: 'small',
+      outputDir: '/tmp/stage',
+      cacheDir: '/tmp/cache',
+      device: 'cpu',
+      language: 'auto',
+    });
+    expect(autoCpuArgs[0]).toBe('speech.wav');
+    expect(autoCpuArgs).toContain('int8');
+    expect(autoCpuArgs).not.toContain('--language');
+    expect(autoCpuArgs).not.toContain('--align_model');
+
+    expect(parseWhisperXProgress('>>Performing transcription...')).toEqual({ stage: 'WhisperX 识别对白', percent: undefined });
+    expect(parseWhisperXProgress('>>Performing alignment...\nProgress: 64.6%...')).toEqual({
+      stage: 'wav2vec2 对齐时间轴',
+      percent: 65,
+    });
+    expect(parseWhisperXProgress('random log line')).toBeNull();
+  });
+
+  it('persists verified WhisperX custom path and runs subtitleJob via whisperx engine', async () => {
+    const fakePython = path.join(root, 'python.exe');
+    fs.writeFileSync(fakePython, '');
+    const verifier = vi.fn(async (exe: string, viaPy: boolean) => {
+      if (exe !== fakePython || !viaPy) throw new Error('invalid');
+    });
+    const cacheDir = path.join(root, 'wx-cache');
+    const wx = new WhisperXRuntime(root, () => cacheDir, verifier);
+    const saved = await wx.setCustomPath(`"${fakePython}"`);
+    expect(saved.available).toBe(true);
+    expect(saved.source).toBe('custom');
+    expect(saved.viaPython).toBe(true);
+    expect(saved.executablePath).toBe(fakePython);
+
+    const reloaded = new WhisperXRuntime(root, () => cacheDir, verifier);
+    const detected = await reloaded.detect();
+    expect(detected.available).toBe(true);
+    expect(detected.customPath).toBe(fakePython);
+
+    const mockFfmpeg = path.join(root, 'mock-ffmpeg.sh');
+    fs.writeFileSync(mockFfmpeg, '#!/bin/sh\nout=""\nfor arg in "$@"; do out="$arg"; done\ntouch "$out"\n', { mode: 0o755 });
+    const mockWx = path.join(root, 'mock-whisperx.sh');
+    fs.writeFileSync(
+      mockWx,
+      [
+        '#!/bin/sh',
+        'echo ">>Performing transcription..."',
+        'echo "Progress: 50.0%..."',
+        'echo ">>Performing alignment..."',
+        'echo "Progress: 100.0%..."',
+        'outdir="."',
+        'prev=""',
+        'for arg in "$@"; do',
+        '  if [ "$prev" = "--output_dir" ]; then outdir="$arg"; fi',
+        '  prev="$arg"',
+        'done',
+        'cat << \'EOF\' > "$outdir/speech.srt"',
+        '1',
+        '00:00:01,000 --> 00:00:02,400',
+        'おはよう',
+        'EOF',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const videoFile = path.join(root, 'TEST-001.mp4');
+    fs.writeFileSync(videoFile, 'dummy');
+    const stages: string[] = [];
+    const job = subtitleJob(
+      videoFile,
+      root,
+      'bilingual',
+      {
+        engine: 'whisperx',
+        model: 'large-v3-turbo',
+        language: 'ja',
+        preview: false,
+        vad: true,
+        executablePath: mockWx,
+        viaPython: false,
+        cacheDir,
+        wxDevice: 'cpu',
+        tools: { ffmpegPath: mockFfmpeg, ffprobePath: mockFfmpeg },
+      },
+      async (texts) => texts.map(() => '早上好'),
+    );
+    await job.execute(new AbortController().signal, (stage) => { stages.push(stage); });
+    expect(stages).toContain('WhisperX 识别对白');
+    expect(stages).toContain('wav2vec2 对齐时间轴');
+    const jaSrt = parseSrt(fs.readFileSync(path.join(root, 'TEST-001.ja.srt'), 'utf8'));
+    expect(jaSrt[0]).toEqual({ id: '1', time: '00:00:01,000 --> 00:00:02,400', text: 'おはよう' });
+    const biSrt = parseSrt(fs.readFileSync(job.target, 'utf8'));
+    expect(biSrt[0].text).toBe('早上好\nおはよう');
+  });
+
+  it('resolves platform uv assets and detects/uninstalls managed WhisperX runtime', async () => {
+    expect(uvReleaseAsset('win32', 'x64').archiveName).toBe('uv-x86_64-pc-windows-msvc.zip');
+    expect(uvReleaseAsset('darwin', 'arm64').archiveName).toBe('uv-aarch64-apple-darwin.tar.gz');
+
+    const cacheDir = path.join(root, 'speech', 'whisperx-cache');
+    const runtimeDir = path.join(root, 'speech', 'whisperx-runtime');
+    const managedExe = process.platform === 'win32'
+      ? path.join(runtimeDir, 'venv', 'Scripts', 'whisperx.exe')
+      : path.join(runtimeDir, 'venv', 'bin', 'whisperx');
+    fs.mkdirSync(path.dirname(managedExe), { recursive: true });
+    fs.writeFileSync(managedExe, '');
+    fs.writeFileSync(path.join(runtimeDir, 'meta.json'), JSON.stringify({ variant: 'cuda', pythonVersion: '3.11', installedAt: '2027-01-01' }));
+
+    const wx = new WhisperXRuntime(root, () => cacheDir, async (exe) => {
+      if (exe !== managedExe) throw new Error('unexpected');
+    });
+    const detected = await wx.detect();
+    expect(detected.available).toBe(true);
+    expect(detected.source).toBe('managed');
+    expect(detected.managed).toBe(true);
+    expect(detected.variant).toBe('cuda');
+
+    const afterUninstall = await wx.uninstall();
+    expect(afterUninstall.managed).toBe(false);
+    expect(fs.existsSync(runtimeDir)).toBe(false);
   });
 });

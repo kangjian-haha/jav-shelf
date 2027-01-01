@@ -59,11 +59,26 @@ export interface ProviderInfo extends ServiceChoice {
   models: string[];
 }
 
+export type WhisperXVariant = 'cuda' | 'cpu';
+
+export interface WhisperXInfo {
+  available: boolean;
+  source: 'managed' | 'custom' | 'system' | 'none';
+  managed: boolean;
+  variant?: WhisperXVariant;
+  executablePath: string;
+  customPath: string;
+  viaPython: boolean;
+  cacheDir: string;
+  error?: string;
+}
+
 export interface AiInfo {
   providers: ProviderInfo[];
   preferred?: ProviderId;
   models: { id: string; size: number; hint: string; installed: boolean }[];
   engine: boolean;
+  whisperx: WhisperXInfo;
   accelerators: Record<GpuBackend, { installed: boolean; size: number }>;
   cpu: string;
   suggestedModel: string;
@@ -90,7 +105,9 @@ export interface Translation {
 }
 
 export type SubtitleOutput = 'original' | 'chinese' | 'bilingual';
+export type SpeechEngine = 'whisper.cpp' | 'whisperx';
 export interface SpeechOptions {
+  engine?: SpeechEngine;
   model: string;
   device: SpeechDevice;
   language: 'ja' | 'en' | 'zh' | 'auto';
@@ -177,13 +194,16 @@ export type PluginAction =
   | { type: 'check' | 'cancelInstall' | 'clear' | 'importPlugin' }
   | { type: 'installPlugin' | 'uninstallPlugin'; pluginId: string }
   | { type: 'enablePlugin'; pluginId: string; enabled: boolean }
-  | { type: 'convert'; pluginId: string; options: VideoOptions; fileId?: string; besideSource: boolean }
+  | { type: 'convert'; pluginId: string; options: VideoOptions; fileId?: string; inputPaths?: string[]; besideSource: boolean; outputDir?: string }
   | { type: 'cancel' | 'reveal'; id: string }
   | { type: 'saveProvider'; input: ProviderInput; models: string[]; preferred: boolean }
   | { type: 'deleteProvider'; provider: ProviderId }
   | { type: 'downloadModel' | 'removeModel'; model: string }
+  | { type: 'setWhisperXPath'; path: string | null }
+  | { type: 'pickWhisperXPath' | 'detectWhisperX' | 'removeWhisperX' }
+  | { type: 'installWhisperX'; variant: WhisperXVariant }
   | { type: 'saveTranslation'; movieId: string; translation: Translation }
-  | { type: 'subtitles'; speech?: SpeechOptions; fileId?: string; output: SubtitleOutput; service?: ServiceChoice; besideSource: boolean };
+  | { type: 'subtitles'; speech?: SpeechOptions; fileId?: string; inputPaths?: string[]; output: SubtitleOutput; service?: ServiceChoice; besideSource: boolean; outputDir?: string };
 
 export interface PluginBridge {
   state(): Promise<PluginState>;
@@ -192,6 +212,7 @@ export interface PluginBridge {
   listModels(input: ProviderInput): Promise<string[]>;
   gpuInfo(): Promise<SpeechHardware>;
   translate(movieId: string, service: ServiceChoice, includePlot: boolean): Promise<Translation>;
+  pickFiles(kind: 'video' | 'subtitle'): Promise<string[]>;
   run(action: PluginAction): Promise<boolean>;
   subscribe(listener: (state: PluginState) => void): () => void;
 }

@@ -3,28 +3,249 @@ import { constants, existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { MediaTools, SpeechOptions, SubtitleOutput } from '../shared/plugins';
+import type { MediaTools, SpeechEngine, SpeechOptions, SubtitleOutput } from '../shared/plugins';
 import type { JobRunner } from './videoQueue';
 import { deviceArgs, verifyBackend, type InferenceDevice } from './speechDevice';
+import { buildWhisperXArgs, parseWhisperXProgress } from './whisperx';
 
 const run = promisify(execFile);
 type Translate = (texts: string[], signal: AbortSignal) => Promise<string[]>;
-type Speech = Omit<SpeechOptions, 'device'> & {
+export type WhisperCppSpeech = Omit<SpeechOptions, 'device' | 'engine'> & {
+  engine?: 'whisper.cpp';
   tools: MediaTools; cli: string; vadPath: string; modelPath: string; device: InferenceDevice;
 };
+export type WhisperXSpeech = Omit<SpeechOptions, 'device' | 'engine'> & {
+  engine: 'whisperx';
+  tools: MediaTools;
+  executablePath: string;
+  viaPython: boolean;
+  cacheDir: string;
+  wxDevice: 'cuda' | 'cpu';
+};
+export type SpeechRuntimeInput = WhisperCppSpeech | WhisperXSpeech;
 
-export function parseSrt(content: string) {
+export interface SrtCue {
+  id: string;
+  time: string;
+  text: string;
+}
+
+export interface SilenceInterval {
+  startMs: number;
+  endMs: number;
+}
+
+const SRT_TIME_RE = /^(\d+):(\d\d):(\d\d)[,.](\d{3})\s+-->\s+(\d+):(\d\d):(\d\d)[,.](\d{3})$/;
+
+export function parseSrtTimeMs(h: string, m: string, s: string, ms: string): number {
+  return ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(ms);
+}
+
+export function formatSrtTimeMs(totalMs: number): string {
+  const safe = Math.max(0, Math.round(totalMs));
+  const ms = safe % 1000;
+  const totalSec = Math.floor(safe / 1000);
+  const s = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const m = totalMin % 60;
+  const h = Math.floor(totalMin / 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export function parseSrt(content: string): SrtCue[] {
   const text = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
   if (!text) throw new Error('没有识别到对白或字幕为空');
   return text.split(/\n[ \t]*\n+/).map((block, index) => {
     const [id, time, ...lines] = block.split('\n');
-    if (!/^\d+$/.test(id.trim()) || !/^\d+:\d\d:\d\d[,.]\d{3}\s+-->\s+\d+:\d\d:\d\d[,.]\d{3}/.test(time) ||
+    if (!/^\d+$/.test(id.trim()) || !SRT_TIME_RE.test(time.trim()) ||
         !lines.join('').trim()) throw new Error('第 ' + (index + 1) + ' 条字幕格式不正确，请使用 UTF-8 SRT');
-    return { id, time, text: lines.join('\n').trim() };
+    return { id: id.trim(), time: time.trim(), text: lines.join('\n').trim() };
   });
 }
 
-export function subtitleJob(input: string, directory: string, output: SubtitleOutput, speech?: Speech, translate?: Translate) {
+export function parseSilenceIntervals(stderr: string): SilenceInterval[] {
+  const intervals: SilenceInterval[] = [];
+  let pendingStart: number | null = null;
+  for (const line of stderr.split(/\r?\n/)) {
+    const startMatch = /silence_start:\s*([0-9.]+)/.exec(line);
+    if (startMatch) {
+      pendingStart = Math.round(Number(startMatch[1]) * 1000);
+      continue;
+    }
+    const endMatch = /silence_end:\s*([0-9.]+)/.exec(line);
+    if (endMatch && pendingStart !== null) {
+      const endMs = Math.round(Number(endMatch[1]) * 1000);
+      if (endMs > pendingStart) intervals.push({ startMs: pendingStart, endMs });
+      pendingStart = null;
+    }
+  }
+  if (pendingStart !== null) {
+    intervals.push({ startMs: pendingStart, endMs: Number.POSITIVE_INFINITY });
+  }
+  return intervals;
+}
+
+function estimateCueBoundsMs(text: string): { minMs: number; maxMs: number } {
+  const compact = text.replace(/\s+/g, '');
+  const cjkChars = (compact.match(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length;
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  if (cjkChars >= compact.length * 0.4) {
+    return {
+      minMs: Math.max(800, Math.min(2000, compact.length * 110)),
+      maxMs: Math.max(3500, Math.min(12000, 1800 + compact.length * 320)),
+    };
+  }
+  return {
+    minMs: Math.max(800, Math.min(2000, words * 220)),
+    maxMs: Math.max(3500, Math.min(12000, 1800 + words * 650)),
+  };
+}
+
+/**
+ * Trim trailing silence and cap abnormally stretched cue durations produced by whisper.cpp.
+ */
+export function refineSubtitleTimeline(cues: SrtCue[], silences: SilenceInterval[]): SrtCue[] {
+  const tailPadMs = 250;
+  return cues.map((cue) => {
+    const match = SRT_TIME_RE.exec(cue.time);
+    if (!match) return cue;
+    const startMs = parseSrtTimeMs(match[1], match[2], match[3], match[4]);
+    let endMs = parseSrtTimeMs(match[5], match[6], match[7], match[8]);
+    if (endMs <= startMs) return cue;
+
+    const { minMs, maxMs } = estimateCueBoundsMs(cue.text);
+
+    // 1. If a detected silence covers the tail of this cue, snap endMs back to silence_start + tailPadMs.
+    for (const silence of silences) {
+      if (silence.startMs >= endMs) break;
+      const silenceCoversTail =
+        silence.startMs >= startMs + 350 &&
+        silence.endMs >= endMs - 250;
+      if (silenceCoversTail) {
+        const trimmed = Math.max(startMs + Math.min(minMs, endMs - startMs), silence.startMs + tailPadMs);
+        if (trimmed < endMs) endMs = trimmed;
+        break;
+      }
+    }
+
+    // 2. Reading-speed ceiling to guard against whisper.cpp stretching short lines across noisy gaps.
+    if (endMs - startMs > maxMs) {
+      endMs = startMs + maxMs;
+    }
+
+    return {
+      ...cue,
+      time: `${formatSrtTimeMs(startMs)} --> ${formatSrtTimeMs(endMs)}`,
+    };
+  });
+}
+
+function serializeSrt(cues: SrtCue[]): string {
+  return cues.map((cue, index) => [String(index + 1), cue.time, cue.text].join('\r\n')).join('\r\n\r\n') + '\r\n';
+}
+
+async function detectAudioSilences(ffmpegPath: string, wavPath: string, signal: AbortSignal): Promise<SilenceInterval[]> {
+  try {
+    const { stderr } = await run(
+      ffmpegPath,
+      ['-nostdin', '-hide_banner', '-i', wavPath, '-af', 'silencedetect=noise=-35dB:d=0.45', '-f', 'null', '-'],
+      { windowsHide: true, signal, maxBuffer: 16 * 1024 * 1024 },
+    );
+    return parseSilenceIntervals(stderr);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    return [];
+  }
+}
+
+async function runWhisperCpp(
+  speech: WhisperCppSpeech,
+  stage: string,
+  signal: AbortSignal,
+  report: Parameters<JobRunner>[1],
+): Promise<string> {
+  const args = [
+    '-m', path.relative(stage, speech.modelPath),
+    '-f', 'speech.wav',
+    '-l', speech.language,
+    '-osrt', '-of', 'result', '-pp',
+    ...deviceArgs(speech.device),
+    ...(speech.vad
+      ? [
+          '--vad', '-vm', path.relative(stage, speech.vadPath),
+          '--vad-min-silence-duration-ms', '300',
+          '--vad-max-speech-duration-s', '12',
+          '--vad-speech-pad-ms', '150',
+        ]
+      : []),
+  ];
+  return new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      speech.cli,
+      args,
+      { cwd: stage, windowsHide: true, signal, maxBuffer: 16 * 1024 * 1024 },
+      (error, _out, stderr) => error ? reject(new Error(stderr.trim().slice(-500) || error.message)) : resolve(stderr),
+    );
+    child.stderr?.on('data', data => {
+      const percent = /progress\s*=\s*(\d+)%/.exec(String(data));
+      if (percent) report('识别对白', Math.min(99, Number(percent[1])));
+    });
+  });
+}
+
+async function runWhisperX(
+  speech: WhisperXSpeech,
+  stage: string,
+  signal: AbortSignal,
+  report: Parameters<JobRunner>[1],
+): Promise<void> {
+  await fs.mkdir(speech.cacheDir, { recursive: true });
+  const args = buildWhisperXArgs({
+    viaPython: speech.viaPython,
+    audioFile: 'speech.wav',
+    model: speech.model,
+    outputDir: stage,
+    cacheDir: speech.cacheDir,
+    device: speech.wxDevice,
+    language: speech.language,
+  });
+  const ffmpegDir = path.dirname(speech.tools.ffmpegPath);
+  const currentPath = process.env.PATH ?? '';
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
+    HF_HOME: speech.cacheDir,
+    TORCH_HOME: speech.cacheDir,
+    PATH: currentPath ? `${ffmpegDir}${path.delimiter}${currentPath}` : ffmpegDir,
+  };
+  let activeStage = 'WhisperX 识别对白';
+  const deviceLabel = `WhisperX · ${speech.wxDevice === 'cuda' ? 'CUDA (float16)' : 'CPU (int8)'}`;
+  report(activeStage, null, undefined, deviceLabel);
+
+  return new Promise<void>((resolve, reject) => {
+    const child = execFile(
+      speech.executablePath,
+      args,
+      { cwd: stage, windowsHide: true, signal, maxBuffer: 32 * 1024 * 1024, env },
+      (error, stdout, stderr) => {
+        if (!error) return resolve();
+        const detail = `${stderr}\n${stdout}`.trim().slice(-700);
+        reject(new Error(detail || error.message));
+      },
+    );
+    const onChunk = (data: unknown) => {
+      const update = parseWhisperXProgress(String(data));
+      if (!update) return;
+      if (update.stage) activeStage = update.stage;
+      report(activeStage, update.percent ?? null, undefined, deviceLabel);
+    };
+    child.stdout?.on('data', onChunk);
+    child.stderr?.on('data', onChunk);
+  });
+}
+
+export function subtitleJob(input: string, directory: string, output: SubtitleOutput, speech?: SpeechRuntimeInput, translate?: Translate) {
   if (!['original', 'chinese', 'bilingual'].includes(output) || (!speech && output === 'original')) {
     throw new Error('请选择有效的字幕输出格式');
   }
@@ -37,30 +258,44 @@ export function subtitleJob(input: string, directory: string, output: SubtitleOu
       throw new Error('字幕文件已存在，请另选目录。已有原文可直接使用 AI 翻译。');
     }
     // Pass only relative ASCII filenames to the Windows Whisper CLI, even on a Chinese-named drive path.
-    const stage = await fs.mkdtemp(path.join(speech ? path.dirname(speech.modelPath) : os.tmpdir(), 'shelf-subs-'));
+    const stageParent = speech && speech.engine !== 'whisperx' ? path.dirname(speech.modelPath) : os.tmpdir();
+    const stage = await fs.mkdtemp(path.join(stageParent, 'shelf-subs-'));
     try {
-      let original = input;
+      let cues: SrtCue[];
       if (speech) {
+        const engine: SpeechEngine = speech.engine ?? 'whisper.cpp';
         const started = Date.now();
         const audio = path.join(stage, 'speech.wav');
         report('提取音轨', null);
         await run(speech.tools.ffmpegPath, ['-nostdin', '-v', 'error', '-i', input, '-map', '0:a:0',
           ...(speech.preview ? ['-t', '180'] : []), '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', audio],
           { windowsHide: true, signal });
-        report('加载识别模型', null);
-        const log = await new Promise<string>((resolve, reject) => {
-          const child = execFile(speech.cli, ['-m', path.relative(stage, speech.modelPath), '-f', 'speech.wav', '-l', speech.language,
-            '-osrt', '-of', 'result', '-pp', ...deviceArgs(speech.device),
-            ...(speech.vad ? ['--vad', '-vm', path.relative(stage, speech.vadPath)] : [])],
-            { cwd: stage, windowsHide: true, signal, maxBuffer: 16 * 1024 * 1024 },
-            (error, _out, stderr) => error ? reject(new Error(stderr.trim().slice(-500) || error.message)) : resolve(stderr));
-          child.stderr?.on('data', data => {
-            const percent = /progress\s*=\s*(\d+)%/.exec(String(data));
-            if (percent) report('识别对白', Math.min(99, Number(percent[1])));
-          });
-        });
-        report('生成字幕', 99, undefined, verifyBackend(speech.device, log));
-        original = path.join(stage, 'result.srt');
+        if (engine === 'whisperx' && speech.engine === 'whisperx') {
+          report('启动 WhisperX', null);
+          await runWhisperX(speech, stage, signal, report);
+          const wxSrtPath = path.join(stage, 'speech.srt');
+          if (!existsSync(wxSrtPath)) {
+            throw new Error('WhisperX 运行完成但未生成 speech.srt，请检查模型或日志输出');
+          }
+          cues = parseSrt(await fs.readFile(wxSrtPath, 'utf8'));
+          signal.throwIfAborted();
+          const normalizedSource = path.join(stage, 'whisperx-normalized.srt');
+          await fs.writeFile(normalizedSource, serializeSrt(cues), 'utf8');
+          await fs.copyFile(normalizedSource, source, constants.COPYFILE_EXCL);
+        } else if (speech.engine !== 'whisperx') {
+          report('加载识别模型', null);
+          const log = await runWhisperCpp(speech, stage, signal, report);
+          report('校准时间轴', 99, undefined, verifyBackend(speech.device, log));
+          const rawCues = parseSrt(await fs.readFile(path.join(stage, 'result.srt'), 'utf8'));
+          const silences = await detectAudioSilences(speech.tools.ffmpegPath, audio, signal);
+          cues = refineSubtitleTimeline(rawCues, silences);
+          signal.throwIfAborted();
+          const refinedSource = path.join(stage, 'refined.srt');
+          await fs.writeFile(refinedSource, serializeSrt(cues), 'utf8');
+          await fs.copyFile(refinedSource, source, constants.COPYFILE_EXCL);
+        } else {
+          throw new Error(`识别引擎「${engine}」配置无效`);
+        }
         if (speech.preview && output === 'original') {
           const { stdout } = await run(speech.tools.ffprobePath, [
             '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', input,
@@ -68,10 +303,10 @@ export function subtitleJob(input: string, directory: string, output: SubtitleOu
           const seconds = Number(stdout);
           if (seconds > 180) report('生成字幕', 99, Math.ceil((Date.now() - started) / 1000 * seconds / 180));
         }
+      } else {
+        cues = parseSrt(await fs.readFile(input, 'utf8'));
       }
-      const cues = parseSrt(await fs.readFile(original, 'utf8'));
       signal.throwIfAborted();
-      if (speech) await fs.copyFile(original, source, constants.COPYFILE_EXCL);
       if (output === 'original') return;
       const results: string[] = [];
       for (let start = 0; start < cues.length; start += 25) {

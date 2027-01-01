@@ -54,6 +54,7 @@ export function TitleBar({ themeConfig, onChangeTheme, onToggleDayNight, onGoHom
           <AppLogo size={18} />
           <span className="electron-titlebar-title">JAV Shelf</span>
         </button>
+        <span className="electron-titlebar-version mono">v{__APP_VERSION__}</span>
         <span className="electron-titlebar-pill">本地影库 · 局域网影院</span>
       </div>
 

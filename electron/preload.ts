@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('javShelfDesktop', {
     listModels: (input) => ipcRenderer.invoke('ai:list-models', input),
     gpuInfo: () => ipcRenderer.invoke('ai:gpu'),
     translate: (movieId, service, includePlot) => ipcRenderer.invoke('ai:translate', movieId, service, includePlot),
+    pickFiles: (kind) => ipcRenderer.invoke('plugins:pick-files', kind),
     run: (action) => ipcRenderer.invoke('plugins:run', action),
     subscribe: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, state: PluginState) => callback(state);

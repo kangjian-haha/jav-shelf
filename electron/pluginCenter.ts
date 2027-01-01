@@ -244,6 +244,15 @@ export class PluginCenter {
       : this.speech.install(model, signal, (text, percent) => this.progress(text, percent)));
   }
 
+  async runSubtitleOperation(
+    label: string,
+    work: (signal: AbortSignal, progress: (text: string, percent: number | null) => void) => Promise<void>,
+  ) {
+    this.authorizeAi('ai.subtitle');
+    this.requireIdle('javshelf.subtitle');
+    await this.manage(label, signal => work(signal, (text, percent) => this.progress(text, percent)));
+  }
+
   async installPlugin(input: { id: string } | { file: string }, confirm: InstallConfirmation) {
     return this.manage('正在检查插件包', async (signal) => {
       const listing = 'id' in input ? this.registry.catalog.find(item => item.id === input.id) : undefined;

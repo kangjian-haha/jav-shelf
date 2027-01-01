@@ -611,8 +611,13 @@ export function App() {
           <div className="brand-wrap">
             <button type="button" className="brand brand-clickable" onClick={goHomeLibrary} title="返回首页">
               <AppLogo size={38} className="brand-logo" />
-              <div style={{ textAlign: 'left' }}>
-                <div className="brand-title">JAV Shelf</div>
+              <div style={{ textAlign: 'left', minWidth: 0 }}>
+                <div className="brand-title-row">
+                  <div className="brand-title">JAV Shelf</div>
+                  {!window.javShelfDesktop?.isElectron && (
+                    <span className="brand-version mono">v{__APP_VERSION__}</span>
+                  )}
+                </div>
                 <div className="brand-sub">本地影库 · 局域网影院</div>
               </div>
             </button>
@@ -884,6 +889,7 @@ export function App() {
           >
             <AppLogo size={28} />
             <span style={{ fontWeight: 700, fontSize: 15 }}>JAV Shelf</span>
+            <span className="brand-version mono">v{__APP_VERSION__}</span>
           </button>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
