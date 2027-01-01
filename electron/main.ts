@@ -385,6 +385,16 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
         });
         notify();
         break;
+      case 'openSpeechModelDir': {
+        plugins.authorizeAi('ai.subtitle');
+        const dir = action.engine === 'whisperx'
+          ? path.join(plugins.storage.directory, 'speech', 'whisperx-cache')
+          : path.join(plugins.storage.directory, 'speech');
+        await fs.promises.mkdir(dir, { recursive: true });
+        const error = await shell.openPath(dir);
+        if (error) throw new Error(error);
+        break;
+      }
       case 'removeWhisperX':
         await plugins.runSubtitleOperation('正在移除托管 WhisperX 环境', async () => {
           await whisperx!.uninstall();

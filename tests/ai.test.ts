@@ -12,9 +12,8 @@ import {
   PYTORCH_OFFICIAL_CUDA_INDEX,
   WHISPERX_JA_ALIGN_MODEL,
   WhisperXRuntime,
-  buildTorchInstallArgs,
   buildWhisperXArgs,
-  buildWhisperXPackageArgs,
+  buildWhisperXInstallArgs,
   dirSizeBytes,
   hfRepoCacheFolderName,
   inspectWhisperXModels,
@@ -377,22 +376,20 @@ describe('subtitle output', () => {
     expect(mirrorCuda.torchIndex).toBe(PYTORCH_MIRROR_CUDA_INDEX);
     expect(mirrorCuda.pypiIndex).toBe(PYPI_MIRROR_INDEX);
 
-    const torchArgs = buildTorchInstallArgs('/venv/bin/python', mirrorCuda);
-    expect(torchArgs).toContain('--index-url');
-    expect(torchArgs[torchArgs.indexOf('--index-url') + 1]).toBe(PYTORCH_MIRROR_CUDA_INDEX);
-    expect(torchArgs).toContain('first-index');
-    expect(torchArgs).not.toContain('unsafe-best-match');
-
-    const wxArgs = buildWhisperXPackageArgs('/venv/bin/python', mirrorCuda, {
-      torch: '2.6.0+cu124',
-      torchaudio: '2.6.0+cu124',
-    });
-    expect(wxArgs).toContain('torch==2.6.0+cu124');
-    expect(wxArgs).toContain('torchaudio==2.6.0+cu124');
+    const wxMirrorArgs = buildWhisperXInstallArgs('/venv/bin/python', mirrorCuda);
+    expect(wxMirrorArgs).toContain('--extra-index-url');
+    expect(wxMirrorArgs[wxMirrorArgs.indexOf('--extra-index-url') + 1]).toBe(PYTORCH_MIRROR_CUDA_INDEX);
+    expect(wxMirrorArgs[wxMirrorArgs.indexOf('--index-url') + 1]).toBe(PYPI_MIRROR_INDEX);
+    expect(wxMirrorArgs).toContain('unsafe-first-match');
+    expect(wxMirrorArgs).not.toContain('unsafe-best-match');
 
     const officialCuda = resolveWhisperXIndexes('cuda', 'official', 'win32');
     expect(officialCuda.torchIndex).toBe(PYTORCH_OFFICIAL_CUDA_INDEX);
     expect(officialCuda.pypiIndex).toBeNull();
+    const wxOfficialArgs = buildWhisperXInstallArgs('/venv/bin/python', officialCuda);
+    expect(wxOfficialArgs[wxOfficialArgs.indexOf('--extra-index-url') + 1]).toBe(PYTORCH_OFFICIAL_CUDA_INDEX);
+    expect(wxOfficialArgs).not.toContain('--index-url');
+    expect(wxOfficialArgs).toContain('unsafe-first-match');
 
     const macCpu = resolveWhisperXIndexes('cpu', 'mirror', 'darwin');
     expect(macCpu.torchIndex).toBeNull();

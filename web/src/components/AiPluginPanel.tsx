@@ -7,6 +7,7 @@ import { SpeechDevicePicker, useSpeechDevice } from './SpeechDevicePicker';
 import { CustomSelect } from './CustomSelect';
 import { aiError, defaultService, providers, ServicePicker } from './AiSettings';
 import { useConfirm } from './ConfirmDialog';
+import { subtitleDefaults } from './PluginSettings';
 
 const ENGINE_STORAGE_KEY = 'shelf.javshelf.subtitle.engine';
 const WX_MODEL_STORAGE_KEY = 'shelf.javshelf.subtitle.whisperx.model';
@@ -53,11 +54,14 @@ export function AiPluginPanel({ state, file, inputPaths, recognize, run, onQueue
   const [wxMirror, setWxMirror] = useState<WhisperXMirror>(() => (
     localStorage.getItem(WX_MIRROR_STORAGE_KEY) === 'official' ? 'official' : 'mirror'
   ));
-  const [language, setLanguage] = useState<SpeechOptions['language']>('ja');
+  const savedDefaults = subtitleDefaults();
+  const [language, setLanguage] = useState<SpeechOptions['language']>(() => savedDefaults.language);
   const [vad, setVad] = useState(true);
-  const [besideSource, setBesideSource] = useState(true);
+  const [besideSource, setBesideSource] = useState(() => savedDefaults.besideSource);
   const [outputDir, setOutputDir] = useState('');
-  const [output, setOutput] = useState<SubtitleOutput>(recognize ? 'original' : 'chinese');
+  const [output, setOutput] = useState<SubtitleOutput>(() => (
+    recognize ? savedDefaults.output : (savedDefaults.output === 'original' ? 'chinese' : savedDefaults.output)
+  ));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const selected = ai.models.find(m => m.id === model)!;

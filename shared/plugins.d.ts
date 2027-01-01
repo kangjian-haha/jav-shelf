@@ -231,6 +231,7 @@ export type PluginAction =
   | { type: 'installWhisperX'; variant: WhisperXVariant; mirror?: WhisperXMirror }
   | { type: 'downloadWhisperXModel'; model: string; mirror?: WhisperXMirror }
   | { type: 'removeWhisperXModel'; model: string }
+  | { type: 'openSpeechModelDir'; engine: SpeechEngine }
   | { type: 'saveTranslation'; movieId: string; translation: Translation }
   | { type: 'subtitles'; speech?: SpeechOptions; fileId?: string; inputPaths?: string[]; output: SubtitleOutput; service?: ServiceChoice; besideSource: boolean; outputDir?: string };
 
