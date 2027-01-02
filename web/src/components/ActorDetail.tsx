@@ -18,7 +18,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { api, formatBytes, mediaUrl } from '../api/client';
+import { api, formatBytes, mediaUrl, openExternalUrl } from '../api/client';
 import type { ActorDetailResponse, ActorGender, ActorRecord, MovieSummary } from '../types';
 import { ActorAvatarPickerModal } from './ActorAvatarPickerModal';
 import { ActorFavoriteButton } from './ActorFavoriteButton';
@@ -52,14 +52,6 @@ function calculateAge(birthday?: string | null): number | null {
     age--;
   }
   return age > 10 && age < 99 ? age : null;
-}
-
-function openExternalUrl(url: string) {
-  if (window.javShelfDesktop?.openExternal) {
-    void window.javShelfDesktop.openExternal(url);
-  } else {
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }
 }
 
 export function ActorDetail({
@@ -100,36 +92,57 @@ export function ActorDetail({
   const [is4kOnly, setIs4kOnly] = useState(false);
 
   const autoFetchedRef = useRef<string | null>(null);
+  const detailReqIdRef = useRef(0);
+  const moviesReqIdRef = useRef(0);
 
-  const loadDetailAndMovies = useCallback(async () => {
+  const loadDetail = useCallback(async () => {
+    const reqId = ++detailReqIdRef.current;
     setLoading(true);
     try {
-      const [d, m] = await Promise.all([
-        api.getActorDetail(actorId),
-        api.getMovies({
-          actorId,
-          sortBy,
-          favoriteOnly,
-          subtitleOnly,
-          ltxOnly,
-          uncensoredOnly,
-          is4kOnly,
-          page: 1,
-          pageSize: 200,
-        }),
-      ]);
+      const d = await api.getActorDetail(actorId);
+      if (reqId !== detailReqIdRef.current) return;
       setDetail(d);
-      setMovies(m.items);
     } catch (err) {
+      if (reqId !== detailReqIdRef.current) return;
       onNotify(err instanceof Error ? err.message : '加载演员详情失败');
     } finally {
-      setLoading(false);
+      if (reqId === detailReqIdRef.current) setLoading(false);
+    }
+  }, [actorId, onNotify]);
+
+  const loadMovies = useCallback(async () => {
+    const reqId = ++moviesReqIdRef.current;
+    try {
+      const m = await api.getMovies({
+        actorId,
+        sortBy,
+        favoriteOnly,
+        subtitleOnly,
+        ltxOnly,
+        uncensoredOnly,
+        is4kOnly,
+        page: 1,
+        pageSize: 200,
+      });
+      if (reqId !== moviesReqIdRef.current) return;
+      setMovies(m.items);
+    } catch (err) {
+      if (reqId !== moviesReqIdRef.current) return;
+      onNotify(err instanceof Error ? err.message : '加载演员作品失败');
     }
   }, [actorId, sortBy, favoriteOnly, subtitleOnly, ltxOnly, uncensoredOnly, is4kOnly, onNotify]);
 
+  const loadDetailAndMovies = useCallback(async () => {
+    await Promise.all([loadDetail(), loadMovies()]);
+  }, [loadDetail, loadMovies]);
+
   useEffect(() => {
-    void loadDetailAndMovies();
-  }, [loadDetailAndMovies, movieRefreshTick]);
+    void loadDetail();
+  }, [loadDetail, movieRefreshTick]);
+
+  useEffect(() => {
+    void loadMovies();
+  }, [loadMovies, movieRefreshTick]);
 
   const handleFetchProfile = useCallback(
     async (silent = false) => {

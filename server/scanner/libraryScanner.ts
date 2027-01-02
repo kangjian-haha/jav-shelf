@@ -42,7 +42,7 @@ export interface ScanProgress {
 }
 
 export class LibraryScanner {
-  private watchers = new Map<string, FSWatcher>();
+  private watchers = new Map<string, { watcher: FSWatcher; rootPath: string }>();
   private scanning = false;
   private progress: ScanProgress = {
     running: false,
@@ -391,7 +391,15 @@ export class LibraryScanner {
     const stack = [rootDir];
     while (stack.length) {
       const current = stack.pop()!;
-      const entries = await fs.promises.readdir(current, { withFileTypes: true });
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(current, { withFileTypes: true });
+      } catch (err) {
+        // Always propagate root directory failure so scanDrive aborts instead of pruning indexed files.
+        if (current === rootDir) throw err;
+        // Skip unreadable/permission-denied subdirectories instead of aborting the whole drive scan.
+        continue;
+      }
       const videos: string[] = [];
       for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
@@ -407,16 +415,23 @@ export class LibraryScanner {
       const batchSize = 32;
       for (let i = 0; i < videos.length; i += batchSize) {
         const batch = videos.slice(i, i + batchSize);
-        const stats = await Promise.all(batch.map((file) => fs.promises.stat(file)));
+        const settled = await Promise.allSettled(batch.map((file) => fs.promises.stat(file)));
         for (const [index, fullPath] of batch.entries()) {
-          yield { fullPath, stat: stats[index], local };
+          const outcome = settled[index];
+          if (outcome.status === 'fulfilled') {
+            yield { fullPath, stat: outcome.value, local };
+          }
         }
       }
     }
   }
 
   ensureWatcher(driveId: string, rootPath: string): void {
-    if (this.watchers.has(driveId)) return;
+    const existing = this.watchers.get(driveId);
+    if (existing) {
+      if (existing.rootPath === rootPath) return;
+      this.stopWatcher(driveId);
+    }
     if (!fs.existsSync(rootPath)) return;
 
     try {
@@ -440,22 +455,22 @@ export class LibraryScanner {
         }
       });
 
-      this.watchers.set(driveId, watcher);
+      this.watchers.set(driveId, { watcher, rootPath });
     } catch {
       // Ignore watcher errors on unsupported filesystems
     }
   }
 
   stopWatcher(driveId: string): void {
-    const watcher = this.watchers.get(driveId);
-    if (watcher) {
-      void watcher.close();
+    const entry = this.watchers.get(driveId);
+    if (entry) {
+      void entry.watcher.close();
       this.watchers.delete(driveId);
     }
   }
 
   async closeAllWatchers(): Promise<void> {
-    await Promise.all(Array.from(this.watchers.values()).map((w) => w.close()));
+    await Promise.all(Array.from(this.watchers.values()).map((entry) => entry.watcher.close()));
     this.watchers.clear();
   }
 }

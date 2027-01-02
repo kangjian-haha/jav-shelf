@@ -66,6 +66,8 @@ import { StudioDetail } from './components/StudioDetail';
 import { DashboardPanel } from './components/DashboardPanel';
 import { HomePanel } from './components/HomePanel';
 import { PluginCenterPanel, type PluginView } from './components/PluginCenterPanel';
+import { PageControls } from './components/PageControls';
+import { aiError } from './components/AiSettings';
 import type { FileAction, PluginState } from '../../shared/plugins';
 import type { UpdaterState } from '../../shared/updater';
 
@@ -160,8 +162,6 @@ export function App() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [driveId, setDriveId] = useState('');
-  const [selectedActor, setSelectedActor] = useState<{ id: string; name: string; avatarPath: string | null } | null>(null);
-  const actorId = selectedActor?.id ?? '';
   const [tagId, setTagId] = useState('');
   const [studio, setStudio] = useState('');
   const [series, setSeries] = useState('');
@@ -208,6 +208,7 @@ export function App() {
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const themeConfigRef = useRef<ThemeConfig>(themeConfig);
   themeConfigRef.current = themeConfig;
+  const moviesReqIdRef = useRef(0);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -435,12 +436,12 @@ export function App() {
   }, []);
 
   const loadMovies = useCallback(async (silent = false) => {
+    const reqId = ++moviesReqIdRef.current;
     if (!silent) setLoading(true);
     try {
       const res = await api.getMovies({
         search: debouncedSearch,
         driveId,
-        actorId,
         tagId,
         studio,
         series,
@@ -457,17 +458,18 @@ export function App() {
         page,
         pageSize: 48,
       });
+      if (reqId !== moviesReqIdRef.current) return;
       setMovies(res.items);
       setTotalMovies(res.total);
     } catch (err) {
+      if (reqId !== moviesReqIdRef.current) return;
       notify(err instanceof Error ? err.message : '加载影片失败');
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && reqId === moviesReqIdRef.current) setLoading(false);
     }
   }, [
     debouncedSearch,
     driveId,
-    actorId,
     tagId,
     studio,
     series,
@@ -569,7 +571,6 @@ export function App() {
   const clearFilters = () => {
     setSearch('');
     setDriveId('');
-    setSelectedActor(null);
     setTagId('');
     setStudio('');
     setSeries('');
@@ -586,12 +587,11 @@ export function App() {
   };
 
   const hasActiveFilters = Boolean(
-    search || driveId || actorId || tagId || studio || series || year || onlineOnly || favoriteOnly || subtitleOnly || ltxOnly || uncensoredOnly || is4kOnly || watched !== 'all' || scrapeStatus,
+    search || driveId || tagId || studio || series || year || onlineOnly || favoriteOnly || subtitleOnly || ltxOnly || uncensoredOnly || is4kOnly || watched !== 'all' || scrapeStatus,
   );
 
   const goHomeLibrary = useCallback(() => {
     setDriveId('');
-    setSelectedActor(null);
     setViewingActorId(null);
     setViewingStudioName(null);
     setActiveMovie(null);
@@ -655,125 +655,126 @@ export function App() {
             </button>
           </div>
 
-        <Reorder.Group
-          as="nav"
-          axis="y"
-          values={sidebarMenuOrder}
-          onReorder={handleReorderMenu}
-          style={{ display: 'flex', flexDirection: 'column', gap: 3 }}
-        >
-          {sidebarMenuOrder.map((menuId) => {
-            const pendingCount = (stats?.pendingScrape ?? 0) + (stats?.failedScrape ?? 0);
-            const itemMeta: Record<
-              ActiveTab,
-              {
-                label: string;
-                icon: React.ReactNode;
-                badge?: React.ReactNode;
-                active: boolean;
-                onSelect: () => void;
-              }
-            > = {
-              home: {
-                label: '首页',
-                icon: <Home size={17} />,
-                active: tab === 'home',
-                onSelect: () => {
-                  setViewingActorId(null);
-                  setViewingStudioName(null);
-                  setTab('home');
-                },
+        {(() => {
+          const pendingCount = (stats?.pendingScrape ?? 0) + (stats?.failedScrape ?? 0);
+          const itemMeta: Record<
+            ActiveTab,
+            {
+              label: string;
+              icon: React.ReactNode;
+              badge?: React.ReactNode;
+              active: boolean;
+              onSelect: () => void;
+            }
+          > = {
+            home: {
+              label: '首页',
+              icon: <Home size={17} />,
+              active: tab === 'home',
+              onSelect: () => {
+                setViewingActorId(null);
+                setViewingStudioName(null);
+                setTab('home');
               },
-              library: {
-                label: '全部影片',
-                icon: <Film size={17} />,
-                badge: stats?.totalMovies ?? 0,
-                active: tab === 'library' && !driveId && !selectedActor,
-                onSelect: () => {
-                  setDriveId('');
-                  setSelectedActor(null);
-                  setTab('library');
-                  setPage(1);
-                },
+            },
+            library: {
+              label: '全部影片',
+              icon: <Film size={17} />,
+              badge: stats?.totalMovies ?? 0,
+              active: tab === 'library' && !driveId,
+              onSelect: () => {
+                setDriveId('');
+                setTab('library');
+                setPage(1);
               },
-              actors: {
-                label: '演员墙',
-                icon: <Users size={17} />,
-                badge: stats?.totalActors ?? 0,
-                active: tab === 'actors',
-                onSelect: () => {
-                  setViewingActorId(null);
-                  setTab('actors');
-                },
+            },
+            actors: {
+              label: '演员墙',
+              icon: <Users size={17} />,
+              badge: stats?.totalActors ?? 0,
+              active: tab === 'actors',
+              onSelect: () => {
+                setViewingActorId(null);
+                setTab('actors');
               },
-              studios: {
-                label: '片商墙',
-                icon: <Building2 size={17} />,
-                badge: studios.length > 0 ? studios.length : undefined,
-                active: tab === 'studios',
-                onSelect: () => {
-                  setViewingStudioName(null);
-                  setTab('studios');
-                },
+            },
+            studios: {
+              label: '片商墙',
+              icon: <Building2 size={17} />,
+              badge: studios.length > 0 ? studios.length : undefined,
+              active: tab === 'studios',
+              onSelect: () => {
+                setViewingStudioName(null);
+                setTab('studios');
               },
-              taxonomy: {
-                label: '分类管理',
-                icon: <Layers size={17} />,
-                active: tab === 'taxonomy',
-                onSelect: () => setTab('taxonomy'),
+            },
+            taxonomy: {
+              label: '分类管理',
+              icon: <Layers size={17} />,
+              active: tab === 'taxonomy',
+              onSelect: () => setTab('taxonomy'),
+            },
+            drives: {
+              label: '硬盘管理',
+              icon: <HardDrive size={17} />,
+              badge: `${stats?.onlineDrivesCount ?? 0}/${stats?.drivesCount ?? 0}`,
+              active: tab === 'drives',
+              onSelect: () => {
+                setDrivesSubTab('drives');
+                setTab('drives');
               },
-              drives: {
-                label: '硬盘管理',
-                icon: <HardDrive size={17} />,
-                badge: `${stats?.onlineDrivesCount ?? 0}/${stats?.drivesCount ?? 0}`,
-                active: tab === 'drives',
-                onSelect: () => {
-                  setDrivesSubTab('drives');
-                  setTab('drives');
-                },
+            },
+            dashboard: {
+              label: '数据概览',
+              icon: <BarChart3 size={17} />,
+              active: tab === 'dashboard',
+              onSelect: () => setTab('dashboard'),
+            },
+            scraper: {
+              label: '刮削队列',
+              icon: <Sparkles size={17} />,
+              badge: pendingCount > 0 ? pendingCount : undefined,
+              active: tab === 'scraper',
+              onSelect: () => setTab('scraper'),
+            },
+            plugins: {
+              label: '插件中心',
+              icon: <Puzzle size={17} />,
+              badge: jobCount || undefined,
+              active: tab === 'plugins',
+              onSelect: () => {
+                setPluginView('list');
+                setTab('plugins');
               },
-              dashboard: {
-                label: '数据概览',
-                icon: <BarChart3 size={17} />,
-                active: tab === 'dashboard',
-                onSelect: () => setTab('dashboard'),
+            },
+            settings: {
+              label: '设置',
+              icon: <Settings size={17} />,
+              badge:
+                updateState?.status === 'downloaded'
+                  ? '可安装'
+                  : updateState?.status === 'available'
+                    ? '新版本'
+                    : undefined,
+              active: tab === 'settings',
+              onSelect: () => {
+                setSettingsSection(undefined);
+                setTab('settings');
               },
-              scraper: {
-                label: '刮削队列',
-                icon: <Sparkles size={17} />,
-                badge: pendingCount > 0 ? pendingCount : undefined,
-                active: tab === 'scraper',
-                onSelect: () => setTab('scraper'),
-              },
-              plugins: {
-                label: '插件中心',
-                icon: <Puzzle size={17} />,
-                badge: jobCount || undefined,
-                active: tab === 'plugins',
-                onSelect: () => {
-                  setPluginView('list');
-                  setTab('plugins');
-                },
-              },
-              settings: {
-                label: '设置',
-                icon: <Settings size={17} />,
-                badge:
-                  updateState?.status === 'downloaded'
-                    ? '可安装'
-                    : updateState?.status === 'available'
-                      ? '新版本'
-                      : undefined,
-                active: tab === 'settings',
-                onSelect: () => {
-                  setSettingsSection(undefined);
-                  setTab('settings');
-                },
-              },
-            };
+            },
+          };
 
-            const item = itemMeta[menuId];
-            const dragKey = `menu:${menuId}`;
+          return (
+            <Reorder.Group
+              as="nav"
+              axis="y"
+              values={sidebarMenuOrder}
+              onReorder={handleReorderMenu}
+              style={{ display: 'flex', flexDirection: 'column', gap: 3 }}
+            >
+              {sidebarMenuOrder.map((menuId) => {
+                const item = itemMeta[menuId];
+                const dragKey = `menu:${menuId}`;
 
             return (
               <Reorder.Item
@@ -822,6 +823,8 @@ export function App() {
             );
           })}
         </Reorder.Group>
+          );
+        })()}
 
         {/* Drives Quick Switcher */}
         <div className="nav-section-label" style={{ marginTop: 14 }}>
@@ -1210,22 +1213,6 @@ export function App() {
                 4K
               </button>
 
-              {selectedActor && (
-                <button
-                  type="button"
-                  className="chip active"
-                  onClick={() => {
-                    setSelectedActor(null);
-                    setPage(1);
-                  }}
-                  title="点击取消该演员筛选"
-                >
-                  <Users size={12} />
-                  演员：{selectedActor.name}
-                  <X size={12} />
-                </button>
-              )}
-
               {series && (
                 <button
                   type="button"
@@ -1334,52 +1321,9 @@ export function App() {
 
           {tab === 'library' && (
             <>
-              {selectedActor && (
-                <div className="actor-filter-banner">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-                    <div className="actor-filter-avatar">
-                      {mediaUrl(selectedActor.avatarPath) ? (
-                        <img
-                          src={mediaUrl(selectedActor.avatarPath)!}
-                          alt={selectedActor.name}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 20%' }}
-                        />
-                      ) : (
-                        <Users size={20} color="var(--accent-amber)" />
-                      )}
-                    </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>当前按演员筛选</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-                        <span>{selectedActor.name}</span>
-                        <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-secondary)' }}>
-                          共 {totalMovies} 部影片
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <button className="btn btn-secondary btn-sm" onClick={() => setTab('actors')}>
-                      <ArrowLeft size={14} />
-                      返回演员墙
-                    </button>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => {
-                        setSelectedActor(null);
-                        setPage(1);
-                      }}
-                    >
-                      <X size={14} />
-                      查看全部影片
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {viewMode === 'folder' ? (
                 <FolderBrowser
+                  key={driveId}
                   initialDriveId={driveId}
                   onOpenMovie={(m, rect) => openMovieWithRect(m, rect)}
                   onQuickPlay={(m) => void handleQuickPlay(m)}
@@ -1436,24 +1380,8 @@ export function App() {
                   </div>
 
                   {totalPages > 1 && (
-                    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 12, marginTop: 28 }}>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        disabled={page <= 1}
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      >
-                        上一页
-                      </button>
-                      <span className="mono" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                        {page} / {totalPages}
-                      </span>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        disabled={page >= totalPages}
-                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      >
-                        下一页
-                      </button>
+                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 28 }}>
+                      <PageControls page={page} total={totalMovies} pageSize={48} onChange={setPage} />
                     </div>
                   )}
                 </>
@@ -1487,6 +1415,7 @@ export function App() {
           {tab === 'studios' &&
             (viewingStudioName ? (
               <StudioDetail
+                key={viewingStudioName}
                 studioName={viewingStudioName}
                 initialViewMode={viewMode === 'folder' ? 'landscape' : viewMode}
                 onBack={() => setViewingStudioName(null)}
@@ -1661,8 +1590,7 @@ export function App() {
                 setPluginView({ pluginId: translatePluginId, inputPaths: [subtitlePath] });
                 setTab('plugins');
               } catch (err) {
-                const text = String(err).replace(/^Error: Error invoking remote method '[^']+': Error: /, '');
-                notify(text);
+                notify(aiError(err));
               }
             } : undefined}
             onOpenPlugin={(pluginId, file) => {

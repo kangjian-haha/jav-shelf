@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Archive, ChevronDown, Download, ExternalLink, FolderOpen, Package, RefreshCw, Trash2 } from 'lucide-react';
 import type { MediaTools, PluginAction, PluginState } from '../../../shared/plugins';
 import { formatBytes } from '../api/client';
+import { aiError } from './AiSettings';
+import { OperationProgress } from './OperationProgress';
 import { useConfirm } from './ConfirmDialog';
 import '../styles/plugins.css';
 
@@ -36,7 +38,7 @@ export function RuntimeSettings({ state, onNotify }: { state: PluginState; onNot
         onNotify(next.activeRuntime ? '已验证 FFmpeg 和 FFprobe' : '系统 PATH 中未找到完整的 FFmpeg 和 FFprobe');
       }
     } catch (err) {
-      setError(String(err).replace(/^Error: Error invoking remote method '[^']+': Error: /, ''));
+      setError(aiError(err));
     }
   }
 
@@ -86,14 +88,7 @@ export function RuntimeSettings({ state, onNotify }: { state: PluginState; onNot
         {users.length > 0 && <span>依赖此运行库的插件 · {users.join('、')}</span>}
       </div>
       {operation ? (
-        <div className="plugin-operation" role="status">
-          <div className="plugin-row">
-            <span>{operation.label} {operation.progress !== null && operation.progress + '%'}</span>
-            {operation.progress !== null && <button type="button" className="btn btn-ghost btn-sm"
-              onClick={() => void run({ type: 'cancelInstall' })}>{operation.moving ? '取消迁移' : '取消下载'}</button>}
-          </div>
-          <progress max={100} value={operation.progress ?? undefined} />
-        </div>
+        <OperationProgress operation={operation} onCancel={() => void run({ type: 'cancelInstall' })} />
       ) : (
         <div className="plugin-actions">
           {!runtime && !customPaths && (

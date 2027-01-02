@@ -21,6 +21,7 @@ import { getActiveVttCues, parseWebVtt, type ParsedVttCue } from '../utils/vttPa
 interface InlineVideoPlayerProps {
   movie: MovieSummary;
   activeFile: MovieFileRecord;
+  initialSubtitles?: SubtitleTrack[];
   absoluteStreamUrl: string;
   onCopyStreamUrl: () => void;
   onUpdated: (movie: MovieSummary, progressOnly?: boolean) => void;
@@ -111,6 +112,7 @@ function formatOffset(sec: number): string {
 export function InlineVideoPlayer({
   movie,
   activeFile,
+  initialSubtitles,
   absoluteStreamUrl,
   onCopyStreamUrl,
   onUpdated,
@@ -147,7 +149,7 @@ export function InlineVideoPlayer({
   const [showMorePanel, setShowMorePanel] = useState(false);
   const [subOffsetSec, setSubOffsetSec] = useState(0);
   const [parsedCues, setParsedCues] = useState<ParsedVttCue[]>([]);
-  const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const [activeCues, setActiveCues] = useState<ParsedVttCue[]>([]);
   const [isPlaying, setIsPlaying] = useState(false);
 
   // Fullscreen states:
@@ -196,30 +198,38 @@ export function InlineVideoPlayer({
 
   // Load external subtitles discovered alongside video file, respecting saved language preference
   useEffect(() => {
-    let alive = true;
+    const applyTracks = (tracks: SubtitleTrack[]) => {
+      setSubtitles(tracks);
+      if (tracks.length === 0) {
+        setActiveSubIndex(null);
+        return;
+      }
+      const savedLang = loadSubtitlePrefs().preferredLang;
+      if (savedLang === 'off') {
+        setActiveSubIndex(null);
+        return;
+      }
+      if (savedLang) {
+        const matchedIdx = tracks.findIndex((t) => t.lang === savedLang);
+        if (matchedIdx >= 0) {
+          setActiveSubIndex(matchedIdx);
+          return;
+        }
+      }
+      setActiveSubIndex(0);
+    };
+
     setSubOffsetSec(0);
+    if (initialSubtitles !== undefined) {
+      applyTracks(initialSubtitles);
+      return;
+    }
+
+    let alive = true;
     api
       .getFileSubtitles(activeFile.id)
       .then((res) => {
-        if (!alive) return;
-        setSubtitles(res.tracks);
-        if (res.tracks.length === 0) {
-          setActiveSubIndex(null);
-          return;
-        }
-        const savedLang = loadSubtitlePrefs().preferredLang;
-        if (savedLang === 'off') {
-          setActiveSubIndex(null);
-          return;
-        }
-        if (savedLang) {
-          const matchedIdx = res.tracks.findIndex((t) => t.lang === savedLang);
-          if (matchedIdx >= 0) {
-            setActiveSubIndex(matchedIdx);
-            return;
-          }
-        }
-        setActiveSubIndex(0);
+        if (alive) applyTracks(res.tracks);
       })
       .catch(() => {
         if (alive) {
@@ -230,7 +240,7 @@ export function InlineVideoPlayer({
     return () => {
       alive = false;
     };
-  }, [activeFile.id]);
+  }, [activeFile.id, initialSubtitles]);
 
   // Fetch and parse active VTT subtitle for custom overlay rendering
   useEffect(() => {
@@ -321,7 +331,27 @@ export function InlineVideoPlayer({
     return () => window.clearTimeout(t);
   }, [activeSubIndex, subtitles, streamUrl, isNativeVideoFullscreen, subOffsetSec]);
 
-  // High-frequency time sync while playing for crisp custom subtitle transitions (~100ms)
+  const syncActiveCues = useCallback(
+    (timeSec: number) => {
+      const next =
+        activeSubIndex === null || isNativeVideoFullscreen || parsedCues.length === 0
+          ? []
+          : getActiveVttCues(parsedCues, timeSec - subOffsetSec);
+      setActiveCues((prev) =>
+        prev.length === next.length && prev.every((cue, idx) => cue === next[idx]) ? prev : next,
+      );
+    },
+    [activeSubIndex, isNativeVideoFullscreen, parsedCues, subOffsetSec],
+  );
+
+  // Re-sync active cues immediately when subtitle track, offset, or fullscreen mode changes
+  useEffect(() => {
+    const t = videoRef.current?.currentTime;
+    syncActiveCues(typeof t === 'number' && Number.isFinite(t) ? t : 0);
+  }, [syncActiveCues]);
+
+  // High-frequency time sync while playing for crisp custom subtitle transitions (~100ms),
+  // bailing out without re-rendering when the visible cue list hasn't changed.
   useEffect(() => {
     if (!isPlaying || activeSubIndex === null || isNativeVideoFullscreen || parsedCues.length === 0) {
       return;
@@ -329,18 +359,11 @@ export function InlineVideoPlayer({
     const timer = window.setInterval(() => {
       const v = videoRef.current;
       if (v && Number.isFinite(v.currentTime)) {
-        setCurrentTimeSec(v.currentTime);
+        syncActiveCues(v.currentTime);
       }
     }, 100);
     return () => window.clearInterval(timer);
-  }, [isPlaying, activeSubIndex, isNativeVideoFullscreen, parsedCues.length]);
-
-  const activeCues = useMemo(() => {
-    if (activeSubIndex === null || isNativeVideoFullscreen || parsedCues.length === 0) {
-      return [];
-    }
-    return getActiveVttCues(parsedCues, currentTimeSec - subOffsetSec);
-  }, [activeSubIndex, isNativeVideoFullscreen, parsedCues, currentTimeSec, subOffsetSec]);
+  }, [isPlaying, activeSubIndex, isNativeVideoFullscreen, parsedCues.length, syncActiveCues]);
 
   // Sync playbackRate
   useEffect(() => {
@@ -476,13 +499,13 @@ export function InlineVideoPlayer({
       if (ratioX < 0.4) {
         const next = Math.max(0, video.currentTime - 10);
         video.currentTime = next;
-        setCurrentTimeSec(next);
+        syncActiveCues(next);
         showSeekHud('back', 10);
         e.preventDefault();
       } else if (ratioX > 0.6) {
         const next = Math.min(duration, video.currentTime + 10);
         video.currentTime = next;
-        setCurrentTimeSec(next);
+        syncActiveCues(next);
         showSeekHud('forward', 10);
         e.preventDefault();
       } else {
@@ -538,7 +561,7 @@ export function InlineVideoPlayer({
       restoredForFileRef.current = activeFile.id;
       if (!Number.isFinite(video.duration) || saved < video.duration - 10) {
         video.currentTime = saved;
-        setCurrentTimeSec(saved);
+        syncActiveCues(saved);
         onNotify(`已从上次位置 ${formatClock(saved)} 自动续播`);
       }
     }
@@ -547,7 +570,7 @@ export function InlineVideoPlayer({
   const handleRestartFromBeginning = () => {
     if (videoRef.current) {
       videoRef.current.currentTime = 0;
-      setCurrentTimeSec(0);
+      syncActiveCues(0);
       void videoRef.current.play().catch(() => {});
     }
     void api
@@ -684,9 +707,9 @@ export function InlineVideoPlayer({
             setIsPlaying(false);
             reportProgress(true);
           }}
-          onSeeked={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
+          onSeeked={(e) => syncActiveCues(e.currentTarget.currentTime)}
           onTimeUpdate={(e) => {
-            setCurrentTimeSec(e.currentTarget.currentTime);
+            syncActiveCues(e.currentTarget.currentTime);
             reportProgress(false);
           }}
           style={{

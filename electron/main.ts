@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { AiService } from './aiService';
 import { subtitleJob, type SpeechRuntimeInput } from './subtitles';
-import { WhisperXRuntime } from './whisperx';
+import { HF_MIRROR_ENDPOINT, WhisperXRuntime } from './whisperx';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, safeStorage } from 'electron';
 import type { InstallConfirmation } from './pluginRegistry';
 import { PluginCenter } from './pluginCenter';
@@ -150,6 +150,28 @@ function createWindow(targetUrl: string): void {
     mainWindow?.show();
   });
 
+  const allowedOrigin = new URL(targetUrl).origin;
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    try {
+      if (new URL(url).origin !== allowedOrigin) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return { action: 'deny' };
+  });
+
   mainWindow.loadURL(targetUrl).catch((err) => {
     console.error('Failed to load URL:', err);
   });
@@ -220,15 +242,17 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
   });
   const notify = () => {
     server.repo.desktopTools = plugins.tools ?? null;
-    if (mainWindow && new URL(mainWindow.webContents.getURL()).origin === new URL(uiUrl).origin) {
-      mainWindow.webContents.send('plugins:changed', snapshot());
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      const currentUrl = mainWindow.webContents.getURL();
+      if (currentUrl && new URL(currentUrl).origin === new URL(uiUrl).origin) {
+        mainWindow.webContents.send('plugins:changed', snapshot());
+      }
+    } catch {
+      // Window may still be loading or closing.
     }
   };
-  const downloadRequest = async (url: string, signal: AbortSignal) => {
-    const settings = server.repo.getSettings();
-    await network.setProxy(settings.proxyEnabled ? { proxyRules: settings.proxyUrl } : { mode: 'system' });
-    return network.fetch(url, { signal, credentials: 'omit' });
-  };
+  const downloadRequest = (url: string, signal: AbortSignal) => aiFetch(url, { signal });
   plugins = new PluginCenter(
     path.join(app.getPath('userData'), 'plugins'),
     notify,
@@ -276,9 +300,12 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
     requireDesktop(event);
     return plugins.storage.info();
   });
-  ipcMain.handle('plugins:move-storage', (event, directory: string | null) => {
+  ipcMain.handle('plugins:move-storage', async (event, directory: string | null) => {
     requireDesktop(event);
-    return plugins.moveStorage(directory);
+    const result = await plugins.moveStorage(directory);
+    await whisperx!.detect().catch(() => {});
+    notify();
+    return result;
   });
   ipcMain.handle('ai:list-models', (event, input: ProviderInput) => {
     requireDesktop(event);
@@ -432,10 +459,10 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
       case 'pickWhisperXPath': {
         plugins.authorizeAi('ai.subtitle');
         const choice = await dialog.showOpenDialog(mainWindow!, {
-          title: '选择 WhisperX 或 Python 可执行文件（whisperx.exe / python.exe）',
+          title: '选择 WhisperX 或 Python 可执行文件（whisperx / python）',
           properties: ['openFile'],
           filters: process.platform === 'win32'
-            ? [{ name: '可执行程序', extensions: ['exe', 'cmd'] }, { name: '所有文件', extensions: ['*'] }]
+            ? [{ name: '可执行程序', extensions: ['exe'] }, { name: '所有文件', extensions: ['*'] }]
             : [{ name: '所有文件', extensions: ['*'] }],
         });
         if (choice.canceled || !choice.filePaths[0]) return false;
@@ -475,11 +502,20 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
       case 'linkRuntime': {
         const zip = action.type === 'importRuntime';
         const configured = server.repo.getSettings().ffmpegPath;
+        const isWin = process.platform === 'win32';
         const choice = await dialog.showOpenDialog(mainWindow!, {
-          title: zip ? '选择插件中心指定的原版 ZIP' : '选择已有的 ffmpeg.exe（同目录需有 ffprobe.exe）',
+          title: zip
+            ? '选择插件中心指定的原版 ZIP'
+            : isWin
+              ? '选择已有的 ffmpeg.exe（同目录需有 ffprobe.exe）'
+              : '选择已有的 ffmpeg（同目录需有 ffprobe）',
           defaultPath: !zip && path.isAbsolute(configured) ? configured : undefined,
           properties: ['openFile'],
-          filters: [{ name: zip ? 'FFmpeg ZIP' : 'FFmpeg', extensions: [zip ? 'zip' : 'exe'] }],
+          filters: zip
+            ? [{ name: 'FFmpeg ZIP', extensions: ['zip'] }]
+            : isWin
+              ? [{ name: 'FFmpeg', extensions: ['exe'] }]
+              : [{ name: 'All Files', extensions: ['*'] }],
         });
         if (choice.canceled) return false;
         if (zip) await plugins.installRuntime(choice.filePaths[0]);
@@ -579,7 +615,7 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
             }
             const settings = server.repo.getSettings();
             const proxyUrl = settings.proxyEnabled ? settings.proxyUrl : '';
-            const hfEndpoint = action.speech.mirror === 'official' ? undefined : 'https://hf-mirror.com';
+            const hfEndpoint = action.speech.mirror === 'official' ? undefined : HF_MIRROR_ENDPOINT;
             speech = {
               engine: 'whisperx',
               model: action.speech.model,
@@ -611,8 +647,21 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
   });
 }
 
-function registerIpcHandlers(): void {
-  ipcMain.handle('jav-shelf:pick-folder', async () => {
+function registerIpcHandlers(uiUrl: string): void {
+  const allowedOrigin = new URL(uiUrl).origin;
+  const requireDesktop = (event: Electron.IpcMainInvokeEvent) => {
+    if (
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      event.senderFrame !== mainWindow.webContents.mainFrame ||
+      new URL(event.senderFrame.url).origin !== allowedOrigin
+    ) {
+      throw new Error('仅允许桌面主窗口调用此操作');
+    }
+  };
+
+  ipcMain.handle('jav-shelf:pick-folder', async (event) => {
+    requireDesktop(event);
     const result = await dialog.showOpenDialog({
       title: '选择文件夹',
       properties: ['openDirectory', 'createDirectory'],
@@ -620,7 +669,8 @@ function registerIpcHandlers(): void {
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
 
-  ipcMain.handle('jav-shelf:pick-executable', async () => {
+  ipcMain.handle('jav-shelf:pick-executable', async (event) => {
+    requireDesktop(event);
     const result = await dialog.showOpenDialog({
       title: '选择播放器可执行文件 (如 PotPlayerMini64.exe)',
       properties: ['openFile'],
@@ -632,7 +682,8 @@ function registerIpcHandlers(): void {
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
 
-  ipcMain.handle('jav-shelf:relaunch', async () => {
+  ipcMain.handle('jav-shelf:relaunch', async (event) => {
+    requireDesktop(event);
     isQuitting = true;
     await plugins.stop();
     if (serverInstance) {
@@ -645,7 +696,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'jav-shelf:set-titlebar-theme',
-    async (_event, payload: { color: string; symbolColor: string; backgroundColor?: string }) => {
+    async (event, payload: { color: string; symbolColor: string; backgroundColor?: string }) => {
+      requireDesktop(event);
       if (!mainWindow || mainWindow.isDestroyed()) return;
       if (process.platform === 'win32' && typeof mainWindow.setTitleBarOverlay === 'function') {
         mainWindow.setTitleBarOverlay({
@@ -660,7 +712,8 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle('jav-shelf:open-external', async (_event, targetUrl: string) => {
+  ipcMain.handle('jav-shelf:open-external', async (event, targetUrl: string) => {
+    requireDesktop(event);
     try {
       const parsed = new URL(targetUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -687,9 +740,9 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    registerIpcHandlers();
     const activePort = await startEmbeddedServer();
     const uiUrl = isDev ? process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173' : `http://127.0.0.1:${activePort}`;
+    registerIpcHandlers(uiUrl);
     await registerPlugins(serverInstance!, uiUrl);
     const updater = registerAppUpdater({
       uiUrl,
@@ -717,19 +770,29 @@ if (!gotLock) {
     setTimeout(() => {
       void updater.checkSilently();
     }, 6000);
+  }).catch((err) => {
+    dialog.showErrorBox('JAV Shelf 启动失败', err instanceof Error ? err.message : String(err));
+    app.quit();
   });
 
-  app.on('before-quit', async (event) => {
+  let shuttingDown = false;
+  app.on('before-quit', (event) => {
     isQuitting = true;
-    if (plugins?.busy) {
+    if (shuttingDown) return;
+    if (plugins?.busy || serverInstance) {
       event.preventDefault();
-      await plugins.stop();
-      app.quit();
-      return;
-    }
-    if (serverInstance) {
-      await serverInstance.stop().catch(() => {});
-      serverInstance = null;
+      shuttingDown = true;
+      void (async () => {
+        if (plugins?.busy) {
+          await plugins.stop().catch(() => {});
+        }
+        if (serverInstance) {
+          const srv = serverInstance;
+          serverInstance = null;
+          await srv.stop().catch(() => {});
+        }
+        app.quit();
+      })();
     }
   });
 }

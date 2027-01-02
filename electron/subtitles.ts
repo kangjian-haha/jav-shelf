@@ -3,7 +3,7 @@ import { constants, existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { MediaTools, SpeechEngine, SpeechOptions, SubtitleOutput } from '../shared/plugins';
+import type { MediaTools, SpeechOptions, SubtitleOutput } from '../shared/plugins';
 import type { JobRunner } from './videoQueue';
 import { deviceArgs, verifyBackend, type InferenceDevice } from './speechDevice';
 import { buildWhisperXArgs, inspectWhisperXModels, mapWhisperXStagePercent, nltkDataDir, normalizeWhisperXModel, parseWhisperXProgress } from './whisperx';
@@ -60,7 +60,7 @@ export function parseSrt(content: string): SrtCue[] {
   if (!text) throw new Error('没有识别到对白或字幕为空');
   return text.split(/\n[ \t]*\n+/).map((block, index) => {
     const [id, time, ...lines] = block.split('\n');
-    if (!/^\d+$/.test(id.trim()) || !SRT_TIME_RE.test(time.trim()) ||
+    if (!id || !time || !/^\d+$/.test(id.trim()) || !SRT_TIME_RE.test(time.trim()) ||
         !lines.join('').trim()) throw new Error('第 ' + (index + 1) + ' 条字幕格式不正确，请使用 UTF-8 SRT');
     return { id: id.trim(), time: time.trim(), text: lines.join('\n').trim() };
   });
@@ -351,42 +351,35 @@ export function subtitleJob(input: string, directory: string, output: SubtitleOu
     try {
       let cues: SrtCue[];
       if (speech) {
-        const engine: SpeechEngine = speech.engine ?? 'whisper.cpp';
         const started = Date.now();
         const audio = path.join(stage, 'speech.wav');
         report('提取音轨', null);
         await run(speech.tools.ffmpegPath, ['-nostdin', '-v', 'error', '-i', input, '-map', '0:a:0',
           ...(speech.preview ? ['-t', '180'] : []), '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', audio],
           { windowsHide: true, signal, ...(needsShell(speech.tools.ffmpegPath) ? { shell: true } : {}) });
-        if (engine === 'whisperx' && speech.engine === 'whisperx') {
+        let rawSrtPath: string;
+        let backendLabel: string | undefined;
+        if (speech.engine === 'whisperx') {
           report('启动 WhisperX', null);
           await runWhisperX(speech, stage, signal, report);
-          const wxSrtPath = path.join(stage, 'speech.srt');
-          if (!existsSync(wxSrtPath)) {
+          rawSrtPath = path.join(stage, 'speech.srt');
+          if (!existsSync(rawSrtPath)) {
             throw new Error('WhisperX 运行完成但未生成 speech.srt，请检查模型或日志输出');
           }
-          report('校准时间轴', 99);
-          const rawCues = parseSrt(await fs.readFile(wxSrtPath, 'utf8'));
-          const silences = await detectAudioSilences(speech.tools.ffmpegPath, audio, signal);
-          cues = refineSubtitleTimeline(rawCues, silences);
-          signal.throwIfAborted();
-          const normalizedSource = path.join(stage, 'whisperx-normalized.srt');
-          await fs.writeFile(normalizedSource, serializeSrt(cues), 'utf8');
-          await fs.copyFile(normalizedSource, source, constants.COPYFILE_EXCL);
-        } else if (speech.engine !== 'whisperx') {
+        } else {
           report('加载识别模型', null);
           const log = await runWhisperCpp(speech, stage, signal, report);
-          report('校准时间轴', 99, undefined, verifyBackend(speech.device, log));
-          const rawCues = parseSrt(await fs.readFile(path.join(stage, 'result.srt'), 'utf8'));
-          const silences = await detectAudioSilences(speech.tools.ffmpegPath, audio, signal);
-          cues = refineSubtitleTimeline(rawCues, silences);
-          signal.throwIfAborted();
-          const refinedSource = path.join(stage, 'refined.srt');
-          await fs.writeFile(refinedSource, serializeSrt(cues), 'utf8');
-          await fs.copyFile(refinedSource, source, constants.COPYFILE_EXCL);
-        } else {
-          throw new Error(`识别引擎「${engine}」配置无效`);
+          backendLabel = verifyBackend(speech.device, log);
+          rawSrtPath = path.join(stage, 'result.srt');
         }
+        report('校准时间轴', 99, undefined, backendLabel);
+        const rawCues = parseSrt(await fs.readFile(rawSrtPath, 'utf8'));
+        const silences = await detectAudioSilences(speech.tools.ffmpegPath, audio, signal);
+        cues = refineSubtitleTimeline(rawCues, silences);
+        signal.throwIfAborted();
+        const refinedSource = path.join(stage, 'refined.srt');
+        await fs.writeFile(refinedSource, serializeSrt(cues), 'utf8');
+        await fs.copyFile(refinedSource, source, constants.COPYFILE_EXCL);
         if (speech.preview && output === 'original') {
           const { stdout } = await run(speech.tools.ffprobePath, [
             '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', input,

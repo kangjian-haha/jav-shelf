@@ -98,10 +98,17 @@ export function parseWebVtt(vttText: string): ParsedVttCue[] {
  */
 export function getActiveVttCues(cues: ParsedVttCue[], timeSec: number): ParsedVttCue[] {
   if (cues.length === 0 || !Number.isFinite(timeSec)) return [];
+  // Binary search upper bound: first cue with start > timeSec
+  let lo = 0;
+  let hi = cues.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cues[mid].start <= timeSec) lo = mid + 1;
+    else hi = mid;
+  }
   const active: ParsedVttCue[] = [];
-  for (let i = 0; i < cues.length; i++) {
+  for (let i = 0; i < lo; i++) {
     const cue = cues[i];
-    if (cue.start > timeSec) break;
     if (cue.end >= timeSec) {
       active.push(cue);
     }

@@ -126,19 +126,14 @@ export function CustomSelect<T extends string = string>({
       return;
     }
 
-    const idx = filteredOptions.findIndex((o) => o.value === value);
+    const idx = options.findIndex((o) => o.value === value);
     setHighlightedIdx(idx >= 0 ? idx : 0);
 
     if (showSearch) {
       const t = window.setTimeout(() => searchInputRef.current?.focus(), 20);
       return () => window.clearTimeout(t);
     }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    setHighlightedIdx(0);
-  }, [query, open]);
+  }, [open, options, value, showSearch]);
 
   useEffect(() => {
     if (!open) return;
@@ -273,7 +268,10 @@ export function CustomSelect<T extends string = string>({
                       type="text"
                       className="cselect-search-input"
                       value={query}
-                      onChange={(e) => setQuery(e.target.value)}
+                      onChange={(e) => {
+                        setQuery(e.target.value);
+                        setHighlightedIdx(0);
+                      }}
                       placeholder={searchPlaceholder}
                     />
                     {query && (
@@ -282,6 +280,7 @@ export function CustomSelect<T extends string = string>({
                         className="cselect-search-clear"
                         onClick={() => {
                           setQuery('');
+                          setHighlightedIdx(0);
                           searchInputRef.current?.focus();
                         }}
                         aria-label="清空搜索"

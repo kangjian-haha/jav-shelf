@@ -101,13 +101,25 @@ export function registerStreamAndMediaRoutes(
       return reply.send(fs.createReadStream(absPath));
     }
 
-    const match = range.match(/bytes=(\d*)-(\d*)/);
-    if (!match) {
+    const match = range.match(/^bytes=(\d*)-(\d*)$/);
+    if (!match || (!match[1] && !match[2])) {
       return reply.code(416).header('Content-Range', `bytes */${fileSize}`).send();
     }
 
-    const start = match[1] ? Number.parseInt(match[1], 10) : 0;
-    const end = match[2] ? Math.min(Number.parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
+    let start: number;
+    let end: number;
+    if (!match[1] && match[2]) {
+      // RFC 9110 suffix-byte-range-spec: bytes=-N requests the last N bytes
+      const suffix = Number.parseInt(match[2], 10);
+      if (Number.isNaN(suffix) || suffix <= 0) {
+        return reply.code(416).header('Content-Range', `bytes */${fileSize}`).send();
+      }
+      start = Math.max(0, fileSize - suffix);
+      end = fileSize - 1;
+    } else {
+      start = Number.parseInt(match[1], 10);
+      end = match[2] ? Math.min(Number.parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
+    }
 
     if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= fileSize) {
       return reply.code(416).header('Content-Range', `bytes */${fileSize}`).send();
@@ -169,9 +181,18 @@ export function registerStreamAndMediaRoutes(
       args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
 
       const child = spawn(settings.ffmpegPath, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
+        // Ignore stderr so FFmpeg warnings can never fill the OS pipe buffer and deadlock playback.
+        stdio: ['ignore', 'pipe', 'ignore'],
       });
-      child.once('close', repo.trackMediaTool(settings.ffmpegPath, '兼容播放'));
+      const releaseTool = repo.trackMediaTool(settings.ffmpegPath, '兼容播放');
+      let released = false;
+      const cleanupTool = () => {
+        if (released) return;
+        released = true;
+        releaseTool();
+      };
+      child.once('close', cleanupTool);
+      child.once('error', cleanupTool);
 
       request.raw.on('close', () => {
         if (!child.killed) {
@@ -179,11 +200,16 @@ export function registerStreamAndMediaRoutes(
         }
       });
 
-      child.on('error', () => {
-        if (!reply.sent) {
-          reply.code(500).send({ error: '未检测到 FFmpeg，请在设置中配置 FFmpeg 路径，或直接使用手机本地播放器打开' });
-        }
+      const spawned = await new Promise<boolean>((resolve) => {
+        child.once('spawn', () => resolve(true));
+        child.once('error', () => resolve(false));
       });
+      if (!spawned) {
+        cleanupTool();
+        return reply
+          .code(500)
+          .send({ error: '未检测到 FFmpeg，请在设置中配置 FFmpeg 路径，或直接使用手机本地播放器打开' });
+      }
 
       reply.header('Content-Type', 'video/mp4');
       reply.header('Cache-Control', 'no-store');

@@ -26,15 +26,18 @@ function readPackage(catalog: typeof bundled): RuntimePackage {
   return pkg;
 }
 
+const FFMPEG_BIN = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+const FFPROBE_BIN = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
+
 function toolPaths(ffmpegPath: string): MediaTools {
-  return { ffmpegPath, ffprobePath: path.join(path.dirname(ffmpegPath), 'ffprobe.exe') };
+  return { ffmpegPath, ffprobePath: path.join(path.dirname(ffmpegPath), FFPROBE_BIN) };
 }
 
 function systemTools(): MediaTools | null {
   const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(dir => path.isAbsolute(dir));
   const find = (name: string) => dirs.map(dir => path.join(dir, name)).find(file => fs.existsSync(file));
-  const ffmpegPath = find('ffmpeg.exe');
-  const ffprobePath = find('ffprobe.exe');
+  const ffmpegPath = find(FFMPEG_BIN);
+  const ffprobePath = find(FFPROBE_BIN);
   return ffmpegPath && ffprobePath ? { ffmpegPath, ffprobePath } : null;
 }
 
@@ -42,14 +45,14 @@ function customTools(input: MediaTools): MediaTools {
   const ffmpeg = input.ffmpegPath.trim();
   const probe = input.ffprobePath.trim();
   return {
-    ffmpegPath: ffmpeg || path.join(path.dirname(probe), 'ffmpeg.exe'),
-    ffprobePath: probe || path.join(path.dirname(ffmpeg), 'ffprobe.exe'),
+    ffmpegPath: ffmpeg || path.join(path.dirname(probe), FFMPEG_BIN),
+    ffprobePath: probe || path.join(path.dirname(ffmpeg), FFPROBE_BIN),
   };
 }
 
 async function verifyTools(paths: MediaTools) {
   for (const [i, binary] of [paths.ffmpegPath, paths.ffprobePath].entries()) {
-    const name = i ? 'ffprobe.exe' : 'ffmpeg.exe';
+    const name = i ? FFPROBE_BIN : FFMPEG_BIN;
     if (!path.isAbsolute(binary) || path.basename(binary).toLowerCase() !== name) {
       throw new Error(`请填写 ${name} 的完整路径`);
     }
@@ -99,7 +102,7 @@ export class PluginCenter {
         const record: RuntimeInstallation = JSON.parse(await files.readFile(this.statePath, 'utf8'));
         if (typeof record.enabled !== 'boolean' || typeof record.managed !== 'boolean' ||
             typeof record.version !== 'string' || !path.isAbsolute(record.ffmpegPath) ||
-            path.basename(record.ffmpegPath).toLowerCase() !== 'ffmpeg.exe') {
+            path.basename(record.ffmpegPath).toLowerCase() !== FFMPEG_BIN) {
           throw new Error('ffmpeg.json 中的运行库记录无效');
         }
         this.runtime = record;
@@ -191,7 +194,7 @@ export class PluginCenter {
         if (!runtime?.managed) return;
         if (!runtime.digest) throw new Error('托管 FFmpeg 缺少安装记录，请在播放与媒体中检查运行库');
         const packageName = path.basename(this.packageDir(runtime.digest));
-        const ffmpegPath = path.join(target, packageName, 'bin', 'ffmpeg.exe');
+        const ffmpegPath = path.join(target, packageName, 'bin', FFMPEG_BIN);
         if (this.activeRuntime?.source === 'managed' && (!fs.existsSync(ffmpegPath) || !fs.existsSync(toolPaths(ffmpegPath).ffprobePath))) {
           throw new Error('托管的 FFmpeg 未完整迁移，请检查原目录');
         }

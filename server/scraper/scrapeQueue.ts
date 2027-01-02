@@ -10,6 +10,7 @@ import {
   fetchText,
   looksLikeAntiBotPage,
 } from './httpClient.js';
+import { assertSafeRemoteUrl, isCookieAllowedForUrl } from '../utils/urlSecurity.js';
 import { JavBusProvider } from './providers/javbus.js';
 import { JavDbProvider } from './providers/javdb.js';
 import { CustomJsonProvider } from './providers/customJson.js';
@@ -168,25 +169,6 @@ export class ScrapeQueue {
     return { ok: false, error: errorMsg, triedProviders };
   }
 
-  async searchJavDbCandidates(query: string) {
-    const trimmed = query.trim();
-    if (!trimmed) return { ok: false as const, error: '请输入搜索关键词或番号', items: [] };
-    const provider = this.providers.get('javdb');
-    if (!(provider instanceof JavDbProvider)) {
-      return { ok: false as const, error: 'JavDB 数据源未启用', items: [] };
-    }
-    try {
-      const items = await provider.searchCandidates(trimmed, this.buildContext());
-      return { ok: true as const, items };
-    } catch (err) {
-      return {
-        ok: false as const,
-        error: err instanceof Error ? err.message : String(err),
-        items: [],
-      };
-    }
-  }
-
   /**
    * Commit user-confirmed preview metadata to a movie (downloading artwork and syncing actor avatars).
    */
@@ -266,8 +248,11 @@ export class ScrapeQueue {
 
     try {
       if (providerId === 'javbus') {
-        const base = (override?.baseUrl?.trim() || settings.javbusBaseUrl || 'https://www.javbus.com').replace(/\/+$/, '');
-        const rawCookie = (override?.cookie ?? settings.javbusCookie ?? '').trim();
+        const savedBase = (settings.javbusBaseUrl || 'https://www.javbus.com').replace(/\/+$/, '');
+        const base = (override?.baseUrl?.trim() || savedBase).replace(/\/+$/, '');
+        await assertSafeRemoteUrl(`${base}/`, { skipDnsLookup: Boolean(proxyEnabled && proxyUrl?.trim()) });
+        const canReuseSavedCookie = override?.cookie !== undefined || isCookieAllowedForUrl(`${base}/`, [savedBase]);
+        const rawCookie = (override?.cookie ?? (canReuseSavedCookie ? settings.javbusCookie : '') ?? '').trim();
         const cookie = rawCookie
           ? /\bexistmag=/i.test(rawCookie)
             ? rawCookie
@@ -289,8 +274,11 @@ export class ScrapeQueue {
       }
 
       if (providerId === 'javdb') {
-        const base = (override?.baseUrl?.trim() || settings.javdbBaseUrl || 'https://javdb.com').replace(/\/+$/, '');
-        const rawCookie = (override?.cookie ?? settings.javdbCookie ?? '').trim();
+        const savedBase = (settings.javdbBaseUrl || 'https://javdb.com').replace(/\/+$/, '');
+        const base = (override?.baseUrl?.trim() || savedBase).replace(/\/+$/, '');
+        await assertSafeRemoteUrl(`${base}/`, { skipDnsLookup: Boolean(proxyEnabled && proxyUrl?.trim()) });
+        const canReuseSavedCookie = override?.cookie !== undefined || isCookieAllowedForUrl(`${base}/`, [savedBase]);
+        const rawCookie = (override?.cookie ?? (canReuseSavedCookie ? settings.javdbCookie : '') ?? '').trim();
         const cookieHeader = rawCookie
           ? [
               rawCookie,
@@ -368,6 +356,12 @@ export class ScrapeQueue {
         : source === 'javbus'
           ? normalizeSiteBase(settings.javbusBaseUrl, 'https://www.javbus.com')
           : undefined;
+    const cookieAllowedBases =
+      source === 'javdb'
+        ? [settings.javdbBaseUrl || 'https://javdb.com']
+        : source === 'javbus'
+          ? [settings.javbusBaseUrl || 'https://www.javbus.com']
+          : [];
     const cookie =
       source === 'javdb'
         ? settings.javdbCookie
@@ -385,6 +379,8 @@ export class ScrapeQueue {
       proxyUrl: settings.proxyUrl,
       headers: referer ? { Referer: referer } : undefined,
       cookie,
+      cookieAllowedBases,
+      blockPrivateNetwork: true,
       timeoutMs: 15000,
       minBytes: 100,
     });

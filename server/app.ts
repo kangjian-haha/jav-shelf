@@ -11,6 +11,7 @@ import { GfriendsAvatarService } from './scraper/gfriendsAvatar.js';
 import type { ScraperProvider } from './scraper/types.js';
 import { registerApiRoutes } from './routes/api.js';
 import { registerStreamAndMediaRoutes } from './routes/stream.js';
+import { isAllowedAppOrigin } from './utils/urlSecurity.js';
 import { initAppPaths, type AppPaths } from './utils/paths.js';
 import { upgradeLowResPosters } from './utils/artworkUpgrade.js';
 
@@ -46,7 +47,11 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
     portableDir: opts.portableDir,
   });
   const db = openDatabase(paths.dbPath);
-  upgradeLowResPosters(db, paths);
+  const versionRow = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
+  if (Number(versionRow?.user_version ?? 0) < 2) {
+    upgradeLowResPosters(db, paths);
+    db.exec('PRAGMA user_version = 2;');
+  }
   const repo = new LibraryRepository(db);
   const avatars = new GfriendsAvatarService(repo, paths);
   const scraper = new ScrapeQueue(repo, paths, opts.customProviders, avatars);
@@ -62,7 +67,30 @@ export function createAppServer(opts: CreateServerOptions = {}): ServerInstance 
   const host = opts.host ?? (settings.lanEnabled ? '0.0.0.0' : '127.0.0.1');
 
   const app = Fastify({ logger: false });
-  void app.register(cors, { origin: true });
+  void app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      cb(null, isAllowedAppOrigin(origin, activePort));
+    },
+  });
+
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = request.headers.origin;
+    if (!origin) return;
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return;
+    const isUserscriptRoute =
+      request.url.startsWith('/api/integration/check-codes') ||
+      request.url.startsWith('/api/integration/import-metadata');
+    const extraBases = isUserscriptRoute
+      ? (() => {
+          const current = repo.getSettings();
+          return [current.javdbBaseUrl || 'https://javdb.com', current.javbusBaseUrl || 'https://www.javbus.com'];
+        })()
+      : undefined;
+    if (!isAllowedAppOrigin(origin, activePort, extraBases)) {
+      return reply.code(403).send({ error: '不允许的跨站来源请求' });
+    }
+  });
 
   registerApiRoutes(app, repo, scanner, scraper, avatars, paths);
   registerStreamAndMediaRoutes(app, repo, paths, () => activePort);

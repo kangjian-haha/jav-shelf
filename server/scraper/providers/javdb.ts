@@ -441,29 +441,6 @@ export class JavDbProvider implements ScraperProvider {
   readonly id = 'javdb';
   readonly name = 'JavDB';
 
-  async searchCandidates(query: string, ctx: ScraperContext): Promise<JavDbSearchCandidate[]> {
-    const baseUrl = normalizeBaseUrl(ctx.javdbBaseUrl);
-    const cookieHeader = buildCookieHeader(ctx.javdbCookie);
-
-    const searchHeaders: Record<string, string> = {
-      Referer: `${baseUrl}/`,
-      Cookie: cookieHeader,
-    };
-
-    const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(query.trim())}&f=all`;
-    const searchRes = await fetchText(searchUrl, {
-      proxyEnabled: ctx.proxyEnabled,
-      proxyUrl: ctx.proxyUrl,
-      headers: searchHeaders,
-    });
-
-    const blockReason = detectJavDbBlockReason(searchRes.status, searchRes.body);
-    if (blockReason) throw new Error(blockReason);
-    if (searchRes.status !== 200) return [];
-
-    return parseJavDbSearchHtml(searchRes.body, baseUrl);
-  }
-
   async scrape(code: string, ctx: ScraperContext): Promise<ScrapedMetadata | null> {
     const baseUrl = normalizeBaseUrl(ctx.javdbBaseUrl);
     const trimmed = code.trim();

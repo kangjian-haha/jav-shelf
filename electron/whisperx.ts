@@ -292,6 +292,37 @@ export function dirSizeBytes(dir: string): number {
   return total;
 }
 
+export async function dirSizeBytesAsync(dir: string): Promise<number> {
+  let total = 0;
+  try {
+    const stack = [dir];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = await files.readdir(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(full);
+        } else if (entry.isFile()) {
+          try {
+            total += (await files.stat(full)).size;
+          } catch {
+            // File may be transient/renamed while downloading
+          }
+        }
+      }
+    }
+  } catch {
+    return 0;
+  }
+  return total;
+}
+
 export interface UvAssetSpec {
   archiveName: string;
   url: string;
@@ -444,6 +475,9 @@ async function verifyWhisperXExecutable(executablePath: string, viaPython: boole
   if (!path.isAbsolute(executablePath) || !fs.existsSync(executablePath)) {
     throw new Error(`找不到可执行文件：${executablePath}`);
   }
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(executablePath)) {
+    throw new Error('请直接选择 whisperx.exe 或 python.exe，不支持 .cmd / .bat 脚本');
+  }
   const args = viaPython ? ['-m', 'whisperx', '--help'] : ['--help'];
   const { stdout, stderr } = await run(executablePath, args, {
     windowsHide: true,
@@ -504,6 +538,7 @@ export class WhisperXRuntime {
   private readonly configPath: string;
   private customPath = '';
   private cached: Omit<WhisperXInfo, 'models'>;
+  private statsCache: { cacheDir: string; cachedBytes: number; models: WhisperXModelInfo[] } | null = null;
 
   constructor(
     userDataDir: string,
@@ -595,21 +630,33 @@ export class WhisperXRuntime {
     this.customPath = trimmed;
   }
 
+  invalidateStats(): void {
+    this.statsCache = null;
+  }
+
   info(): WhisperXInfo {
     const managedInstalled = fs.existsSync(this.getManagedWhisperXPath());
     const meta = managedInstalled ? this.readManagedMeta() : null;
     const cacheDir = this.getCacheDir();
+    if (!this.statsCache || this.statsCache.cacheDir !== cacheDir) {
+      this.statsCache = {
+        cacheDir,
+        cachedBytes: dirSizeBytes(this.getUvCacheDir()),
+        models: inspectWhisperXModels(cacheDir),
+      };
+    }
     return {
       ...this.cached,
       managed: managedInstalled,
       variant: this.cached.variant ?? meta?.variant,
       cacheDir,
-      cachedBytes: dirSizeBytes(this.getUvCacheDir()),
-      models: inspectWhisperXModels(cacheDir),
+      cachedBytes: this.statsCache.cachedBytes,
+      models: this.statsCache.models,
     };
   }
 
   async detect(): Promise<WhisperXInfo> {
+    this.invalidateStats();
     const cacheDir = this.getCacheDir();
     const managedExe = this.getManagedWhisperXPath();
     const managedInstalled = fs.existsSync(managedExe);
@@ -675,7 +722,7 @@ export class WhisperXRuntime {
       }
     }
 
-    const cliNames = process.platform === 'win32' ? ['whisperx.exe', 'whisperx.cmd'] : ['whisperx'];
+    const cliNames = process.platform === 'win32' ? ['whisperx.exe'] : ['whisperx'];
     const cli = findOnPath(cliNames);
     if (cli) {
       try {
@@ -801,13 +848,17 @@ export class WhisperXRuntime {
       watchDirs: string[];
       work: (onOutput: (chunk: string) => void) => Promise<void>;
     }) => {
-      const sampleDirs = () => opts.watchDirs.reduce((sum, d) => sum + dirSizeBytes(d), 0);
-      let prevBytes = sampleDirs();
+      const sampleDirs = async () => {
+        const sizes = await Promise.all(opts.watchDirs.map(d => dirSizeBytesAsync(d)));
+        return sizes.reduce((sum, n) => sum + n, 0);
+      };
+      let prevBytes = await sampleDirs();
       let prevTime = Date.now();
       let lastGrowthAt = prevTime;
       let speedBps = 0;
       let currentPct = opts.basePct;
       let lastEmitAt = 0;
+      let sampling = false;
 
       const emit = (stalled: boolean, downloadedBytes: number) => {
         progress(opts.label, currentPct, {
@@ -824,23 +875,28 @@ export class WhisperXRuntime {
       emit(false, prevBytes);
 
       const timer = setInterval(() => {
-        const now = Date.now();
-        const curBytes = sampleDirs();
-        const dtSec = Math.max(0.2, (now - prevTime) / 1000);
-        const delta = Math.max(0, curBytes - prevBytes);
-        speedBps = Math.round(delta / dtSec);
-        if (delta > 0) {
-          lastGrowthAt = now;
-        }
-        prevBytes = curBytes;
-        prevTime = now;
-        const ratio = Math.min(0.96, curBytes / opts.estimatedBytes);
-        currentPct = Math.max(
-          currentPct,
-          Math.min(opts.maxPct - 1, opts.basePct + Math.floor(ratio * (opts.maxPct - opts.basePct))),
-        );
-        const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
-        emit(stalled, curBytes);
+        if (sampling) return;
+        sampling = true;
+        void sampleDirs().then(curBytes => {
+          const now = Date.now();
+          const dtSec = Math.max(0.2, (now - prevTime) / 1000);
+          const delta = Math.max(0, curBytes - prevBytes);
+          speedBps = Math.round(delta / dtSec);
+          if (delta > 0) {
+            lastGrowthAt = now;
+          }
+          prevBytes = curBytes;
+          prevTime = now;
+          const ratio = Math.min(0.96, curBytes / opts.estimatedBytes);
+          currentPct = Math.max(
+            currentPct,
+            Math.min(opts.maxPct - 1, opts.basePct + Math.floor(ratio * (opts.maxPct - opts.basePct))),
+          );
+          const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
+          emit(stalled, curBytes);
+        }).finally(() => {
+          sampling = false;
+        });
       }, 1000);
 
       try {
@@ -1137,12 +1193,13 @@ export class WhisperXRuntime {
     ].join('\n');
     const extraRevision = spec.kind === 'align' ? WHISPERX_JA_ALIGN_SAFETENSORS_REVISION : '';
 
-    let prevBytes = dirSizeBytes(repoDir);
+    let prevBytes = await dirSizeBytesAsync(repoDir);
     let prevTime = Date.now();
     let lastGrowthAt = prevTime;
     let speedBps = 0;
     let currentPct = prevBytes > 0 ? Math.min(95, Math.max(2, Math.floor((prevBytes / spec.size) * 96))) : 2;
     let lastEmitAt = 0;
+    let sampling = false;
 
     const emit = (stalled: boolean, downloadedBytes: number) => {
       progress(label, currentPct, {
@@ -1160,20 +1217,25 @@ export class WhisperXRuntime {
     emit(false, prevBytes);
 
     const timer = setInterval(() => {
-      const now = Date.now();
-      const curBytes = dirSizeBytes(repoDir);
-      const dtSec = Math.max(0.2, (now - prevTime) / 1000);
-      const delta = Math.max(0, curBytes - prevBytes);
-      speedBps = Math.round(delta / dtSec);
-      if (delta > 0) {
-        lastGrowthAt = now;
-        lastStepDetail = `正在下载 ${spec.repoId}`;
-      }
-      prevBytes = curBytes;
-      prevTime = now;
-      currentPct = Math.max(currentPct, Math.min(98, 2 + Math.floor(Math.min(0.96, curBytes / spec.size) * 96)));
-      const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
-      emit(stalled, curBytes);
+      if (sampling) return;
+      sampling = true;
+      void dirSizeBytesAsync(repoDir).then(curBytes => {
+        const now = Date.now();
+        const dtSec = Math.max(0.2, (now - prevTime) / 1000);
+        const delta = Math.max(0, curBytes - prevBytes);
+        speedBps = Math.round(delta / dtSec);
+        if (delta > 0) {
+          lastGrowthAt = now;
+          lastStepDetail = `正在下载 ${spec.repoId}`;
+        }
+        prevBytes = curBytes;
+        prevTime = now;
+        currentPct = Math.max(currentPct, Math.min(98, 2 + Math.floor(Math.min(0.96, curBytes / spec.size) * 96)));
+        const stalled = speedBps === 0 && now - lastGrowthAt >= STALL_THRESHOLD_MS;
+        emit(stalled, curBytes);
+      }).finally(() => {
+        sampling = false;
+      });
     }, 1000);
 
     try {
@@ -1190,9 +1252,10 @@ export class WhisperXRuntime {
           }
         },
       );
+      this.invalidateStats();
       progress(`${spec.label} 下载完成`, 100, {
         detail: netContext,
-        downloadedBytes: dirSizeBytes(repoDir),
+        downloadedBytes: await dirSizeBytesAsync(repoDir),
         totalBytes: spec.size,
         logs: [...logs],
       });
@@ -1217,16 +1280,19 @@ export class WhisperXRuntime {
     const folder = hfRepoCacheFolderName(spec.repoId);
     await files.rm(path.join(cacheDir, folder), { recursive: true, force: true }).catch(() => {});
     await files.rm(path.join(cacheDir, 'hub', folder), { recursive: true, force: true }).catch(() => {});
+    this.invalidateStats();
     return this.info();
   }
 
   async clearCache(): Promise<WhisperXInfo> {
     await files.rm(this.getUvCacheDir(), { recursive: true, force: true });
+    this.invalidateStats();
     return this.info();
   }
 
   async uninstall(): Promise<WhisperXInfo> {
     await files.rm(this.getRuntimeDir(), { recursive: true, force: true });
+    this.invalidateStats();
     return this.detect();
   }
 

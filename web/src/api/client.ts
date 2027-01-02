@@ -73,6 +73,14 @@ export function formatDuration(sec: number | null | undefined): string {
   return `${h}h ${m}m`;
 }
 
+export function openExternalUrl(url: string): void {
+  if (window.javShelfDesktop?.openExternal) {
+    void window.javShelfDesktop.openExternal(url);
+  } else {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+
 export function isLocalDesktopClient(): boolean {
   if (typeof window === 'undefined') return false;
   if (window.javShelfDesktop?.isElectron) return true;
@@ -258,19 +266,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ code, provider }),
     }),
-
-  searchJavDb: (q: string) =>
-    request<{
-      ok: boolean;
-      error?: string;
-      items: {
-        uid: string;
-        title: string;
-        href: string;
-        coverUrl: string | null;
-        releaseDate: string | null;
-      }[];
-    }>(`/api/scraper/javdb/search?q=${encodeURIComponent(q)}`),
 
   addMovieTag: (id: string, name: string) =>
     request<{ tag: TagRecord; movie: MovieSummary }>(`/api/movies/${id}/tags`, {

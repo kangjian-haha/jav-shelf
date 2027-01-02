@@ -968,6 +968,7 @@ ${matchLines.join('\n')}
             series: meta.series,
             actors: meta.actors,
             actorGenders: meta.actorGenders,
+            actorUrls: meta.actorUrls,
             genres: meta.genres,
             coverUrl: meta.coverUrl,
             stillsUrls: meta.stillsUrls,

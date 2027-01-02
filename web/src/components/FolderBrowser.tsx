@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -29,21 +29,20 @@ export function FolderBrowser({
   const [subPath, setSubPath] = useState('');
   const [data, setData] = useState<FolderBrowseResponse | null>(null);
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    setDriveId(initialDriveId);
-    setSubPath('');
-  }, [initialDriveId]);
+  const reqIdRef = useRef(0);
 
   const load = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     try {
       const res = await api.browseFolders(driveId || undefined, subPath || undefined);
+      if (reqId !== reqIdRef.current) return;
       setData(res);
     } catch (err) {
+      if (reqId !== reqIdRef.current) return;
       onNotify(err instanceof Error ? err.message : '加载目录树失败');
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   }, [driveId, subPath, onNotify]);
 

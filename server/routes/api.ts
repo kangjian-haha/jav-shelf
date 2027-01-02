@@ -22,12 +22,19 @@ import {
   revealInFileExplorer,
 } from '../player/externalPlayer.js';
 import {
-  calculateDirectoryBytes,
-  copyDirectoryRecursive,
+  calculateDirectoryBytesAsync,
+  copyDirectoryRecursiveAsync,
+  pathsOverlap,
   sanitizeFilename,
+  saveImageDataUrl,
   writeBootstrapConfig,
   type AppPaths,
 } from '../utils/paths.js';
+import {
+  assertSafeRemoteUrl,
+  isBlockedPlayerExecutable,
+  isLoopbackIp,
+} from '../utils/urlSecurity.js';
 import { downloadBinaryFile, downloadImageWithFallback } from '../scraper/httpClient.js';
 import { getSiteLogo } from '../scraper/brandLogos.js';
 import { getStudioLogo } from '../scraper/studioLogos.js';
@@ -49,6 +56,17 @@ export function registerApiRoutes(
   avatars: GfriendsAvatarService,
   paths: AppPaths,
 ): void {
+  const requireLocalHost = (
+    request: { ip: string },
+    reply: { code: (status: number) => { send: (payload: unknown) => unknown } },
+  ): boolean => {
+    if (!isLoopbackIp(request.ip)) {
+      reply.code(403).send({ error: '此操作仅允许在宿主机桌面端执行' });
+      return false;
+    }
+    return true;
+  };
+
   // ---------- Health & Stats ----------
 
   app.get('/api/health', async () => ({ ok: true, name: 'JAV Shelf', version: '1.0.0' }));
@@ -80,6 +98,7 @@ export function registerApiRoutes(
       scanImmediately?: boolean;
     };
   }>('/api/drives', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
     const rawPath = request.body?.rootPath?.trim();
     if (!rawPath) {
       return reply.code(400).send({ error: '请填写有效的文件夹路径' });
@@ -120,6 +139,7 @@ export function registerApiRoutes(
     Params: { id: string };
     Body: { name?: string; autoWatch?: boolean; preferLocalNfo?: boolean };
   }>('/api/drives/:id', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
     const updated = repo.updateDrive(request.params.id, request.body ?? {});
     if (!updated) return reply.code(404).send({ error: '硬盘目录不存在' });
     if (updated.autoWatch && updated.isOnline) {
@@ -131,6 +151,7 @@ export function registerApiRoutes(
   });
 
   app.delete<{ Params: { id: string } }>('/api/drives/:id', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
     scanner.stopWatcher(request.params.id);
     const ok = repo.deleteDrive(request.params.id);
     if (!ok) return reply.code(404).send({ error: '硬盘目录不存在' });
@@ -140,6 +161,7 @@ export function registerApiRoutes(
   app.post<{ Params: { id: string }; Body: { newRootPath?: string } }>(
     '/api/drives/:id/relocate/preview',
     async (request, reply) => {
+      if (!requireLocalHost(request, reply)) return;
       const drive = repo.getDrive(request.params.id);
       if (!drive) return reply.code(404).send({ error: '硬盘目录不存在' });
 
@@ -163,14 +185,24 @@ export function registerApiRoutes(
       let matchedFiles = 0;
       const sampleMissing: string[] = [];
 
-      for (const f of files) {
-        movieIds.add(f.movieId);
-        const abs = path.join(newRootPath, f.relativePath);
-        if (fs.existsSync(abs)) {
-          matchedFiles++;
-        } else if (sampleMissing.length < 5) {
-          sampleMissing.push(f.relativePath);
-        }
+      for (let i = 0; i < files.length; i += 32) {
+        const batch = files.slice(i, i + 32);
+        const checks = await Promise.all(
+          batch.map((f) =>
+            fs.promises
+              .access(path.join(newRootPath, f.relativePath))
+              .then(() => true)
+              .catch(() => false),
+          ),
+        );
+        batch.forEach((f, idx) => {
+          movieIds.add(f.movieId);
+          if (checks[idx]) {
+            matchedFiles++;
+          } else if (sampleMissing.length < 5) {
+            sampleMissing.push(f.relativePath);
+          }
+        });
       }
 
       const volumeInfo = await inspectPathVolume(newRootPath);
@@ -197,6 +229,7 @@ export function registerApiRoutes(
     Params: { id: string };
     Body: { newRootPath?: string; newName?: string; scanAfter?: boolean };
   }>('/api/drives/:id/relocate', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
     const drive = repo.getDrive(request.params.id);
     if (!drive) return reply.code(404).send({ error: '硬盘目录不存在' });
 
@@ -239,10 +272,17 @@ export function registerApiRoutes(
 
     const files = repo.getDriveRelativeFilePaths(updated.id);
     let matchedFiles = 0;
-    for (const f of files) {
-      if (fs.existsSync(path.join(newRootPath, f.relativePath))) {
-        matchedFiles++;
-      }
+    for (let i = 0; i < files.length; i += 32) {
+      const batch = files.slice(i, i + 32);
+      const checks = await Promise.all(
+        batch.map((f) =>
+          fs.promises
+            .access(path.join(newRootPath, f.relativePath))
+            .then(() => true)
+            .catch(() => false),
+        ),
+      );
+      for (const ok of checks) if (ok) matchedFiles++;
     }
 
     if (request.body?.scanAfter) {
@@ -450,20 +490,17 @@ export function registerApiRoutes(
 
       const dataUrl = request.body?.dataUrl?.trim();
       if (dataUrl) {
-        const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
-        if (!match) {
-          return reply.code(400).send({ error: '不支持的图片格式，请上传 JPG / PNG / WebP' });
-        }
-        const rawExt = match[1].toLowerCase();
-        const ext = rawExt === 'jpeg' ? '.jpg' : `.${rawExt}`;
-        const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-        if (buf.length < 64 || buf.length > 10 * 1024 * 1024) {
-          return reply.code(400).send({ error: '图片体积无效（上限 10MB）' });
-        }
-        fs.mkdirSync(paths.fanartDir, { recursive: true });
         const hash = crypto.createHash('md5').update(seriesName).digest('hex').slice(0, 10);
-        const fileName = `series-${hash}-${Date.now()}${ext}`;
-        fs.writeFileSync(path.join(paths.fanartDir, fileName), buf);
+        let fileName: string | null;
+        try {
+          fileName = saveImageDataUrl(dataUrl, paths.fanartDir, `series-${hash}-${Date.now()}`, {
+            minBytes: 64,
+            maxBytes: 10 * 1024 * 1024,
+            strict: true,
+          });
+        } catch (err) {
+          return reply.code(400).send({ error: err instanceof Error ? err.message : '图片无效' });
+        }
         const relPath = `fanart/${fileName}`;
         repo.setSeriesCover(seriesName, relPath);
         return { ok: true, coverPath: relPath };
@@ -508,7 +545,14 @@ export function registerApiRoutes(
       actors?: string[];
     };
   }>('/api/movies/:id', async (request, reply) => {
-    const updated = repo.updateMovieMetadata(request.params.id, request.body ?? {});
+    const body = request.body;
+    if (body && typeof body !== 'object') {
+      return reply.code(400).send({ error: '请求参数格式无效' });
+    }
+    if (body?.actors !== undefined && (!Array.isArray(body.actors) || !body.actors.every((a) => typeof a === 'string'))) {
+      return reply.code(400).send({ error: 'actors 必须为字符串数组' });
+    }
+    const updated = repo.updateMovieMetadata(request.params.id, body ?? {});
     if (!updated) return reply.code(404).send({ error: '影片不存在' });
     return updated;
   });
@@ -540,37 +584,34 @@ export function registerApiRoutes(
       let destPath = '';
 
       if (dataUrl) {
-        const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
-        if (!match) {
-          return reply.code(400).send({ error: '仅支持 JPG / PNG / WebP / GIF 格式图片' });
+        try {
+          fileName = saveImageDataUrl(dataUrl, targetDir, `${sanitizeFilename(movie.id)}-${stamp}`, {
+            minBytes: 128,
+            maxBytes: 10 * 1024 * 1024,
+            strict: true,
+          })!;
+        } catch (err) {
+          return reply.code(400).send({ error: err instanceof Error ? err.message : '图片无效' });
         }
-        const rawExt = match[1].toLowerCase();
-        ext = rawExt === 'jpeg' ? '.jpg' : `.${rawExt}`;
-        const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-        if (buf.length < 128) return reply.code(400).send({ error: '图片内容过小或损坏' });
-        if (buf.length > 10 * 1024 * 1024) return reply.code(400).send({ error: '图片不能超过 10 MB' });
-        fileName = `${sanitizeFilename(movie.id)}-${stamp}${ext}`;
-        destPath = path.join(targetDir, fileName);
-        fs.writeFileSync(destPath, buf);
       } else if (imageUrl) {
         let parsed: URL;
+        const settings = repo.getSettings();
         try {
-          parsed = new URL(imageUrl);
-        } catch {
-          return reply.code(400).send({ error: '图片链接格式无效' });
-        }
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          return reply.code(400).send({ error: '仅支持 http / https 图片链接' });
+          parsed = await assertSafeRemoteUrl(imageUrl, {
+            skipDnsLookup: Boolean(settings.proxyEnabled && settings.proxyUrl?.trim()),
+          });
+        } catch (err) {
+          return reply.code(400).send({ error: err instanceof Error ? err.message : '图片链接格式无效' });
         }
         const extMatch = parsed.pathname.match(/\.(jpg|jpeg|png|webp|gif)$/i);
         ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.jpg';
         fileName = `${sanitizeFilename(movie.id)}-${stamp}${ext}`;
         destPath = path.join(targetDir, fileName);
-        const settings = repo.getSettings();
         const ok = await downloadBinaryFile(imageUrl, destPath, {
           proxyEnabled: settings.proxyEnabled,
           proxyUrl: settings.proxyUrl,
           timeoutMs: 25000,
+          blockPrivateNetwork: true,
         });
         if (!ok) {
           return reply.code(400).send({ error: '下载封面图片失败，请检查代理或图片地址' });
@@ -620,6 +661,7 @@ export function registerApiRoutes(
         const updated = repo.recordPlay(movie.id);
         return { launched: true, movie: updated };
       }
+      if (!requireLocalHost(request, reply)) return;
 
       const targetFile = request.body?.fileId
         ? movie.files.find((f) => f.id === request.body.fileId)
@@ -645,6 +687,7 @@ export function registerApiRoutes(
   app.post<{ Params: { id: string }; Body: { fileId?: string } }>(
     '/api/movies/:id/reveal',
     async (request, reply) => {
+      if (!requireLocalHost(request, reply)) return;
       const movie = repo.getMovie(request.params.id);
       if (!movie) return reply.code(404).send({ error: '影片不存在' });
       const targetFile = request.body?.fileId
@@ -751,46 +794,14 @@ export function registerApiRoutes(
     const actor = repo.getActor(request.params.id);
     if (!actor) return reply.code(404).send({ error: '演员不存在' });
 
-    const { items: movies } = repo.queryMovies({
-      actorId: actor.id,
-      sortBy: 'release_desc',
-      page: 1,
-      pageSize: 200,
-    });
-
+    const stats = repo.getActorDetailStats(actor.id);
     const settings = repo.getSettings();
     const javbusBase = (settings.javbusBaseUrl?.trim() || 'https://www.javbus.com').replace(/\/+$/, '');
     const javdbBase = (settings.javdbBaseUrl?.trim() || 'https://javdb.com').replace(/\/+$/, '');
 
-    const studioCounts = new Map<string, number>();
-    let totalSizeBytes = 0;
-    let watchedCount = 0;
-    let favoriteCount = 0;
-    let onlineCount = 0;
-
-    for (const m of movies) {
-      totalSizeBytes += m.totalSizeBytes;
-      if (m.isWatched) watchedCount++;
-      if (m.isFavorite) favoriteCount++;
-      if (m.driveOnline) onlineCount++;
-      if (m.studio) studioCounts.set(m.studio, (studioCounts.get(m.studio) ?? 0) + 1);
-    }
-
-    const topStudios = Array.from(studioCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([name, count]) => ({ name, count }));
-
     return {
       actor,
-      stats: {
-        totalMovies: movies.length,
-        onlineMovies: onlineCount,
-        watchedMovies: watchedCount,
-        favoriteMovies: favoriteCount,
-        totalSizeBytes,
-        topStudios,
-      },
+      stats,
       externalLinks: {
         javbusUrl: resolveActorHomepageUrl(
           actor.javbusUrl,
@@ -1010,6 +1021,7 @@ export function registerApiRoutes(
   app.post<{
     Body: { provider: string; baseUrl?: string; cookie?: string; proxyEnabled?: boolean; proxyUrl?: string };
   }>('/api/scraper/test-provider', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
     const provider = request.body?.provider;
     if (!provider) return reply.code(400).send({ error: '请指定数据源' });
     return scraper.testProvider(provider, {
@@ -1026,15 +1038,6 @@ export function registerApiRoutes(
       const code = request.body?.code?.trim();
       if (!code) return reply.code(400).send({ error: '请输入要爬取的番号或 JavDB 链接' });
       return scraper.previewScrape(code, request.body?.provider);
-    },
-  );
-
-  app.get<{ Querystring: { q?: string } }>(
-    '/api/scraper/javdb/search',
-    async (request, reply) => {
-      const q = request.query.q?.trim();
-      if (!q) return reply.code(400).send({ error: '请输入搜索关键词或番号' });
-      return scraper.searchJavDbCandidates(q);
     },
   );
 
@@ -1095,39 +1098,42 @@ export function registerApiRoutes(
 
   // ---------- Settings & Player Detection ----------
 
-  app.get('/api/settings', async () => ({ ...repo.getSettings(), desktopMedia: repo.desktopTools !== undefined }));
+  app.get('/api/settings', async (request) => {
+    const settings = repo.getSettings();
+    const redacted = isLoopbackIp(request.ip)
+      ? settings
+      : { ...settings, javbusCookie: '', javdbCookie: '', proxyUrl: '' };
+    return { ...redacted, desktopMedia: repo.desktopTools !== undefined };
+  });
 
   app.patch<{ Body: Partial<AppSettings> }>('/api/settings', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
     const patch = request.body ?? {};
     if (repo.desktopTools !== undefined && (patch.ffmpegPath !== undefined || patch.ffprobePath !== undefined)) {
       return reply.code(403).send({ error: '请在桌面客户端的「播放与媒体」中配置运行库' });
     }
+    if (
+      (typeof patch.potplayerPath === 'string' && isBlockedPlayerExecutable(patch.potplayerPath)) ||
+      (typeof patch.customPlayerPath === 'string' && isBlockedPlayerExecutable(patch.customPlayerPath))
+    ) {
+      return reply.code(400).send({ error: '不允许将系统脚本或命令行解释器设为外部播放器' });
+    }
     return { ...repo.updateSettings(patch), desktopMedia: repo.desktopTools !== undefined };
   });
 
-  app.get('/api/player/detect', async () => detectLocalPlayers());
+  app.get('/api/player/detect', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
+    return detectLocalPlayers();
+  });
 
   // ---------- Browser Userscript Integration ----------
 
-  const saveImageDataUrl = (
+  const saveClippedImage = (
     dataUrl: string | null | undefined,
     targetDir: string,
     baseName: string,
     maxBytes = 12 * 1024 * 1024,
-  ): string | null => {
-    const raw = dataUrl?.trim();
-    if (!raw) return null;
-    const match = raw.match(/^data:image\/(jpeg|jpg|png|webp|gif|avif);base64,([A-Za-z0-9+/=\s]+)$/i);
-    if (!match) return null;
-    const rawExt = match[1].toLowerCase();
-    const ext = rawExt === 'jpeg' ? '.jpg' : `.${rawExt}`;
-    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-    if (buf.length < 64 || buf.length > maxBytes) return null;
-    fs.mkdirSync(targetDir, { recursive: true });
-    const fileName = `${baseName}${ext}`;
-    fs.writeFileSync(path.join(targetDir, fileName), buf);
-    return fileName;
-  };
+  ): string | null => saveImageDataUrl(dataUrl, targetDir, baseName, { maxBytes, allowAvif: true });
 
   const cleanText = (val: unknown): string | undefined => {
     if (typeof val !== 'string') return undefined;
@@ -1377,7 +1383,13 @@ export function registerApiRoutes(
             : body.source?.includes('javbus')
               ? settings.javbusCookie
               : undefined;
-        let coverFile = saveImageDataUrl(meta.coverDataUrl, paths.fanartDir, `${safeId}-${stamp}`);
+        const cookieAllowedBases =
+          body.source?.includes('javdb')
+            ? [settings.javdbBaseUrl || 'https://javdb.com']
+            : body.source?.includes('javbus')
+              ? [settings.javbusBaseUrl || 'https://www.javbus.com']
+              : [];
+        let coverFile = saveClippedImage(meta.coverDataUrl, paths.fanartDir, `${safeId}-${stamp}`);
         if (!coverFile && meta.coverUrl && /^https?:\/\//i.test(meta.coverUrl.trim())) {
           const urlStr = meta.coverUrl.trim();
           const baseName = `${safeId}-${stamp}`;
@@ -1388,6 +1400,8 @@ export function registerApiRoutes(
             timeoutMs: 20000,
             headers: referer ? { Referer: referer } : undefined,
             cookie: sourceCookie,
+            cookieAllowedBases,
+            blockPrivateNetwork: true,
           });
           if (res.ok) coverFile = `${baseName}${res.ext}`;
         }
@@ -1400,7 +1414,7 @@ export function registerApiRoutes(
         }
 
         // Optional explicit portrait poster override
-        const posterFile = saveImageDataUrl(meta.posterDataUrl, paths.postersDir, `${safeId}-${stamp}`);
+        const posterFile = saveClippedImage(meta.posterDataUrl, paths.postersDir, `${safeId}-${stamp}`);
         if (posterFile) {
           patch.posterPath = `posters/${posterFile}`;
         }
@@ -1410,7 +1424,7 @@ export function registerApiRoutes(
         if (Array.isArray(meta.stillsDataUrls) && meta.stillsDataUrls.length > 0) {
           const maxStills = Math.min(meta.stillsDataUrls.length, 12);
           for (let i = 0; i < maxStills; i++) {
-            const file = saveImageDataUrl(
+            const file = saveClippedImage(
               meta.stillsDataUrls[i],
               paths.extrafanartDir,
               `${safeId}-${stamp}-${i + 1}`,
@@ -1435,6 +1449,8 @@ export function registerApiRoutes(
                 timeoutMs: 15000,
                 headers: referer ? { Referer: referer } : undefined,
                 cookie: sourceCookie,
+                cookieAllowedBases,
+                blockPrivateNetwork: true,
               },
             );
             if (res.ok) savedStills.push(`extrafanart/${baseName}${res.ext}`);
@@ -1496,8 +1512,11 @@ export function registerApiRoutes(
   // ---------- Storage / Custom Data Directory ----------
 
   app.get('/api/storage/info', async () => {
-    const dbSizeBytes = fs.existsSync(paths.dbPath) ? fs.statSync(paths.dbPath).size : 0;
-    const mediaSizeBytes = calculateDirectoryBytes(paths.mediaDir);
+    const [dbStat, mediaSizeBytes] = await Promise.all([
+      fs.promises.stat(paths.dbPath).catch(() => null),
+      calculateDirectoryBytesAsync(paths.mediaDir),
+    ]);
+    const dbSizeBytes = dbStat?.size ?? 0;
     return {
       dataDir: paths.dataDir,
       defaultDataDir: paths.defaultDataDir,
@@ -1510,7 +1529,8 @@ export function registerApiRoutes(
     };
   });
 
-  app.post('/api/storage/open', async (_request, reply) => {
+  app.post('/api/storage/open', async (request, reply) => {
+    if (!requireLocalHost(request, reply)) return;
     const res = openDirectoryInExplorer(paths.dataDir);
     if (!res.ok) return reply.code(409).send({ error: res.error || '无法打开数据目录' });
     return { ok: true };
@@ -1519,6 +1539,7 @@ export function registerApiRoutes(
   app.post<{ Body: { targetDir?: string; migrateExisting?: boolean; resetToDefault?: boolean } }>(
     '/api/storage/change',
     async (request, reply) => {
+      if (!requireLocalHost(request, reply)) return;
       const resetToDefault = Boolean(request.body?.resetToDefault);
       const rawTarget = resetToDefault ? paths.defaultDataDir : request.body?.targetDir?.trim();
       if (!rawTarget) {
@@ -1527,6 +1548,13 @@ export function registerApiRoutes(
 
       const resolvedTarget = path.resolve(rawTarget);
       const resolvedCurrent = path.resolve(paths.dataDir);
+      const shouldMigrate = request.body?.migrateExisting !== false;
+
+      if (shouldMigrate && resolvedTarget !== resolvedCurrent && pathsOverlap(resolvedCurrent, resolvedTarget)) {
+        return reply.code(400).send({
+          error: '目标目录不能与当前数据目录互相包含，请选择独立目录',
+        });
+      }
 
       // Verify target directory can be created and written to
       try {
@@ -1541,17 +1569,14 @@ export function registerApiRoutes(
       }
 
       let migrated = false;
-      const shouldMigrate = request.body?.migrateExisting !== false;
 
       if (shouldMigrate && resolvedTarget !== resolvedCurrent) {
         try {
-          // Flush SQLite WAL into main database file before copying
-          repo.checkpoint();
           if (fs.existsSync(paths.dbPath)) {
-            fs.copyFileSync(paths.dbPath, path.join(resolvedTarget, 'jav-shelf.sqlite'));
+            repo.exportSnapshotTo(path.join(resolvedTarget, 'jav-shelf.sqlite'));
           }
           if (fs.existsSync(paths.mediaDir)) {
-            copyDirectoryRecursive(paths.mediaDir, path.join(resolvedTarget, 'media'));
+            await copyDirectoryRecursiveAsync(paths.mediaDir, path.join(resolvedTarget, 'media'));
           }
           migrated = true;
         } catch (err) {

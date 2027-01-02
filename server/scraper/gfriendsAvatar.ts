@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ActorRecord, LibraryRepository } from '../db/repository.js';
 import type { AppPaths } from '../utils/paths.js';
-import { sanitizeFilename } from '../utils/paths.js';
+import { sanitizeFilename, saveImageDataUrl } from '../utils/paths.js';
 import { fetchJavBusActorAvatar, fetchWikipediaActorAvatar } from './actorProfileScraper.js';
 import { downloadBinaryFile, fetchText } from './httpClient.js';
 
@@ -384,6 +384,7 @@ export class GfriendsAvatarService {
       proxyUrl: settings.proxyUrl,
       timeoutMs: 25000,
       headers: effectiveReferer ? { Referer: effectiveReferer } : undefined,
+      blockPrivateNetwork: true,
     });
 
     if (!ok) {
@@ -400,25 +401,12 @@ export class GfriendsAvatarService {
     const actor = this.repo.getActor(actorId);
     if (!actor) return null;
 
-    const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
-    if (!match) {
-      throw new Error('仅支持 JPG / PNG / WebP / GIF 格式图片');
-    }
-
-    const extRaw = match[1].toLowerCase();
-    const ext = extRaw === 'jpeg' ? '.jpg' : `.${extRaw}`;
-    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-    if (buf.length < 128) {
-      throw new Error('图片内容过小或损坏');
-    }
-    if (buf.length > 8 * 1024 * 1024) {
-      throw new Error('图片体积不能超过 8 MB');
-    }
-
-    fs.mkdirSync(this.paths.actorsDir, { recursive: true });
-    const fileName = `${sanitizeFilename(actor.id)}-${Date.now()}${ext}`;
-    const destPath = path.join(this.paths.actorsDir, fileName);
-    fs.writeFileSync(destPath, buf);
+    const fileName = saveImageDataUrl(
+      dataUrl,
+      this.paths.actorsDir,
+      `${sanitizeFilename(actor.id)}-${Date.now()}`,
+      { minBytes: 128, maxBytes: 8 * 1024 * 1024, strict: true },
+    )!;
 
     const prevPath = actor.avatarPath;
     this.repo.updateActorAvatar(actor.id, `actors/${fileName}`);

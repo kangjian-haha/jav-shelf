@@ -3,6 +3,7 @@ import { FolderOpen, HardDrive, RefreshCw, RotateCcw } from 'lucide-react';
 import type { PluginState, PluginStorageInfo } from '../../../shared/plugins';
 import { formatBytes } from '../api/client';
 import { aiError } from './AiSettings';
+import { OperationProgress } from './OperationProgress';
 import { useConfirm } from './ConfirmDialog';
 
 export function PluginStoragePanel({ active, plugins, migrating, onNotify }: {
@@ -113,14 +114,12 @@ export function PluginStoragePanel({ active, plugins, migrating, onNotify }: {
       {statsError && <div role="alert" className="plugin-error">{statsError}</div>}
       {error && <div role="alert" className="plugin-error">{error}</div>}
       {warning && <div role="alert" className="plugin-error">{warning}</div>}
-      {moving ? <div className="plugin-operation" role="status">
-        <div className="plugin-row">
-          <span>{operation.label} {operation.progress !== null && operation.progress + '%'}</span>
-          {operation.progress !== null && <button type="button" className="btn btn-ghost btn-sm"
-            onClick={() => void bridge.run({ type: 'cancelInstall' }).catch(err => setError(aiError(err)))}>取消迁移</button>}
-        </div>
-        <progress max={100} value={operation.progress ?? undefined} />
-      </div> : info && (
+      {moving ? (
+        <OperationProgress
+          operation={operation}
+          onCancel={() => void bridge.run({ type: 'cancelInstall' }).catch(err => setError(aiError(err)))}
+        />
+      ) : info && (
         <div className="plugin-row">
           <span className="ai-note">{processing || busy ? '等待当前任务结束后即可迁移。' : '请选择新建或空白的专用目录。'}</span>
           <div className="plugin-actions">

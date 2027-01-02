@@ -3,12 +3,15 @@ import https from 'node:https';
 import fs from 'node:fs';
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import { SocksProxyAgent } from 'socks-proxy-agent';
+import { assertSafeRemoteUrl, isCookieAllowedForUrl } from '../utils/urlSecurity.js';
 
 export interface HttpFetchOptions {
   proxyEnabled?: boolean;
   proxyUrl?: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  blockPrivateNetwork?: boolean;
+  cookieAllowedBases?: (string | undefined)[];
 }
 
 const DEFAULT_UA =
@@ -118,11 +121,14 @@ export function deriveJavDbThumbFallback(url: string): string | null {
 async function rawFetchBinary(
   url: string,
   headers: Record<string, string>,
-  opts: { proxy?: string | null; timeoutMs: number },
+  opts: { proxy?: string | null; timeoutMs: number; blockPrivateNetwork?: boolean },
 ): Promise<{ ok: boolean; status: number; contentType: string | null; data: Buffer; error?: string }> {
   try {
+    if (opts.blockPrivateNetwork) {
+      await assertSafeRemoteUrl(url, { skipDnsLookup: Boolean(opts.proxy) });
+    }
     if (opts.proxy && opts.proxy.toLowerCase().startsWith('socks')) {
-      const res = await nodeSocksRequest(url, opts.proxy, headers, opts.timeoutMs);
+      const res = await nodeSocksRequest(url, opts.proxy, headers, opts.timeoutMs, 5, Boolean(opts.blockPrivateNetwork));
       return {
         ok: res.status >= 200 && res.status < 300,
         status: res.status,
@@ -137,19 +143,54 @@ async function rawFetchBinary(
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
 
     try {
-      const res = await undiciFetch(url, {
-        headers,
-        dispatcher,
-        signal: controller.signal,
-        redirect: 'follow',
-      });
-      const buf = Buffer.from(await res.arrayBuffer());
+      let currentUrl = url;
+      let currentHeaders = { ...headers };
+      const manualRedirect = Boolean(opts.blockPrivateNetwork || currentHeaders.Cookie || currentHeaders.cookie);
+
+      for (let hop = 0; hop <= 5; hop++) {
+        const res = await undiciFetch(currentUrl, {
+          headers: currentHeaders,
+          dispatcher,
+          signal: controller.signal,
+          redirect: manualRedirect ? 'manual' : 'follow',
+        });
+
+        if (manualRedirect && res.status >= 300 && res.status < 400) {
+          const loc = res.headers.get('location');
+          if (loc && hop < 5) {
+            await res.arrayBuffer().catch(() => {});
+            const prevParsed = new URL(currentUrl);
+            const nextParsed = new URL(loc, prevParsed);
+            if (opts.blockPrivateNetwork) {
+              await assertSafeRemoteUrl(nextParsed.toString(), { skipDnsLookup: Boolean(opts.proxy) });
+            }
+            if (nextParsed.origin !== prevParsed.origin) {
+              delete currentHeaders.Cookie;
+              delete currentHeaders.cookie;
+              delete currentHeaders.Authorization;
+              delete currentHeaders.authorization;
+            }
+            currentUrl = nextParsed.toString();
+            continue;
+          }
+        }
+
+        const buf = Buffer.from(await res.arrayBuffer());
+        return {
+          ok: res.ok,
+          status: res.status,
+          contentType: res.headers.get('content-type'),
+          data: buf,
+          error: res.ok ? undefined : `HTTP ${res.status}`,
+        };
+      }
+
       return {
-        ok: res.ok,
-        status: res.status,
-        contentType: res.headers.get('content-type'),
-        data: buf,
-        error: res.ok ? undefined : `HTTP ${res.status}`,
+        ok: false,
+        status: 0,
+        contentType: null,
+        data: Buffer.alloc(0),
+        error: '重定向次数过多',
       };
     } finally {
       clearTimeout(timer);
@@ -180,12 +221,13 @@ export async function downloadBinaryFile(
 
   const proxy = opts.proxyEnabled && opts.proxyUrl?.trim() ? opts.proxyUrl.trim() : null;
   const timeoutMs = opts.timeoutMs ?? 20000;
+  const blockPrivateNetwork = Boolean(opts.blockPrivateNetwork);
 
-  let res = await rawFetchBinary(url, headers, { proxy, timeoutMs });
+  let res = await rawFetchBinary(url, headers, { proxy, timeoutMs, blockPrivateNetwork });
   if ((!res.ok || res.data.length < 512 || looksLikeHtmlBuffer(res.data, res.contentType)) && headers.Referer) {
     const withoutReferer = { ...headers };
     delete withoutReferer.Referer;
-    res = await rawFetchBinary(url, withoutReferer, { proxy, timeoutMs });
+    res = await rawFetchBinary(url, withoutReferer, { proxy, timeoutMs, blockPrivateNetwork });
   }
 
   if (!res.ok || res.data.length < 512 || looksLikeHtmlBuffer(res.data, res.contentType)) {
@@ -211,12 +253,13 @@ export async function fetchBinaryBuffer(
 
   const proxy = opts.proxyEnabled && opts.proxyUrl?.trim() ? opts.proxyUrl.trim() : null;
   const timeoutMs = opts.timeoutMs ?? 15000;
+  const blockPrivateNetwork = Boolean(opts.blockPrivateNetwork);
 
-  let res = await rawFetchBinary(url, headers, { proxy, timeoutMs });
+  let res = await rawFetchBinary(url, headers, { proxy, timeoutMs, blockPrivateNetwork });
   if ((!res.ok || res.data.length < 100 || looksLikeHtmlBuffer(res.data, res.contentType)) && headers.Referer) {
     const withoutReferer = { ...headers };
     delete withoutReferer.Referer;
-    res = await rawFetchBinary(url, withoutReferer, { proxy, timeoutMs });
+    res = await rawFetchBinary(url, withoutReferer, { proxy, timeoutMs, blockPrivateNetwork });
   }
 
   if (!res.ok || res.data.length < 100 || looksLikeHtmlBuffer(res.data, res.contentType)) {
@@ -269,11 +312,19 @@ export async function fetchImageWithFallback(
       headerVariants.push(noRef);
     }
     if (opts.cookie?.trim() && !baseHeaders.Cookie) {
-      headerVariants.push({ ...baseHeaders, Cookie: opts.cookie.trim() });
+      const canSendCookie =
+        !opts.cookieAllowedBases || isCookieAllowedForUrl(url, opts.cookieAllowedBases);
+      if (canSendCookie) {
+        headerVariants.push({ ...baseHeaders, Cookie: opts.cookie.trim() });
+      }
     }
 
     for (const headers of headerVariants) {
-      const res = await rawFetchBinary(url, headers, { proxy, timeoutMs });
+      const res = await rawFetchBinary(url, headers, {
+        proxy,
+        timeoutMs,
+        blockPrivateNetwork: Boolean(opts.blockPrivateNetwork),
+      });
       if (!res.ok) {
         lastError = res.error || `HTTP ${res.status}`;
         continue;
@@ -333,6 +384,7 @@ function nodeSocksRequest(
   headers: Record<string, string>,
   timeoutMs: number,
   redirectsLeft = 5,
+  blockPrivateNetwork = false,
 ): Promise<{ status: number; contentType?: string; data: Buffer }> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
@@ -345,9 +397,22 @@ function nodeSocksRequest(
       (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location && redirectsLeft > 0) {
-          const nextUrl = new URL(res.headers.location, parsed).toString();
+          const nextParsed = new URL(res.headers.location, parsed);
           res.resume();
-          nodeSocksRequest(nextUrl, proxyUrl, headers, timeoutMs, redirectsLeft - 1)
+          const nextHeaders = { ...headers };
+          if (nextParsed.origin !== parsed.origin) {
+            delete nextHeaders.Cookie;
+            delete nextHeaders.cookie;
+            delete nextHeaders.Authorization;
+            delete nextHeaders.authorization;
+          }
+          const check = blockPrivateNetwork
+            ? assertSafeRemoteUrl(nextParsed.toString(), { skipDnsLookup: true })
+            : Promise.resolve(nextParsed);
+          check
+            .then(() =>
+              nodeSocksRequest(nextParsed.toString(), proxyUrl, nextHeaders, timeoutMs, redirectsLeft - 1, blockPrivateNetwork),
+            )
             .then(resolve)
             .catch(reject);
           return;

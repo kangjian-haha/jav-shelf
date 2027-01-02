@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { AppSettings } from '../db/database.js';
+import { isBlockedPlayerExecutable } from '../utils/urlSecurity.js';
 
 const COMMON_POTPLAYER_PATHS = [
   'C:\\Program Files\\DAUM\\PotPlayer\\PotPlayerMini64.exe',
@@ -44,6 +45,9 @@ export function launchExternalPlayer(
 
   try {
     if (settings.playerMode === 'potplayer') {
+      if (isBlockedPlayerExecutable(settings.potplayerPath)) {
+        return { launched: false, command: '', error: '不允许将系统脚本或命令行解释器设为外部播放器' };
+      }
       const exe = resolveExecutable(settings.potplayerPath, COMMON_POTPLAYER_PATHS);
       if (exe) {
         const extraArgs = splitArgs(settings.customPlayerArgs);
@@ -55,12 +59,18 @@ export function launchExternalPlayer(
     }
 
     if (settings.playerMode === 'vlc') {
+      if (isBlockedPlayerExecutable(settings.customPlayerPath)) {
+        return { launched: false, command: '', error: '不允许将系统脚本或命令行解释器设为外部播放器' };
+      }
       const exe = resolveExecutable(settings.customPlayerPath, COMMON_VLC_PATHS) || 'vlc';
       spawnDetached(exe, [...splitArgs(settings.customPlayerArgs), filePath]);
       return { launched: true, command: `${exe} "${filePath}"` };
     }
 
     if (settings.playerMode === 'mpv') {
+      if (isBlockedPlayerExecutable(settings.customPlayerPath)) {
+        return { launched: false, command: '', error: '不允许将系统脚本或命令行解释器设为外部播放器' };
+      }
       const exe = resolveExecutable(settings.customPlayerPath, COMMON_MPV_PATHS) || 'mpv';
       spawnDetached(exe, [...splitArgs(settings.customPlayerArgs), filePath]);
       return { launched: true, command: `${exe} "${filePath}"` };
@@ -149,16 +159,23 @@ export function openDirectoryInExplorer(dirPath: string): { ok: boolean; error?:
 }
 
 function launchSystemDefault(filePath: string): { launched: boolean; command: string } {
+  const resolved = path.resolve(filePath);
+  const electronShell = getElectronShell();
+  if (electronShell) {
+    void electronShell.openPath(resolved);
+    return { launched: true, command: `shell.openPath "${resolved}"` };
+  }
   if (process.platform === 'win32') {
-    spawnDetached('cmd.exe', ['/c', 'start', '', filePath]);
-    return { launched: true, command: `start "${filePath}"` };
+    // Invoke explorer.exe directly without cmd.exe /c so filenames containing &, |, ^, % cannot inject shell commands.
+    spawnDetached('explorer.exe', [resolved]);
+    return { launched: true, command: `explorer "${resolved}"` };
   }
   if (process.platform === 'darwin') {
-    spawnDetached('open', [filePath]);
-    return { launched: true, command: `open "${filePath}"` };
+    spawnDetached('open', [resolved]);
+    return { launched: true, command: `open "${resolved}"` };
   }
-  spawnDetached('xdg-open', [filePath]);
-  return { launched: true, command: `xdg-open "${filePath}"` };
+  spawnDetached('xdg-open', [resolved]);
+  return { launched: true, command: `xdg-open "${resolved}"` };
 }
 
 function resolveExecutable(configured: string, fallbacks: string[]): string | null {

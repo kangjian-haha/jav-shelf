@@ -19,7 +19,7 @@ function contains(parent: string, child: string) {
 function resourceGroup(relative: string): Resource['group'] | undefined {
   const name = relative.split(path.sep).join('/');
   if (name === 'ffmpeg.json' || /^installed\/[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*\.json(\.removing)?$/.test(name)) return 'pluginBytes';
-  if (/^speech\/[^/]+\.bin$/.test(name)) return 'modelBytes';
+  if (/^speech\/[^/]+\.bin$/.test(name) || /^speech\/whisperx-cache\/.+/.test(name)) return 'modelBytes';
   if (/^ffmpeg-[a-f0-9]{64}\/(bin\/ff(mpeg|probe)\.exe|LICENSE\.txt)$/.test(name) ||
       /^speech\/whisper\.cpp-[^/]+\/(Release\/)?[^/]+\.(exe|dll|bin|txt)$/i.test(name)) return 'runtimeBytes';
 }
@@ -31,9 +31,12 @@ async function resources(root: string) {
       const relative = path.join(dir, entry.name);
       const name = relative.split(path.sep).join('/');
       const group = resourceGroup(relative);
-      const folder = /^(installed|ffmpeg-[a-f0-9]{64}(\/bin)?|speech(\/whisper\.cpp-[^/]+(\/Release)?)?)$/.test(name);
+      const folder = /^(installed|ffmpeg-[a-f0-9]{64}(\/bin)?|speech(\/whisper\.cpp-[^/]+(\/Release)?|\/whisperx-cache(\/.*)?)?)$/.test(name);
       if (!group && !folder) continue;
-      if (entry.isSymbolicLink()) throw new Error('资源目录含有链接，无法安全迁移：' + relative);
+      if (entry.isSymbolicLink()) {
+        if (/^speech\/whisperx-cache\//.test(name)) continue;
+        throw new Error('资源目录含有链接，无法安全迁移：' + relative);
+      }
       if (folder && entry.isDirectory()) await visit(relative);
       if (group && entry.isFile()) {
         const { size } = await files.stat(path.join(root, relative));
@@ -57,15 +60,57 @@ async function removeCopies(root: string, copied: string[]) {
   }
 }
 
+async function dirRegularBytes(dir: string): Promise<number> {
+  let total = 0;
+  try {
+    const stack = [dir];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = await files.readdir(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(full);
+        } else if (entry.isFile()) {
+          try {
+            total += (await files.stat(full)).size;
+          } catch {
+            // ignore transient files
+          }
+        }
+      }
+    }
+  } catch {
+    return 0;
+  }
+  return total;
+}
+
 export class PluginStorage {
   readonly config: string;
   directory: string;
 
   constructor(readonly defaultDirectory: string) {
     this.config = defaultDirectory + '.location.json';
-    this.directory = fs.existsSync(this.config)
-      ? JSON.parse(fs.readFileSync(this.config, 'utf8')).directory
-      : defaultDirectory;
+    let loaded = defaultDirectory;
+    if (fs.existsSync(this.config)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.config, 'utf8')) as unknown;
+        if (parsed && typeof parsed === 'object' && typeof (parsed as { directory?: unknown }).directory === 'string') {
+          loaded = (parsed as { directory: string }).directory;
+        }
+      } catch {
+        // Corrupted location config falls back to defaultDirectory rather than crashing startup.
+        loaded = defaultDirectory;
+      }
+    }
+    this.directory = loaded;
     if (!path.isAbsolute(this.directory)) throw new Error('插件资源目录必须为绝对路径');
   }
 
@@ -79,6 +124,9 @@ export class PluginStorage {
       info[item.group] += item.size;
       info.totalBytes += item.size;
     }
+    const wxRuntimeBytes = await dirRegularBytes(path.join(this.directory, 'speech', 'whisperx-runtime'));
+    info.runtimeBytes += wxRuntimeBytes;
+    info.totalBytes += wxRuntimeBytes;
     return info;
   }
 

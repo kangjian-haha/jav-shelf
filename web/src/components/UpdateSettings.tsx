@@ -9,7 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { UpdaterState } from '../../../shared/updater';
-import { formatBytes } from '../api/client';
+import { formatBytes, openExternalUrl } from '../api/client';
 
 const RELEASES_URL = 'https://github.com/kangjian-haha/jav-shelf/releases';
 
@@ -58,12 +58,7 @@ export function UpdateSettings({ onNotify }: UpdateSettingsProps) {
   }, [updaterBridge, onNotify]);
 
   const openReleases = () => {
-    const url = state.releasesUrl || RELEASES_URL;
-    if (window.javShelfDesktop?.openExternal) {
-      void window.javShelfDesktop.openExternal(url);
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
+    openExternalUrl(state.releasesUrl || RELEASES_URL);
   };
 
   const handleCheck = async () => {

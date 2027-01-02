@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MediaTools } from '../../shared/plugins';
 import { DEFAULT_SETTINGS, type AppSettings } from './database.js';
@@ -167,6 +168,10 @@ export interface ActorProfilePatch {
   profileUpdatedAt?: string | null;
 }
 
+function compactMovieCode(val: string | null | undefined): string {
+  return (val ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
 export function normalizeActorLookupKey(raw: string): string {
   return raw.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 }
@@ -310,6 +315,19 @@ export class LibraryRepository {
     }
   }
 
+  /**
+   * Produces a clean, standalone SQLite database snapshot at targetDbPath via VACUUM INTO,
+   * removing any stale target DB and WAL/SHM sidecar files first so WAL replay cannot corrupt it.
+   */
+  exportSnapshotTo(targetDbPath: string): void {
+    for (const stale of [targetDbPath, `${targetDbPath}-wal`, `${targetDbPath}-shm`]) {
+      if (fs.existsSync(stale)) {
+        fs.unlinkSync(stale);
+      }
+    }
+    this.db.prepare('VACUUM INTO ?').run(targetDbPath);
+  }
+
   // ---------- Settings ----------
 
   getSettings(): AppSettings {
@@ -317,14 +335,23 @@ export class LibraryRepository {
       key: string;
       value: string;
     }[];
+    const defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>;
     const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS };
     for (const row of rows) {
-      if (row.key in DEFAULT_SETTINGS) {
-        try {
-          merged[row.key] = JSON.parse(row.value);
-        } catch {
-          merged[row.key] = row.value;
+      if (!(row.key in DEFAULT_SETTINGS)) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(row.value);
+      } catch {
+        parsed = row.value;
+      }
+      const expected = defaults[row.key];
+      if (Array.isArray(expected)) {
+        if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
+          merged[row.key] = parsed;
         }
+      } else if (typeof parsed === typeof expected) {
+        merged[row.key] = parsed;
       }
     }
     return merged as unknown as AppSettings;
@@ -559,8 +586,8 @@ export class LibraryRepository {
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const normalize = this.db.prepare('UPDATE movies SET code = ? WHERE id = ?');
-      for (const [key, id] of renamed) normalize.run(key, id);
+      const normalize = this.db.prepare('UPDATE movies SET code = ?, code_compact = ? WHERE id = ?');
+      for (const [key, id] of renamed) normalize.run(key, compactMovieCode(key), id);
       const merge = this.db.prepare(`
         UPDATE movies AS m SET
           has_subtitle = MAX(m.has_subtitle, src.has_subtitle),
@@ -657,6 +684,7 @@ export class LibraryRepository {
 
     if (wantedKeyToPrimary.size === 0) return {};
 
+    const lookupKeysJson = JSON.stringify(Array.from(wantedKeyToPrimary.keys()));
     const rows = this.db
       .prepare(
         `SELECT m.id, m.code, m.raw_code, m.title, m.total_size_bytes, m.resolution,
@@ -665,9 +693,11 @@ export class LibraryRepository {
                 d.name AS drive_name, d.is_online AS drive_online
          FROM movies m
          JOIN drives d ON d.id = m.drive_id
+         WHERE m.code_compact IN (SELECT value FROM json_each(?))
+            OR m.raw_code_compact IN (SELECT value FROM json_each(?))
          ORDER BY d.is_online DESC, m.is_4k DESC, m.has_subtitle DESC, m.total_size_bytes DESC`,
       )
-      .all() as SqlRow[];
+      .all(lookupKeysJson, lookupKeysJson) as SqlRow[];
 
     const matches: Record<
       string,
@@ -744,17 +774,20 @@ export class LibraryRepository {
   }): string {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
+    const rawCode = input.rawCode ?? input.code;
     this.db
       .prepare(
         `INSERT INTO movies (
-          id, code, raw_code, title, drive_id, has_subtitle, is_uncensored, is_4k, is_ltx,
+          id, code, raw_code, code_compact, raw_code_compact, title, drive_id, has_subtitle, is_uncensored, is_4k, is_ltx,
           resolution, duration_sec, total_size_bytes, scrape_status, added_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.code,
-        input.rawCode ?? input.code,
+        rawCode,
+        compactMovieCode(input.code),
+        compactMovieCode(rawCode),
         input.title,
         input.driveId,
         input.hasSubtitle ? 1 : 0,
@@ -959,7 +992,11 @@ export class LibraryRepository {
       params.push(val);
     };
 
-    if (patch.code !== undefined) add('code', movieCodeKey(patch.code) ?? patch.code);
+    if (patch.code !== undefined) {
+      const normalized = movieCodeKey(patch.code) ?? patch.code;
+      add('code', normalized);
+      add('code_compact', compactMovieCode(normalized));
+    }
     if (patch.title !== undefined) add('title', patch.title);
     if (patch.originalTitle !== undefined) add('original_title', patch.originalTitle);
     if (patch.plot !== undefined) add('plot', patch.plot);
@@ -1055,6 +1092,17 @@ export class LibraryRepository {
     return this.getMovie(movieId);
   }
 
+  private syncActorAliasIndex(actorId: string, name: string, aliases: string[]): void {
+    this.db.prepare('DELETE FROM actor_alias_index WHERE actor_id = ?').run(actorId);
+    const ins = this.db.prepare('INSERT OR IGNORE INTO actor_alias_index (norm_key, actor_id) VALUES (?, ?)');
+    const primary = normalizeActorLookupKey(name);
+    if (primary) ins.run(primary, actorId);
+    for (const a of aliases) {
+      const ak = normalizeActorLookupKey(a);
+      if (ak) ins.run(ak, actorId);
+    }
+  }
+
   findActorIdByNameOrAlias(rawName: string, excludeActorId?: string): string | null {
     const trimmed = rawName.trim();
     const targetKey = normalizeActorLookupKey(trimmed);
@@ -1067,21 +1115,14 @@ export class LibraryRepository {
       return exact.id;
     }
 
-    const rows = this.db
-      .prepare('SELECT id, name, aliases_json FROM actors')
-      .all() as { id: string; name: string; aliases_json: string }[];
-
-    for (const row of rows) {
-      if (row.id === excludeActorId) continue;
-      if (normalizeActorLookupKey(row.name) === targetKey) {
-        return row.id;
-      }
-      const aliases = safeJsonArray(row.aliases_json);
-      if (aliases.some((a) => normalizeActorLookupKey(a) === targetKey)) {
-        return row.id;
-      }
-    }
-    return null;
+    const indexed = excludeActorId
+      ? (this.db
+          .prepare('SELECT actor_id FROM actor_alias_index WHERE norm_key = ? AND actor_id != ? LIMIT 1')
+          .get(targetKey, excludeActorId) as { actor_id: string } | undefined)
+      : (this.db
+          .prepare('SELECT actor_id FROM actor_alias_index WHERE norm_key = ? LIMIT 1')
+          .get(targetKey) as { actor_id: string } | undefined);
+    return indexed?.actor_id ?? null;
   }
 
   findActorConflicts(actorId: string, candidateNames: string[]): ActorRecord[] {
@@ -1165,6 +1206,7 @@ export class LibraryRepository {
       if (!actorId) {
         actorId = crypto.randomUUID();
         insertActor.run(actorId, name, incomingGender, incomingJavBusUrl, incomingJavDbUrl, now);
+        this.syncActorAliasIndex(actorId, name, []);
       } else {
         if (incomingGender !== 'unknown') {
           updateGender.run(incomingGender, actorId);
@@ -1462,7 +1504,11 @@ export class LibraryRepository {
       params.push(actorId);
       this.db.prepare(`UPDATE actors SET ${sets.join(', ')} WHERE id = ?`).run(...params);
     }
-    return this.getActor(actorId);
+    const updated = this.getActor(actorId);
+    if (updated && (patch.name !== undefined || patch.aliases !== undefined)) {
+      this.syncActorAliasIndex(updated.id, updated.name, updated.aliases);
+    }
+    return updated;
   }
 
   mergeActors(
@@ -1567,6 +1613,7 @@ export class LibraryRepository {
           targetActorId,
         );
 
+      this.syncActorAliasIndex(targetActorId, target.name, mergedAliases);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -2235,6 +2282,53 @@ export class LibraryRepository {
     };
   }
 
+  getActorDetailStats(actorId: string): {
+    totalMovies: number;
+    onlineMovies: number;
+    watchedMovies: number;
+    favoriteMovies: number;
+    totalSizeBytes: number;
+    topStudios: { name: string; count: number }[];
+  } {
+    const agg = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total_movies,
+                SUM(CASE WHEN EXISTS (
+                  SELECT 1 FROM movie_files mf JOIN drives df ON df.id = mf.drive_id
+                  WHERE mf.movie_id = m.id AND df.is_online = 1
+                ) OR d.is_online = 1 THEN 1 ELSE 0 END) AS online_movies,
+                SUM(CASE WHEN m.is_watched = 1 THEN 1 ELSE 0 END) AS watched_movies,
+                SUM(CASE WHEN m.is_favorite = 1 THEN 1 ELSE 0 END) AS favorite_movies,
+                COALESCE(SUM(m.total_size_bytes), 0) AS total_size_bytes
+         FROM movie_actors ma
+         JOIN movies m ON m.id = ma.movie_id
+         JOIN drives d ON d.id = m.drive_id
+         WHERE ma.actor_id = ?`,
+      )
+      .get(actorId) as SqlRow | undefined;
+
+    const studioRows = this.db
+      .prepare(
+        `SELECT m.studio AS name, COUNT(*) AS cnt
+         FROM movie_actors ma
+         JOIN movies m ON m.id = ma.movie_id
+         WHERE ma.actor_id = ? AND m.studio IS NOT NULL AND m.studio != ''
+         GROUP BY m.studio
+         ORDER BY cnt DESC, m.studio ASC
+         LIMIT 5`,
+      )
+      .all(actorId) as SqlRow[];
+
+    return {
+      totalMovies: Number(agg?.total_movies ?? 0),
+      onlineMovies: Number(agg?.online_movies ?? 0),
+      watchedMovies: Number(agg?.watched_movies ?? 0),
+      favoriteMovies: Number(agg?.favorite_movies ?? 0),
+      totalSizeBytes: Number(agg?.total_size_bytes ?? 0),
+      topStudios: studioRows.map((r) => ({ name: String(r.name), count: Number(r.cnt) })),
+    };
+  }
+
   getTaxonomyOverview(): {
     studios: { name: string; count: number; totalSizeBytes: number }[];
     series: {
@@ -2278,11 +2372,16 @@ export class LibraryRepository {
 
     const seriesArtworkRows = this.db
       .prepare(
-        `SELECT series, COALESCE(fanart_path, poster_path) AS cover
-         FROM movies
-         WHERE series IS NOT NULL AND series != ''
-           AND (fanart_path IS NOT NULL OR poster_path IS NOT NULL)
-         ORDER BY COALESCE(community_rating, 0) DESC, COALESCE(release_date, '') DESC, added_at DESC`,
+        `SELECT series, cover FROM (
+           SELECT series, COALESCE(fanart_path, poster_path) AS cover,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY series
+                    ORDER BY COALESCE(community_rating, 0) DESC, COALESCE(release_date, '') DESC, added_at DESC
+                  ) AS rn
+           FROM movies
+           WHERE series IS NOT NULL AND series != ''
+             AND (fanart_path IS NOT NULL OR poster_path IS NOT NULL)
+         ) WHERE rn <= 6`,
       )
       .all() as { series: string; cover: string }[];
 

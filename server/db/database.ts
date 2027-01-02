@@ -194,8 +194,18 @@ function migrateSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS actor_alias_index (
+      norm_key TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+      PRIMARY KEY (norm_key, actor_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_actor_alias_key ON actor_alias_index(norm_key);
     CREATE INDEX IF NOT EXISTS idx_movies_code ON movies(code);
     CREATE INDEX IF NOT EXISTS idx_movies_drive ON movies(drive_id);
+    CREATE INDEX IF NOT EXISTS idx_movies_studio ON movies(studio);
+    CREATE INDEX IF NOT EXISTS idx_movies_series ON movies(series);
+    CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
     CREATE INDEX IF NOT EXISTS idx_movies_release ON movies(release_date DESC);
     CREATE INDEX IF NOT EXISTS idx_movies_release_added ON movies(COALESCE(release_date, '') DESC, added_at DESC);
     CREATE INDEX IF NOT EXISTS idx_movies_added ON movies(added_at DESC);
@@ -227,6 +237,16 @@ function migrateSchema(db: DatabaseSync): void {
   if (!movieCols.some((c) => c.name === 'scrape_url')) {
     db.exec('ALTER TABLE movies ADD COLUMN scrape_url TEXT;');
   }
+  if (!movieCols.some((c) => c.name === 'code_compact')) {
+    db.exec('ALTER TABLE movies ADD COLUMN code_compact TEXT;');
+  }
+  if (!movieCols.some((c) => c.name === 'raw_code_compact')) {
+    db.exec('ALTER TABLE movies ADD COLUMN raw_code_compact TEXT;');
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_movies_code_compact ON movies(code_compact);
+    CREATE INDEX IF NOT EXISTS idx_movies_raw_code_compact ON movies(raw_code_compact);
+  `);
 
   const fileCols = new Set(
     (db.prepare('PRAGMA table_info(movie_files)').all() as { name: string }[]).map((c) => c.name),
@@ -237,6 +257,7 @@ function migrateSchema(db: DatabaseSync): void {
   if (!fileCols.has('last_played_at')) {
     db.exec('ALTER TABLE movie_files ADD COLUMN last_played_at TEXT;');
   }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_movie_files_resume ON movie_files(resume_sec) WHERE resume_sec > 5;');
 
   const actorCols = new Set(
     (db.prepare('PRAGMA table_info(actors)').all() as { name: string }[]).map((c) => c.name),
@@ -286,99 +307,125 @@ function migrateSchema(db: DatabaseSync): void {
     `);
   }
 
-  // Backfill is_ltx for ltx / restored / restored_wm markers and migrate legacy restored uncensored flags
-  const candidateFiles = db
-    .prepare(
-      `SELECT mf.movie_id, mf.file_name, mf.relative_path, m.is_ltx, m.is_uncensored, m.is_leaked, m.manual_locked
-       FROM movie_files mf
-       JOIN movies m ON m.id = mf.movie_id
-       WHERE mf.file_name LIKE '%ltx%' OR mf.relative_path LIKE '%ltx%'
-          OR mf.file_name LIKE '%restored%' OR mf.relative_path LIKE '%restored%'`,
-    )
-    .all() as {
-      movie_id: string;
-      file_name: string;
-      relative_path: string;
-      is_ltx: number;
-      is_uncensored: number;
-      is_leaked: number;
-      manual_locked: number;
-    }[];
-
-  if (candidateFiles.length > 0) {
-    const byMovie = new Map<
-      string,
-      { is_ltx: number; is_uncensored: number; is_leaked: number; manual_locked: number; files: { file_name: string; relative_path: string }[] }
-    >();
-    for (const row of candidateFiles) {
-      let entry = byMovie.get(row.movie_id);
-      if (!entry) {
-        entry = {
-          is_ltx: row.is_ltx,
-          is_uncensored: row.is_uncensored,
-          is_leaked: row.is_leaked,
-          manual_locked: row.manual_locked,
-          files: [],
-        };
-        byMovie.set(row.movie_id, entry);
-      }
-      entry.files.push({ file_name: row.file_name, relative_path: row.relative_path });
-    }
-
-    const markLtx = db.prepare('UPDATE movies SET is_ltx = 1 WHERE id = ?');
-    const clearLegacyRestoredUnc = db.prepare('UPDATE movies SET is_uncensored = 0 WHERE id = ?');
-    const getAllMovieFiles = db.prepare('SELECT file_name, relative_path FROM movie_files WHERE movie_id = ?');
-
-    for (const [movieId, info] of byMovie.entries()) {
-      const allFiles = getAllMovieFiles.all(movieId) as { file_name: string; relative_path: string }[];
-      let anyLtx = false;
-      let anyUnc = false;
-      let anyRestored = false;
-
-      for (const f of allFiles) {
-        const parentDir = path.basename(path.dirname(f.relative_path));
-        const parsed = parseVideoFilename(f.file_name, parentDir === '.' ? '' : parentDir);
-        if (parsed.isLtx) anyLtx = true;
-        if (parsed.isUncensored) anyUnc = true;
-        if (/restored/i.test(`${parentDir} ${f.file_name}`)) anyRestored = true;
-      }
-
-      if (anyLtx && !info.is_ltx) {
-        markLtx.run(movieId);
-      }
-      if (anyRestored && info.is_uncensored && !anyUnc && !info.is_leaked && !info.manual_locked) {
-        clearLegacyRestoredUnc.run(movieId);
-      }
+  // Backfill compact movie code columns only for rows missing them
+  const missingCompactRows = db
+    .prepare('SELECT id, code, raw_code FROM movies WHERE code_compact IS NULL')
+    .all() as { id: string; code: string; raw_code: string | null }[];
+  if (missingCompactRows.length > 0) {
+    const compact = (val: string | null | undefined) =>
+      (val ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const updCompact = db.prepare('UPDATE movies SET code_compact = ?, raw_code_compact = ? WHERE id = ?');
+    for (const row of missingCompactRows) {
+      updCompact.run(compact(row.code), compact(row.raw_code), row.id);
     }
   }
 
-  // Clean up scraped tags accidentally polluted with actor names (e.g. from JavBus `.genre` star links)
-  const actorNameRows = db
-    .prepare('SELECT name, aliases_json FROM actors')
-    .all() as { name: string; aliases_json: string }[];
-  if (actorNameRows.length > 0) {
-    const actorNameSet = new Set<string>();
-    for (const row of actorNameRows) {
-      if (row.name?.trim()) actorNameSet.add(row.name.trim().toLowerCase());
+  // Backfill actor_alias_index only for actors not yet indexed
+  const unindexedActors = db
+    .prepare(
+      `SELECT id, name, aliases_json FROM actors
+       WHERE id NOT IN (SELECT DISTINCT actor_id FROM actor_alias_index)`,
+    )
+    .all() as { id: string; name: string; aliases_json: string }[];
+  if (unindexedActors.length > 0) {
+    const normActor = (raw: string) => raw.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+    const insAlias = db.prepare('INSERT OR IGNORE INTO actor_alias_index (norm_key, actor_id) VALUES (?, ?)');
+    for (const row of unindexedActors) {
+      const k = normActor(row.name || '');
+      if (k) insAlias.run(k, row.id);
       try {
         const aliases = JSON.parse(row.aliases_json || '[]') as unknown;
         if (Array.isArray(aliases)) {
           for (const a of aliases) {
-            if (typeof a === 'string' && a.trim()) actorNameSet.add(a.trim().toLowerCase());
+            if (typeof a === 'string') {
+              const ak = normActor(a);
+              if (ak) insAlias.run(ak, row.id);
+            }
           }
         }
       } catch {
-        // ignore
-      }
-    }
-    const scrapedTagRows = db
-      .prepare("SELECT id, name FROM tags WHERE kind = 'scraped'")
-      .all() as { id: string; name: string }[];
-    const delTag = db.prepare('DELETE FROM tags WHERE id = ?');
-    for (const tag of scrapedTagRows) {
-      if (actorNameSet.has(tag.name.trim().toLowerCase())) {
-        delTag.run(tag.id);
+        // ignore malformed json
       }
     }
   }
+
+  const userVersionRow = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
+  const userVersion = Number(userVersionRow?.user_version ?? 0);
+
+  // One-time migration (v0 -> v1): backfill is_ltx for legacy ltx / restored markers
+  if (userVersion < 1) {
+    const candidateFiles = db
+      .prepare(
+        `SELECT mf.movie_id, mf.file_name, mf.relative_path, m.is_ltx, m.is_uncensored, m.is_leaked, m.manual_locked
+         FROM movie_files mf
+         JOIN movies m ON m.id = mf.movie_id
+         WHERE mf.file_name LIKE '%ltx%' OR mf.relative_path LIKE '%ltx%'
+            OR mf.file_name LIKE '%restored%' OR mf.relative_path LIKE '%restored%'`,
+      )
+      .all() as {
+        movie_id: string;
+        file_name: string;
+        relative_path: string;
+        is_ltx: number;
+        is_uncensored: number;
+        is_leaked: number;
+        manual_locked: number;
+      }[];
+
+    if (candidateFiles.length > 0) {
+      const byMovie = new Map<
+        string,
+        { is_ltx: number; is_uncensored: number; is_leaked: number; manual_locked: number; files: { file_name: string; relative_path: string }[] }
+      >();
+      for (const row of candidateFiles) {
+        let entry = byMovie.get(row.movie_id);
+        if (!entry) {
+          entry = {
+            is_ltx: row.is_ltx,
+            is_uncensored: row.is_uncensored,
+            is_leaked: row.is_leaked,
+            manual_locked: row.manual_locked,
+            files: [],
+          };
+          byMovie.set(row.movie_id, entry);
+        }
+        entry.files.push({ file_name: row.file_name, relative_path: row.relative_path });
+      }
+
+      const markLtx = db.prepare('UPDATE movies SET is_ltx = 1 WHERE id = ?');
+      const clearLegacyRestoredUnc = db.prepare('UPDATE movies SET is_uncensored = 0 WHERE id = ?');
+      const getAllMovieFiles = db.prepare('SELECT file_name, relative_path FROM movie_files WHERE movie_id = ?');
+
+      for (const [movieId, info] of byMovie.entries()) {
+        const allFiles = getAllMovieFiles.all(movieId) as { file_name: string; relative_path: string }[];
+        let anyLtx = false;
+        let anyUnc = false;
+        let anyRestored = false;
+
+        for (const f of allFiles) {
+          const parentDir = path.basename(path.dirname(f.relative_path));
+          const parsed = parseVideoFilename(f.file_name, parentDir === '.' ? '' : parentDir);
+          if (parsed.isLtx) anyLtx = true;
+          if (parsed.isUncensored) anyUnc = true;
+          if (/restored/i.test(`${parentDir} ${f.file_name}`)) anyRestored = true;
+        }
+
+        if (anyLtx && !info.is_ltx) {
+          markLtx.run(movieId);
+        }
+        if (anyRestored && info.is_uncensored && !anyUnc && !info.is_leaked && !info.manual_locked) {
+          clearLegacyRestoredUnc.run(movieId);
+        }
+      }
+    }
+
+    db.exec('PRAGMA user_version = 1;');
+  }
+
+  // Fast indexed cleanup of scraped tags polluted with actor names
+  db.exec(`
+    DELETE FROM tags
+    WHERE kind = 'scraped'
+      AND LOWER(TRIM(name)) IN (SELECT norm_key FROM actor_alias_index);
+  `);
 }

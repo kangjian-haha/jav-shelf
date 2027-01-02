@@ -26,7 +26,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl } from '../api/client';
+import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl, openExternalUrl } from '../api/client';
 import type { MovieFileRecord, MovieSummary, SubtitleTrack } from '../types';
 import type { FileAction } from '../../../shared/plugins';
 import { CustomSelect } from './CustomSelect';
@@ -160,14 +160,6 @@ export function MovieDetail({
     }
     return null;
   }, [movie.scrapeUrl, movie.scrapeSource, movie.code, siteBaseUrls]);
-
-  const openExternalUrl = (url: string) => {
-    if (window.javShelfDesktop?.openExternal) {
-      void window.javShelfDesktop.openExternal(url);
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
-  };
 
   const isDesktop = isLocalDesktopClient();
   const activeFile = movie.files.find((f) => f.id === selectedFileId) ?? movie.files[0];
@@ -473,6 +465,7 @@ export function MovieDetail({
               <InlineVideoPlayer
                 movie={movie}
                 activeFile={activeFile}
+                initialSubtitles={subtitles}
                 absoluteStreamUrl={absoluteStreamUrl}
                 onCopyStreamUrl={() => void copyStreamUrl()}
                 onUpdated={onUpdated}
@@ -784,6 +777,7 @@ export function MovieDetail({
               <InlineVideoPlayer
                 movie={movie}
                 activeFile={activeFile}
+                initialSubtitles={subtitles}
                 absoluteStreamUrl={absoluteStreamUrl}
                 onCopyStreamUrl={() => void copyStreamUrl()}
                 onUpdated={onUpdated}

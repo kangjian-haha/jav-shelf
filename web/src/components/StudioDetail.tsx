@@ -59,26 +59,27 @@ export function StudioDetail({
   const [is4kOnly, setIs4kOnly] = useState(false);
 
   const actorRowRef = useRef<HTMLDivElement | null>(null);
-
-  // Reset selected actor when navigating to a different studio
-  useEffect(() => {
-    setSelectedActorId(null);
-  }, [studioName]);
+  const detailReqIdRef = useRef(0);
+  const moviesReqIdRef = useRef(0);
 
   const loadDetail = useCallback(async () => {
+    const reqId = ++detailReqIdRef.current;
     setLoadingDetail(true);
     try {
       const res = await api.getStudioDetail(studioName);
+      if (reqId !== detailReqIdRef.current) return;
       setDetail(res);
     } catch (err) {
+      if (reqId !== detailReqIdRef.current) return;
       onNotify(err instanceof Error ? err.message : '加载片商详情失败');
       setDetail(null);
     } finally {
-      setLoadingDetail(false);
+      if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [studioName, onNotify]);
 
   const loadMovies = useCallback(async () => {
+    const reqId = ++moviesReqIdRef.current;
     setLoadingMovies(true);
     try {
       const res = await api.getMovies({
@@ -93,11 +94,13 @@ export function StudioDetail({
         page: 1,
         pageSize: 200,
       });
+      if (reqId !== moviesReqIdRef.current) return;
       setMovies(res.items);
     } catch (err) {
+      if (reqId !== moviesReqIdRef.current) return;
       onNotify(err instanceof Error ? err.message : '加载片商作品失败');
     } finally {
-      setLoadingMovies(false);
+      if (reqId === moviesReqIdRef.current) setLoadingMovies(false);
     }
   }, [
     studioName,

@@ -27,7 +27,7 @@ import {
   Sun,
   Wifi,
 } from 'lucide-react';
-import { api, formatBytes } from '../api/client';
+import { api, formatBytes, isLocalDesktopClient, openExternalUrl } from '../api/client';
 import { AiSettings, aiError } from './AiSettings';
 import { UpdateSettings } from './UpdateSettings';
 import { RuntimeSettings } from './RuntimeSettings';
@@ -352,12 +352,7 @@ export function SettingsPanel({
 
   const handleOpenUserscriptInstall = async () => {
     await persistUserscriptDomains();
-    const url = buildUserscriptQuery(true);
-    if (window.javShelfDesktop?.openExternal) {
-      void window.javShelfDesktop.openExternal(url);
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
+    openExternalUrl(buildUserscriptQuery(true));
     onNotify('已在系统浏览器打开脚本链接，Tampermonkey 将弹出安装 / 覆盖更新确认页');
   };
 
@@ -691,9 +686,11 @@ export function SettingsPanel({
                         <Database size={16} color="var(--accent)" />
                         数据目录与封面缓存位置
                       </div>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleOpenDataDir()}>
-                        <FolderOpen size={14} /> 打开当前目录
-                      </button>
+                      {isLocalDesktopClient() && (
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleOpenDataDir()}>
+                          <FolderOpen size={14} /> 打开当前目录
+                        </button>
+                      )}
                     </div>
 
                     <div className="settings-storage-stats">
@@ -715,61 +712,67 @@ export function SettingsPanel({
                       存放 SQLite 数据库（片单、标签、评分、设置）及封面/剧照缓存，严格只读原视频文件。
                     </div>
 
-                    <div className="settings-field-grid">
-                      <label>数据目录路径</label>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <input
-                          className="input mono"
-                          style={{ flex: 1, minWidth: 180 }}
-                          value={targetDataDir}
-                          onChange={(e) => setTargetDataDir(e.target.value)}
-                          placeholder="例如 D:\JAV-Shelf-Data"
-                        />
-                        {window.javShelfDesktop?.isElectron && (
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handlePickDataDir()}>
-                            选择目录
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                    {isLocalDesktopClient() ? (
+                      <>
+                        <div className="settings-field-grid">
+                          <label>数据目录路径</label>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <input
+                              className="input mono"
+                              style={{ flex: 1, minWidth: 180 }}
+                              value={targetDataDir}
+                              onChange={(e) => setTargetDataDir(e.target.value)}
+                              placeholder="例如 D:\JAV-Shelf-Data"
+                            />
+                            {window.javShelfDesktop?.isElectron && (
+                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handlePickDataDir()}>
+                                选择目录
+                              </button>
+                            )}
+                          </div>
+                        </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-                      <Switch
-                        checked={migrateExisting}
-                        onChange={setMigrateExisting}
-                        label="切换时自动迁移当前数据库与全部封面缓存"
-                      />
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                          <Switch
+                            checked={migrateExisting}
+                            onChange={setMigrateExisting}
+                            label="切换时自动迁移当前数据库与全部封面缓存"
+                          />
 
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        {storage.portableSuggestedDir && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setTargetDataDir(storage.portableSuggestedDir!)}
-                          >
-                            设为便携版同级目录
-                          </button>
-                        )}
-                        {storage.isCustom && (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            disabled={migrating || plugins?.operation?.moving}
-                            onClick={() => void handleApplyDataDir(true)}
-                          >
-                            <RotateCcw size={13} /> 恢复默认
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          disabled={migrating || plugins?.operation?.moving || targetDataDir.trim() === storage.dataDir}
-                          onClick={() => void handleApplyDataDir(false)}
-                        >
-                          {migrating ? '正在迁移…' : '应用并切换目录'}
-                        </button>
-                      </div>
-                    </div>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            {storage.portableSuggestedDir && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => setTargetDataDir(storage.portableSuggestedDir!)}
+                              >
+                                设为便携版同级目录
+                              </button>
+                            )}
+                            {storage.isCustom && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                disabled={migrating || plugins?.operation?.moving}
+                                onClick={() => void handleApplyDataDir(true)}
+                              >
+                                <RotateCcw size={13} /> 恢复默认
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={migrating || plugins?.operation?.moving || targetDataDir.trim() === storage.dataDir}
+                              onClick={() => void handleApplyDataDir(false)}
+                            >
+                              {migrating ? '正在迁移…' : '应用并切换目录'}
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="ai-note">数据目录切换与迁移仅支持在桌面客户端上操作。</div>
+                    )}
                   </div>
                 )}
                 {plugins && <PluginStoragePanel active={active?.id === 'storage'} plugins={plugins}

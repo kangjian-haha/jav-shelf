@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Unplug,
 } from 'lucide-react';
-import { api, formatBytes, mediaUrl } from '../api/client';
+import { api, formatBytes, isLocalDesktopClient, mediaUrl } from '../api/client';
 import type { DuplicateGroupsResponse, MovieSummary } from '../types';
 import { MovieSpecBadges } from './MovieSpecBadges';
 import { PosterImage } from './PosterImage';
@@ -181,14 +181,16 @@ export function DuplicatesPanel({ onOpenMovie, onQuickPlay, onNotify }: Duplicat
                       </div>
 
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 4 }}>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={!m.driveOnline}
-                          onClick={() => void handleReveal(m)}
-                        >
-                          <FolderOpen size={12} /> 打开位置
-                        </button>
+                        {isLocalDesktopClient() && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={!m.driveOnline}
+                            onClick={() => void handleReveal(m)}
+                          >
+                            <FolderOpen size={12} /> 打开位置
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"

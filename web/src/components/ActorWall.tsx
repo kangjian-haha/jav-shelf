@@ -31,24 +31,28 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
   const [syncStatus, setSyncStatus] = useState<ActorAvatarSyncStatus | null>(null);
   const [avatarBust, setAvatarBust] = useState(0);
   const wasRunningRef = useRef(false);
+  const fetchReqIdRef = useRef(0);
 
   const fetchActors = useCallback(() => {
+    const reqId = ++fetchReqIdRef.current;
     setLoading(true);
     setLoadError('');
     return api
       .getActorPage(query, genderFilter, page, PAGE_SIZE, favoriteOnly)
       .then((data) => {
+        if (reqId !== fetchReqIdRef.current) return;
         const lastPage = Math.max(1, Math.ceil(data.genderCounts[genderFilter] / PAGE_SIZE));
         if (page > lastPage) setFilters({ ...filters, page: lastPage });
         else setResult(data);
       })
       .catch((err) => {
+        if (reqId !== fetchReqIdRef.current) return;
         const msg = err instanceof Error ? err.message : '无法读取演员列表';
         setLoadError(msg);
         onNotify(msg);
       })
       .finally(() => {
-        setLoading(false);
+        if (reqId === fetchReqIdRef.current) setLoading(false);
       });
   }, [query, genderFilter, page, favoriteOnly, filters, setFilters, onNotify]);
 
@@ -83,10 +87,12 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
   // Poll while sync is running
   useEffect(() => {
     if (!syncStatus?.running) return;
+    let alive = true;
     const timer = setInterval(() => {
       api
         .getActorAvatarSyncStatus()
         .then((next) => {
+          if (!alive) return;
           setSyncStatus(next);
           if (!next.running && wasRunningRef.current) {
             wasRunningRef.current = false;
@@ -102,7 +108,10 @@ export function ActorWall({ filters, setFilters, onSelectActor, onNotify }: Acto
         })
         .catch(() => {});
     }, 800);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, [syncStatus?.running, onNotify]);
 
   const handleSyncAvatars = async (force = false) => {

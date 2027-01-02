@@ -161,7 +161,26 @@ export class AiService {
 
   constructor(root: string, private vault: Vault, private request: typeof fetch = fetch) {
     this.file = path.join(root, 'ai-services.json');
-    this.config = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : { providers: [] };
+    this.config = this.loadConfig();
+  }
+
+  private loadConfig(): Config {
+    if (!fs.existsSync(this.file)) return { providers: [] };
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as unknown;
+      if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { providers?: unknown }).providers)) {
+        const cfg = parsed as Config;
+        return {
+          providers: cfg.providers.filter(
+            (p): p is Stored => Boolean(p && typeof p === 'object' && typeof p.provider === 'string' && typeof p.model === 'string'),
+          ),
+          preferred: typeof cfg.preferred === 'string' ? cfg.preferred : undefined,
+        };
+      }
+    } catch {
+      // Corrupted ai-services.json must not crash Electron startup.
+    }
+    return { providers: [] };
   }
 
   info() {
@@ -256,14 +275,19 @@ export class AiService {
     throw lastError ?? new Error('Google 翻译请求失败');
   }
 
-  private async translateGoogle(texts: string[], signal?: AbortSignal): Promise<string[]> {
+  private async translateChunked(
+    texts: string[],
+    opts: { maxChars: number; maxItems: number; fallbackDelayMs: number },
+    requestChunk: (text: string, signal?: AbortSignal) => Promise<string>,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
     const results: string[] = [];
     const chunks: string[][] = [];
     let current: string[] = [];
     let currentLen = 0;
     for (const raw of texts) {
       const clean = raw.replace(/\r\n?/g, '\n');
-      if (current.length > 0 && (currentLen + clean.length + BATCH_SEP.length + 2 > 1800 || current.length >= 15)) {
+      if (current.length > 0 && (currentLen + clean.length + BATCH_SEP.length + 2 > opts.maxChars || current.length >= opts.maxItems)) {
         chunks.push(current);
         current = [];
         currentLen = 0;
@@ -277,25 +301,34 @@ export class AiService {
       if (c > 0) await sleep(150, signal);
       const chunk = chunks[c];
       if (chunk.length === 1) {
-        const single = await this.requestGoogleChunk(chunk[0], signal);
+        const single = await requestChunk(chunk[0], signal);
         results.push(single || chunk[0]);
         continue;
       }
       const joined = chunk.join(`\n${BATCH_SEP}\n`);
-      const translatedJoined = await this.requestGoogleChunk(joined, signal);
+      const translatedJoined = await requestChunk(joined, signal);
       const parts = translatedJoined.split(BATCH_SEP_RE).map(s => s.trim());
       if (parts.length === chunk.length && parts.every(Boolean)) {
         results.push(...parts);
       } else {
-        // Fallback to per-item translation when Google alters a separator so subtitle rows never shift.
+        // Fallback to per-item translation when the service alters a separator so subtitle rows never shift.
         for (let i = 0; i < chunk.length; i++) {
-          if (i > 0) await sleep(100, signal);
-          const single = await this.requestGoogleChunk(chunk[i], signal);
+          if (i > 0) await sleep(opts.fallbackDelayMs, signal);
+          const single = await requestChunk(chunk[i], signal);
           results.push(single || chunk[i]);
         }
       }
     }
     return results;
+  }
+
+  private translateGoogle(texts: string[], signal?: AbortSignal): Promise<string[]> {
+    return this.translateChunked(
+      texts,
+      { maxChars: 1800, maxItems: 15, fallbackDelayMs: 100 },
+      (text, sig) => this.requestGoogleChunk(text, sig),
+      signal,
+    );
   }
 
   private async getBingSession(signal?: AbortSignal, forceRefresh = false): Promise<BingSession> {
@@ -394,45 +427,13 @@ export class AiService {
     throw lastError ?? new Error('Bing 翻译请求失败');
   }
 
-  private async translateBing(texts: string[], signal?: AbortSignal): Promise<string[]> {
-    const results: string[] = [];
-    const chunks: string[][] = [];
-    let current: string[] = [];
-    let currentLen = 0;
-    for (const raw of texts) {
-      const clean = raw.replace(/\r\n?/g, '\n');
-      if (current.length > 0 && (currentLen + clean.length + BATCH_SEP.length + 2 > 900 || current.length >= 12)) {
-        chunks.push(current);
-        current = [];
-        currentLen = 0;
-      }
-      current.push(clean);
-      currentLen += clean.length + BATCH_SEP.length + 2;
-    }
-    if (current.length > 0) chunks.push(current);
-
-    for (let c = 0; c < chunks.length; c++) {
-      if (c > 0) await sleep(150, signal);
-      const chunk = chunks[c];
-      if (chunk.length === 1) {
-        const single = await this.requestBingChunk(chunk[0], signal);
-        results.push(single || chunk[0]);
-        continue;
-      }
-      const joined = chunk.join(`\n${BATCH_SEP}\n`);
-      const translatedJoined = await this.requestBingChunk(joined, signal);
-      const parts = translatedJoined.split(BATCH_SEP_RE).map(s => s.trim());
-      if (parts.length === chunk.length && parts.every(Boolean)) {
-        results.push(...parts);
-      } else {
-        for (let i = 0; i < chunk.length; i++) {
-          if (i > 0) await sleep(120, signal);
-          const single = await this.requestBingChunk(chunk[i], signal);
-          results.push(single || chunk[i]);
-        }
-      }
-    }
-    return results;
+  private translateBing(texts: string[], signal?: AbortSignal): Promise<string[]> {
+    return this.translateChunked(
+      texts,
+      { maxChars: 900, maxItems: 12, fallbackDelayMs: 120 },
+      (text, sig) => this.requestBingChunk(text, sig),
+      signal,
+    );
   }
 
   async listModels(input: ProviderInput): Promise<string[]> {

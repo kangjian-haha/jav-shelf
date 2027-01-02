@@ -22,52 +22,63 @@ export function ActorMergeModal({
   onNotify,
 }: ActorMergeModalProps) {
   const [allActors, setAllActors] = useState<ActorRecord[]>([]);
+  const [selectedCache, setSelectedCache] = useState<Record<string, ActorRecord>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
   const [merging, setMerging] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const reqIdRef = useRef(0);
 
   useDialogA11y(true, dialogRef, onClose, searchInputRef);
 
   useEffect(() => {
-    let alive = true;
+    const t = window.setTimeout(() => setDebouncedSearch(search.trim()), 200);
+    return () => window.clearTimeout(t);
+  }, [search]);
+
+  useEffect(() => {
+    const reqId = ++reqIdRef.current;
+    setLoading(true);
     api
-      .listActors()
-      .then((list) => {
-        if (!alive) return;
-        setAllActors(list.filter((a) => a.id !== targetActor.id));
+      .getActorPage(debouncedSearch, 'all', 1, 60, false)
+      .then((res) => {
+        if (reqId !== reqIdRef.current) return;
+        const items = res.items.filter((a) => a.id !== targetActor.id);
+        setAllActors(items);
+        setSelectedCache((prev) => {
+          const next = { ...prev };
+          for (const a of items) {
+            if (initialSelectedIds.includes(a.id) || next[a.id]) {
+              next[a.id] = a;
+            }
+          }
+          return next;
+        });
       })
       .catch((err) => {
-        if (alive) onNotify(err instanceof Error ? err.message : '加载演员列表失败');
+        if (reqId === reqIdRef.current) {
+          onNotify(err instanceof Error ? err.message : '加载演员列表失败');
+        }
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (reqId === reqIdRef.current) setLoading(false);
       });
-    return () => {
-      alive = false;
-    };
-  }, [targetActor.id, onNotify]);
+  }, [debouncedSearch, targetActor.id, initialSelectedIds, onNotify]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return allActors;
-    return allActors.filter(
-      (a) =>
-        a.name.toLowerCase().includes(q) ||
-        a.aliases.some((al) => al.toLowerCase().includes(q)),
-    );
-  }, [allActors, search]);
+  const filtered = allActors;
 
   const selectedActors = useMemo(
-    () => allActors.filter((a) => selectedIds.includes(a.id)),
-    [allActors, selectedIds],
+    () => selectedIds.map((id) => selectedCache[id] ?? allActors.find((a) => a.id === id)).filter((a): a is ActorRecord => Boolean(a)),
+    [allActors, selectedCache, selectedIds],
   );
 
-  const toggleSelect = (id: string) => {
+  const toggleSelect = (actor: ActorRecord) => {
+    setSelectedCache((prev) => ({ ...prev, [actor.id]: actor }));
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+      prev.includes(actor.id) ? prev.filter((item) => item !== actor.id) : [...prev, actor.id],
     );
   };
 
@@ -183,14 +194,14 @@ export function ActorMergeModal({
                   key={a.id}
                   type="button"
                   className={`actor-merge-row ${checked ? 'selected' : ''}`}
-                  onClick={() => toggleSelect(a.id)}
+                  onClick={() => toggleSelect(a)}
                 >
                   <span className={`actor-merge-check ${checked ? 'checked' : ''}`}>
                     {checked && <Check size={12} strokeWidth={3} />}
                   </span>
                   <div className="actor-merge-avatar">
                     {av ? (
-                      <img src={av} alt={a.name} />
+                      <img src={av} alt={a.name} loading="lazy" />
                     ) : (
                       <User size={16} color="var(--text-muted)" />
                     )}

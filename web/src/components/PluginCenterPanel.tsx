@@ -7,6 +7,7 @@ import type { InstalledPlugin, PluginIdentity, PluginAction, PluginState, VideoJ
 import { formatBytes } from '../api/client';
 import type { MovieFileRecord } from '../types';
 import { AiPluginPanel } from './AiPluginPanel';
+import { aiError as message } from './AiSettings';
 import { OperationProgress } from './OperationProgress';
 import { exportDefaults, modeLabels } from './PluginSettings';
 import { CustomSelect } from './CustomSelect';
@@ -18,10 +19,6 @@ const pluginStatuses = { enabled: '已启用', pending: '待配置', disabled: '
 const statusLabels: Record<VideoJob['status'], string> = {
   queued: '等待中', running: '处理中', completed: '已完成', failed: '失败', cancelled: '已取消',
 };
-
-function message(error: unknown) {
-  return String(error).replace(/^Error: Error invoking remote method '[^']+': Error: /, '');
-}
 
 function getPluginVisual(plugin: PluginIdentity | InstalledPlugin) {
   const pageType = 'page' in plugin ? plugin.page.type : undefined;
