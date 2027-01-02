@@ -11,6 +11,7 @@ import {
   Grid2x2,
   Heart,
   LayoutGrid,
+  Library,
   List,
   Plus,
   RefreshCw,
@@ -24,13 +25,14 @@ import { ActorAvatarPickerModal } from './ActorAvatarPickerModal';
 import { ActorFavoriteButton } from './ActorFavoriteButton';
 import { ActorMergeModal } from './ActorMergeModal';
 import { CustomSelect } from './CustomSelect';
+import { BookshelfView } from './BookshelfView';
 import { MovieCard } from './MovieCard';
 import { JavDbWordmarkSvg, SiteLogo } from './SiteLogo';
 import javbusLogoUrl from '../assets/javbus-logo.png';
 
 interface ActorDetailProps {
   actorId: string;
-  initialViewMode: 'poster' | 'landscape' | 'list';
+  initialViewMode: 'poster' | 'landscape' | 'shelf' | 'list';
   onBack: () => void;
   onOpenMovie: (movie: MovieSummary, originRect?: DOMRect) => void;
   onQuickPlay: (movie: MovieSummary) => void;
@@ -81,7 +83,7 @@ export function ActorDetail({
     actors: ActorRecord[];
   } | null>(null);
 
-  const [viewMode, setViewMode] = useState<'poster' | 'landscape' | 'list'>(initialViewMode);
+  const [viewMode, setViewMode] = useState<'poster' | 'landscape' | 'shelf' | 'list'>(initialViewMode);
   const [sortBy, setSortBy] = useState<
     'release_desc' | 'added_desc' | 'community_rating_desc' | 'rating_desc' | 'size_desc'
   >('release_desc');
@@ -769,6 +771,16 @@ export function ActorDetail({
             </button>
             <button
               type="button"
+              aria-pressed={viewMode === 'shelf'}
+              aria-label="实体书架视图"
+              className={viewMode === 'shelf' ? 'active' : ''}
+              onClick={() => setViewMode('shelf')}
+              title="实体书架视图（盒脊书架 + 3D 展台）"
+            >
+              <Library size={15} />
+            </button>
+            <button
+              type="button"
               aria-pressed={viewMode === 'list'}
               aria-label="详细列表"
               className={viewMode === 'list' ? 'active' : ''}
@@ -787,6 +799,12 @@ export function ActorDetail({
           <Film size={32} color="var(--text-muted)" />
           <h3>当前筛选条件下暂无作品</h3>
         </div>
+      ) : viewMode === 'shelf' ? (
+        <BookshelfView
+          movies={movies}
+          onOpenMovie={(movie, rect) => onOpenMovie(movie, rect)}
+          onQuickPlay={(movie) => onQuickPlay(movie)}
+        />
       ) : (
         <div
           className={

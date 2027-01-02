@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Box,
   Captions,
   Check,
   CheckCircle2,
@@ -30,6 +31,7 @@ import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl, openE
 import type { MovieFileRecord, MovieSummary, SubtitleTrack } from '../types';
 import type { FileAction } from '../../../shared/plugins';
 import { CustomSelect } from './CustomSelect';
+import { DvdCase3DModal } from './DvdCase3DModal';
 import { InlineVideoPlayer } from './InlineVideoPlayer';
 import { MovieEditModal } from './MovieEditModal';
 import { MovieSpecBadges } from './MovieSpecBadges';
@@ -87,6 +89,7 @@ export function MovieDetail({
   const [display, setDisplay] = useState(() => localStorage.getItem('shelf.translationDisplay') || 'zh');
   const [codeCopied, setCodeCopied] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [show3DCase, setShow3DCase] = useState(false);
   const [siteBaseUrls, setSiteBaseUrls] = useState<{ javbus: string; javdb: string }>({
     javbus: 'https://www.javbus.com',
     javdb: 'https://javdb.com',
@@ -115,7 +118,7 @@ export function MovieDetail({
     dialogRef,
     onClose,
     undefined,
-    lightboxIndex !== null || showRescrapeModal || showEditModal,
+    lightboxIndex !== null || show3DCase || showRescrapeModal || showEditModal,
   );
 
   const modalOrigin = useMemo(() => {
@@ -480,23 +483,34 @@ export function MovieDetail({
             )}
             <div className="detail-left-content">
               {fanartUrl || coverUrl ? (
-                <button
-                  type="button"
-                  className="detail-cover-stage clickable"
-                  title="点击预览高清大图与剧照画廊"
-                  aria-label={`查看大图${galleryItems.length > 1 ? `（共 ${galleryItems.length} 张）` : ''}`}
-                  onClick={() => openLightboxUrl(fanartUrl || coverUrl)}
-                >
-                  <PosterImage
-                    src={(fanartUrl || coverUrl)!}
-                    alt={movie.title}
-                    framing="landscape"
-                  />
-                  <span className="detail-cover-hint">
-                    <Expand size={12} />
-                    查看大图{galleryItems.length > 1 ? ` · ${galleryItems.length} 张` : ''}
-                  </span>
-                </button>
+                <div className="detail-cover-wrap">
+                  <button
+                    type="button"
+                    className="detail-cover-stage clickable"
+                    title="点击预览高清大图与剧照画廊"
+                    aria-label={`查看大图${galleryItems.length > 1 ? `（共 ${galleryItems.length} 张）` : ''}`}
+                    onClick={() => openLightboxUrl(fanartUrl || coverUrl)}
+                  >
+                    <PosterImage
+                      src={(fanartUrl || coverUrl)!}
+                      alt={movie.title}
+                      framing="landscape"
+                    />
+                    <span className="detail-cover-hint">
+                      <Expand size={12} />
+                      查看大图{galleryItems.length > 1 ? ` · ${galleryItems.length} 张` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="detail-cover-3d-btn"
+                    title="以 3D 实体 DVD 包装盒形式旋转预览封面、盒脊与封底"
+                    onClick={() => setShow3DCase(true)}
+                  >
+                    <Box size={13} />
+                    <span>3D 碟盒</span>
+                  </button>
+                </div>
               ) : (
                 <div className="detail-cover-stage">
                   <div className="poster-fallback">
@@ -1038,6 +1052,16 @@ export function MovieDetail({
             onClose={() => setShowEditModal(false)}
             onSaved={(updated) => onUpdated(updated)}
             onNotify={onNotify}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {show3DCase && (fanartUrl || coverUrl) && (
+          <DvdCase3DModal
+            movie={movie}
+            imageUrl={(fanartUrl || coverUrl)!}
+            onClose={() => setShow3DCase(false)}
           />
         )}
       </AnimatePresence>

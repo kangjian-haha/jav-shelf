@@ -17,6 +17,7 @@ import {
   Home,
   Layers,
   LayoutGrid,
+  Library,
   List,
   Moon,
   Puzzle,
@@ -67,12 +68,13 @@ import { DashboardPanel } from './components/DashboardPanel';
 import { HomePanel } from './components/HomePanel';
 import { PluginCenterPanel, type PluginView } from './components/PluginCenterPanel';
 import { PageControls } from './components/PageControls';
+import { BookshelfView } from './components/BookshelfView';
 import { aiError } from './components/AiSettings';
 import type { FileAction, PluginState } from '../../shared/plugins';
 import type { UpdaterState } from '../../shared/updater';
 
 type ActiveTab = 'home' | 'library' | 'dashboard' | 'actors' | 'studios' | 'taxonomy' | 'drives' | 'scraper' | 'plugins' | 'settings';
-type ViewMode = 'poster' | 'landscape' | 'list' | 'folder';
+type ViewMode = 'poster' | 'landscape' | 'shelf' | 'list' | 'folder';
 
 const DEFAULT_SIDEBAR_MENU_ORDER: ActiveTab[] = [
   'home',
@@ -435,6 +437,20 @@ export function App() {
     }
   }, []);
 
+  const pageSize = viewMode === 'shelf' ? 96 : 48;
+
+  const handleChangeViewMode = useCallback((next: ViewMode) => {
+    setViewMode((prev) => {
+      if ((prev === 'shelf') !== (next === 'shelf')) {
+        setPage(1);
+      }
+      return next;
+    });
+    if (next === 'folder' || next === 'shelf') {
+      setSelectMode(false);
+    }
+  }, []);
+
   const loadMovies = useCallback(async (silent = false) => {
     const reqId = ++moviesReqIdRef.current;
     if (!silent) setLoading(true);
@@ -456,7 +472,7 @@ export function App() {
         scrapeStatus,
         sortBy,
         page,
-        pageSize: 48,
+        pageSize,
       });
       if (reqId !== moviesReqIdRef.current) return;
       setMovies(res.items);
@@ -484,6 +500,7 @@ export function App() {
     scrapeStatus,
     sortBy,
     page,
+    pageSize,
     notify,
   ]);
 
@@ -600,7 +617,7 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const totalPages = Math.max(1, Math.ceil(totalMovies / 48));
+  const totalPages = Math.max(1, Math.ceil(totalMovies / pageSize));
   const isLightMode = Boolean(getBaseBgTheme(themeConfig.bg).isLight);
   const pageKey =
     tab === 'actors' && viewingActorId
@@ -1071,7 +1088,7 @@ export function App() {
               />
 
               <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-                {viewMode !== 'folder' && (
+                {viewMode !== 'folder' && viewMode !== 'shelf' && (
                   <button
                     type="button"
                     className={`btn btn-sm ${selectMode ? 'btn-primary' : 'btn-secondary'}`}
@@ -1092,7 +1109,7 @@ export function App() {
                     className={viewMode === 'poster' ? 'active' : ''}
                     aria-pressed={viewMode === 'poster'}
                     aria-label="竖版海报墙"
-                    onClick={() => setViewMode('poster')}
+                    onClick={() => handleChangeViewMode('poster')}
                     title="竖版海报墙"
                   >
                     <LayoutGrid size={15} />
@@ -1102,17 +1119,27 @@ export function App() {
                     className={viewMode === 'landscape' ? 'active' : ''}
                     aria-pressed={viewMode === 'landscape'}
                     aria-label="横版大图墙"
-                    onClick={() => setViewMode('landscape')}
+                    onClick={() => handleChangeViewMode('landscape')}
                     title="横版大图墙"
                   >
                     <Grid2x2 size={15} />
                   </button>
                   <button
                     type="button"
+                    className={viewMode === 'shelf' ? 'active' : ''}
+                    aria-pressed={viewMode === 'shelf'}
+                    aria-label="实体书架视图"
+                    onClick={() => handleChangeViewMode('shelf')}
+                    title="实体书架视图（盒脊书架 + 3D 展台）"
+                  >
+                    <Library size={15} />
+                  </button>
+                  <button
+                    type="button"
                     className={viewMode === 'list' ? 'active' : ''}
                     aria-pressed={viewMode === 'list'}
                     aria-label="详细列表"
-                    onClick={() => setViewMode('list')}
+                    onClick={() => handleChangeViewMode('list')}
                     title="详细列表"
                   >
                     <List size={15} />
@@ -1122,10 +1149,7 @@ export function App() {
                     className={viewMode === 'folder' ? 'active' : ''}
                     aria-pressed={viewMode === 'folder'}
                     aria-label="按硬盘目录浏览"
-                    onClick={() => {
-                      setSelectMode(false);
-                      setViewMode('folder');
-                    }}
+                    onClick={() => handleChangeViewMode('folder')}
                     title="按硬盘文件夹目录浏览"
                   >
                     <FolderTree size={15} />
@@ -1352,36 +1376,44 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  <div
-                    className={
-                      viewMode === 'poster'
-                        ? 'movie-grid-poster'
-                        : viewMode === 'landscape'
-                          ? 'movie-grid-landscape'
-                          : 'movie-list'
-                    }
-                  >
-                    {movies.map((movie) => (
-                      <MovieCard
-                        key={movie.id}
-                        movie={movie}
-                        viewMode={viewMode}
-                        selectMode={selectMode}
-                        selected={selectedIds.includes(movie.id)}
-                        onSelect={() =>
-                          setSelectedIds((prev) =>
-                            prev.includes(movie.id) ? prev.filter((id) => id !== movie.id) : [...prev, movie.id],
-                          )
-                        }
-                        onOpen={(rect) => openMovieWithRect(movie, rect)}
-                        onQuickPlay={() => void handleQuickPlay(movie)}
-                      />
-                    ))}
-                  </div>
+                  {viewMode === 'shelf' ? (
+                    <BookshelfView
+                      movies={movies}
+                      onOpenMovie={(movie, rect) => openMovieWithRect(movie, rect)}
+                      onQuickPlay={(movie) => void handleQuickPlay(movie)}
+                    />
+                  ) : (
+                    <div
+                      className={
+                        viewMode === 'poster'
+                          ? 'movie-grid-poster'
+                          : viewMode === 'landscape'
+                            ? 'movie-grid-landscape'
+                            : 'movie-list'
+                      }
+                    >
+                      {movies.map((movie) => (
+                        <MovieCard
+                          key={movie.id}
+                          movie={movie}
+                          viewMode={viewMode}
+                          selectMode={selectMode}
+                          selected={selectedIds.includes(movie.id)}
+                          onSelect={() =>
+                            setSelectedIds((prev) =>
+                              prev.includes(movie.id) ? prev.filter((id) => id !== movie.id) : [...prev, movie.id],
+                            )
+                          }
+                          onOpen={(rect) => openMovieWithRect(movie, rect)}
+                          onQuickPlay={() => void handleQuickPlay(movie)}
+                        />
+                      ))}
+                    </div>
+                  )}
 
                   {totalPages > 1 && (
                     <div style={{ display: 'flex', justifyContent: 'center', marginTop: 28 }}>
-                      <PageControls page={page} total={totalMovies} pageSize={48} onChange={setPage} />
+                      <PageControls page={page} total={totalMovies} pageSize={pageSize} onChange={setPage} />
                     </div>
                   )}
                 </>

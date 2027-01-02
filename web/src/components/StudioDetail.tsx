@@ -3,27 +3,32 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Building2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   Film,
   Grid2x2,
   Heart,
   LayoutGrid,
+  Library,
   List,
   Star,
   User,
   Users,
+  X,
 } from 'lucide-react';
 import { api, formatBytes, mediaUrl } from '../api/client';
 import type { MovieSummary, StudioDetailResponse } from '../types';
 import { CustomSelect } from './CustomSelect';
+import { BookshelfView } from './BookshelfView';
 import { MovieCard } from './MovieCard';
 import { resolveBundledStudioLogo } from './studioAssets';
 
 interface StudioDetailProps {
   studioName: string;
-  initialViewMode: 'poster' | 'landscape' | 'list';
+  initialViewMode: 'poster' | 'landscape' | 'shelf' | 'list';
   onBack: () => void;
   onOpenMovie: (movie: MovieSummary, originRect?: DOMRect) => void;
   onQuickPlay: (movie: MovieSummary) => void;
@@ -48,7 +53,8 @@ export function StudioDetail({
   const [loadingMovies, setLoadingMovies] = useState(true);
 
   const [selectedActorId, setSelectedActorId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'poster' | 'landscape' | 'list'>(initialViewMode);
+  const [actorsExpanded, setActorsExpanded] = useState(false);
+  const [viewMode, setViewMode] = useState<'poster' | 'landscape' | 'shelf' | 'list'>(initialViewMode);
   const [sortBy, setSortBy] = useState<
     'release_desc' | 'added_desc' | 'community_rating_desc' | 'rating_desc' | 'size_desc'
   >('release_desc');
@@ -133,6 +139,21 @@ export function StudioDetail({
     const art = detail?.studio.sampleFanart || movies.find((m) => m.fanartPath)?.fanartPath;
     return mediaUrl(art);
   }, [detail?.studio.sampleFanart, movies]);
+
+  useEffect(() => {
+    if (!actorsExpanded) return;
+    const el = actorRowRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [actorsExpanded, detail?.actors.length]);
 
   const scrollActorRow = (direction: 'left' | 'right') => {
     const el = actorRowRef.current;
@@ -259,99 +280,132 @@ export function StudioDetail({
             </div>
           </div>
 
-          {/* Integrated Horizontal Actor Portrait Strip inside the Hero Card */}
+          {/* Integrated Horizontal Actor Portrait Strip inside the Hero Card (collapsed by default) */}
           {actors.length > 0 && (
-            <div className="studio-hero-actors">
+            <div className={`studio-hero-actors ${actorsExpanded ? '' : 'is-collapsed'}`}>
               <div className="studio-actors-header">
-                <h2
-                  style={{
-                    margin: 0,
-                    fontSize: 14.5,
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 7,
-                  }}
-                >
-                  <Users size={14} color="var(--accent)" />
-                  出演演员
-                  <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: 12.5 }}>
-                    ({actors.length})
-                  </span>
-                </h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="studio-actors-toggle-title"
+                    aria-expanded={actorsExpanded}
+                    onClick={() => setActorsExpanded((v) => !v)}
+                  >
+                    <Users size={14} color="var(--accent)" />
+                    <span>出演演员</span>
+                    <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: 12.5 }}>
+                      ({actors.length})
+                    </span>
+                  </button>
+
+                  {selectedActor && (
+                    <span className="studio-actor-filter-pill">
+                      <span>已筛选：{selectedActor.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`清除演员「${selectedActor.name}」筛选`}
+                        onClick={() => setSelectedActorId(null)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )}
+                </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {actorsExpanded && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm studio-row-scroll-btn"
+                        aria-label="向左滚动演员列表"
+                        onClick={() => scrollActorRow('left')}
+                      >
+                        <ChevronLeft size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm studio-row-scroll-btn"
+                        aria-label="向右滚动演员列表"
+                        onClick={() => scrollActorRow('right')}
+                      >
+                        <ChevronRight size={14} />
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm studio-row-scroll-btn"
-                    aria-label="向左滚动演员列表"
-                    onClick={() => scrollActorRow('left')}
+                    className="btn btn-secondary btn-sm"
+                    aria-expanded={actorsExpanded}
+                    onClick={() => setActorsExpanded((v) => !v)}
                   >
-                    <ChevronLeft size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm studio-row-scroll-btn"
-                    aria-label="向右滚动演员列表"
-                    onClick={() => scrollActorRow('right')}
-                  >
-                    <ChevronRight size={14} />
+                    {actorsExpanded ? (
+                      <>
+                        收起 <ChevronUp size={14} />
+                      </>
+                    ) : (
+                      <>
+                        展开演员列表 <ChevronDown size={14} />
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
 
-              <div className="studio-actors-row" ref={actorRowRef} role="group" aria-label="按出演演员筛选">
-                {/* "All Actors" Portrait Card */}
-                <button
-                  type="button"
-                  aria-pressed={selectedActorId === null}
-                  className={`studio-actor-card ${selectedActorId === null ? 'active' : ''}`}
-                  onClick={() => setSelectedActorId(null)}
-                >
-                  <div className="studio-actor-thumb studio-actor-all-thumb">
-                    <Users size={30} />
-                  </div>
-                  <div className="studio-actor-meta">
-                    <div className="studio-actor-name">全部演员</div>
-                    <div className="studio-actor-count mono">{stats.totalMovies} 部</div>
-                  </div>
-                </button>
+              {actorsExpanded && (
+                <div className="studio-actors-row" ref={actorRowRef} role="group" aria-label="按出演演员筛选">
+                  {/* "All Actors" Portrait Card */}
+                  <button
+                    type="button"
+                    aria-pressed={selectedActorId === null}
+                    className={`studio-actor-card ${selectedActorId === null ? 'active' : ''}`}
+                    onClick={() => setSelectedActorId(null)}
+                  >
+                    <div className="studio-actor-thumb studio-actor-all-thumb">
+                      <Users size={30} />
+                    </div>
+                    <div className="studio-actor-meta">
+                      <div className="studio-actor-name">全部演员</div>
+                      <div className="studio-actor-count mono">{stats.totalMovies} 部</div>
+                    </div>
+                  </button>
 
-                {actors.map((actor) => {
-                  const active = selectedActorId === actor.id;
-                  const avatarUrl = mediaUrl(actor.avatarPath);
+                  {actors.map((actor) => {
+                    const active = selectedActorId === actor.id;
+                    const avatarUrl = mediaUrl(actor.avatarPath);
 
-                  return (
-                    <button
-                      key={actor.id}
-                      type="button"
-                      aria-pressed={active}
-                      className={`studio-actor-card ${active ? 'active' : ''}`}
-                      onClick={() => setSelectedActorId((prev) => (prev === actor.id ? null : actor.id))}
-                      title={`筛选「${actor.name}」在 ${detail.studio.name} 的 ${actor.movieCount} 部作品`}
-                    >
-                      <div className="studio-actor-thumb">
-                        {avatarUrl ? (
-                          <img
-                            src={avatarUrl}
-                            alt={actor.name}
-                            loading="lazy"
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 20%' }}
-                          />
-                        ) : (
-                          <User size={28} strokeWidth={1.6} color="var(--text-muted)" />
-                        )}
-                      </div>
-                      <div className="studio-actor-meta">
-                        <div className="studio-actor-name" title={actor.name}>
-                          {actor.name}
+                    return (
+                      <button
+                        key={actor.id}
+                        type="button"
+                        aria-pressed={active}
+                        className={`studio-actor-card ${active ? 'active' : ''}`}
+                        onClick={() => setSelectedActorId((prev) => (prev === actor.id ? null : actor.id))}
+                        title={`筛选「${actor.name}」在 ${detail.studio.name} 的 ${actor.movieCount} 部作品`}
+                      >
+                        <div className="studio-actor-thumb">
+                          {avatarUrl ? (
+                            <img
+                              src={avatarUrl}
+                              alt={actor.name}
+                              loading="lazy"
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 20%' }}
+                            />
+                          ) : (
+                            <User size={28} strokeWidth={1.6} color="var(--text-muted)" />
+                          )}
                         </div>
-                        <div className="studio-actor-count mono">{actor.movieCount} 部</div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                        <div className="studio-actor-meta">
+                          <div className="studio-actor-name" title={actor.name}>
+                            {actor.name}
+                          </div>
+                          <div className="studio-actor-count mono">{actor.movieCount} 部</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -449,6 +503,16 @@ export function StudioDetail({
             </button>
             <button
               type="button"
+              aria-pressed={viewMode === 'shelf'}
+              aria-label="实体书架视图"
+              className={viewMode === 'shelf' ? 'active' : ''}
+              onClick={() => setViewMode('shelf')}
+              title="实体书架视图（盒脊书架 + 3D 展台）"
+            >
+              <Library size={15} />
+            </button>
+            <button
+              type="button"
               aria-pressed={viewMode === 'list'}
               aria-label="详细列表"
               className={viewMode === 'list' ? 'active' : ''}
@@ -480,6 +544,12 @@ export function StudioDetail({
             </button>
           )}
         </div>
+      ) : viewMode === 'shelf' ? (
+        <BookshelfView
+          movies={movies}
+          onOpenMovie={(movie, rect) => onOpenMovie(movie, rect)}
+          onQuickPlay={(movie) => onQuickPlay(movie)}
+        />
       ) : (
         <div
           className={
