@@ -37,7 +37,7 @@ function getPluginVisual(plugin: PluginIdentity | InstalledPlugin) {
   return { Icon: Puzzle, tone: 'default' as const };
 }
 
-export type PluginView = 'list' | 'discover' | 'queue' | { pluginId: string; file?: MovieFileRecord };
+export type PluginView = 'list' | 'discover' | 'queue' | { pluginId: string; file?: MovieFileRecord; inputPaths?: string[] };
 
 interface PluginCenterProps {
   view: PluginView;
@@ -130,15 +130,17 @@ export function PluginCenterPanel({ view, onView, onSettings, onNotify }: Plugin
   );
 
   if (typeof view === 'object') {
-    const { file, pluginId } = view;
+    const { file, inputPaths, pluginId } = view;
     const plugin = installed.find(item => item.id === pluginId);
     if (!plugin || !plugin.enabled || plugin.removing || ![1, 2].includes(plugin.apiVersion)) return null;
+    const detailKey = `${plugin.id}:${file?.id ?? ''}:${(inputPaths ?? []).join('|')}`;
     return (
       <PluginDetailPage
-        key={plugin.id}
+        key={detailKey}
         plugin={plugin}
         state={state}
         file={file}
+        initialInputPaths={inputPaths}
         ready={ready}
         jobsCount={jobs.length}
         feedback={feedback}
@@ -425,6 +427,7 @@ interface PluginDetailPageProps {
   plugin: InstalledPlugin;
   state: PluginState;
   file?: MovieFileRecord;
+  initialInputPaths?: string[];
   ready: boolean;
   jobsCount: number;
   feedback: ReactNode;
@@ -438,13 +441,13 @@ function normalizeInputPath(raw: string) {
 }
 
 function PluginDetailPage({
-  plugin, state, file, ready, jobsCount, feedback, run, onView, onSettings,
+  plugin, state, file, initialInputPaths, ready, jobsCount, feedback, run, onView, onSettings,
 }: PluginDetailPageProps) {
   const { Icon: DetailIcon, tone: detailTone } = getPluginVisual(plugin);
   const isTranslate = plugin.page.type === 'ai.translate';
   const kind: 'video' | 'subtitle' = isTranslate ? 'subtitle' : 'video';
   const [useLibraryFile, setUseLibraryFile] = useState(Boolean(file && !isTranslate));
-  const [customPaths, setCustomPaths] = useState<string[]>([]);
+  const [customPaths, setCustomPaths] = useState<string[]>(() => initialInputPaths ?? []);
   const [draftPath, setDraftPath] = useState('');
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState('');

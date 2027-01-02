@@ -243,6 +243,7 @@ export interface PluginBridge {
   gpuInfo(): Promise<SpeechHardware>;
   translate(movieId: string, service: ServiceChoice, includePlot: boolean): Promise<Translation>;
   pickFiles(kind: 'video' | 'subtitle'): Promise<string[]>;
+  resolveSubtitlePath(fileId: string, fileName: string): Promise<string>;
   run(action: PluginAction): Promise<boolean>;
   subscribe(listener: (state: PluginState) => void): () => void;
 }

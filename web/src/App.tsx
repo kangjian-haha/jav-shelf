@@ -198,7 +198,8 @@ export function App() {
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [fileActions, setFileActions] = useState<FileAction[]>([]);
-  const [canTranslate, setCanTranslate] = useState(false);
+  const [translatePluginId, setTranslatePluginId] = useState<string>();
+  const canTranslate = Boolean(translatePluginId);
   const [translateIds, setTranslateIds] = useState<string[]>([]);
   const [jobCount, setJobCount] = useState(0);
   const [pluginView, setPluginView] = useState<PluginView>('list');
@@ -232,7 +233,8 @@ export function App() {
     const bridge = window.javShelfDesktop?.plugins;
     if (!bridge) return;
     const sync = (state: PluginState) => {
-      setCanTranslate(state.installed.some(item => item.page.type === 'ai.translate' && item.enabled && !item.removing));
+      const translatePlugin = state.installed.find(item => item.page.type === 'ai.translate' && item.enabled && !item.removing);
+      setTranslatePluginId(translatePlugin?.id);
       setFileActions(previous => JSON.stringify(previous) === JSON.stringify(state.fileActions) ? previous : state.fileActions);
       setJobCount(state.jobs.filter((j) => j.status === 'queued' || j.status === 'running').length);
     };
@@ -1650,6 +1652,19 @@ export function App() {
             initialOpenWebPlayer={activeMovie.openWebPlayer}
             fileActions={fileActions}
             onTranslate={canTranslate ? () => setTranslateIds([activeMovie.movie.id]) : undefined}
+            onTranslateSubtitle={translatePluginId ? async (file, track) => {
+              const pluginsBridge = window.javShelfDesktop?.plugins;
+              if (!pluginsBridge) return;
+              try {
+                const subtitlePath = await pluginsBridge.resolveSubtitlePath(file.id, track.fileName);
+                setActiveMovie(null);
+                setPluginView({ pluginId: translatePluginId, inputPaths: [subtitlePath] });
+                setTab('plugins');
+              } catch (err) {
+                const text = String(err).replace(/^Error: Error invoking remote method '[^']+': Error: /, '');
+                notify(text);
+              }
+            } : undefined}
             onOpenPlugin={(pluginId, file) => {
               setActiveMovie(null);
               setPluginView({ pluginId, file });

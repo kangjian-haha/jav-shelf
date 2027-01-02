@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Captions,
   Check,
   CheckCircle2,
   Puzzle,
@@ -26,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, formatBytes, formatDuration, isLocalDesktopClient, mediaUrl } from '../api/client';
-import type { MovieFileRecord, MovieSummary } from '../types';
+import type { MovieFileRecord, MovieSummary, SubtitleTrack } from '../types';
 import type { FileAction } from '../../../shared/plugins';
 import { CustomSelect } from './CustomSelect';
 import { InlineVideoPlayer } from './InlineVideoPlayer';
@@ -48,6 +49,7 @@ interface MovieDetailProps {
   movie: MovieSummary;
   fileActions: FileAction[];
   onTranslate?: () => void;
+  onTranslateSubtitle?: (file: MovieFileRecord, track: SubtitleTrack) => Promise<void> | void;
   onOpenPlugin: (pluginId: string, file: MovieFileRecord) => void;
   originRect?: OriginRect | null;
   initialOpenWebPlayer?: boolean;
@@ -63,6 +65,7 @@ export function MovieDetail({
   movie,
   fileActions,
   onTranslate,
+  onTranslateSubtitle,
   onOpenPlugin,
   originRect,
   initialOpenWebPlayer = false,
@@ -74,6 +77,8 @@ export function MovieDetail({
   onNotify,
 }: MovieDetailProps) {
   const [selectedFileId, setSelectedFileId] = useState<string>(movie.files[0]?.id ?? '');
+  const [subtitles, setSubtitles] = useState<SubtitleTrack[]>([]);
+  const [translatingSubFile, setTranslatingSubFile] = useState<string | null>(null);
   const [showWebPlayer, setShowWebPlayer] = useState(initialOpenWebPlayer);
   const [newTag, setNewTag] = useState('');
   const [showRescrapeModal, setShowRescrapeModal] = useState(false);
@@ -168,6 +173,35 @@ export function MovieDetail({
   const activeFile = movie.files.find((f) => f.id === selectedFileId) ?? movie.files[0];
   const { driveName, driveOnline } = activeFile ?? movie;
   const sameDrive = movie.files.every((f) => f.driveId === activeFile.driveId);
+
+  useEffect(() => {
+    if (!activeFile || !driveOnline) {
+      setSubtitles([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getFileSubtitles(activeFile.id)
+      .then((res) => {
+        if (!cancelled) setSubtitles(res.tracks ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setSubtitles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFile?.id, driveOnline]);
+
+  const handleTranslateSubtitle = async (track: SubtitleTrack) => {
+    if (!activeFile || !onTranslateSubtitle || translatingSubFile) return;
+    setTranslatingSubFile(track.fileName);
+    try {
+      await onTranslateSubtitle(activeFile, track);
+    } finally {
+      setTranslatingSubFile(null);
+    }
+  };
 
   const coverUrl = mediaUrl(movie.posterPath || movie.fanartPath);
   const fanartUrl = mediaUrl(movie.fanartPath || movie.posterPath);
@@ -551,6 +585,43 @@ export function MovieDetail({
                     );
                   })}
                 </div>
+                {subtitles.length > 0 && (
+                  <div className="detail-subtitles" aria-label="外挂字幕">
+                    <div className="detail-subtitles-heading">
+                      <Captions size={13} />
+                      <span>外挂字幕</span>
+                      <span className="mono">{subtitles.length}</span>
+                    </div>
+                    <div className="detail-subtitle-list">
+                      {subtitles.map((track) => {
+                        const isSrt = track.ext.toLowerCase() === '.srt';
+                        const badgeText = track.label && track.label !== track.fileName
+                          ? track.label
+                          : track.ext.replace(/^\./, '').toUpperCase();
+                        return (
+                          <div className="detail-subtitle-row" key={`${track.index}-${track.fileName}`} title={track.fileName}>
+                            <span className="detail-subtitle-name">
+                              <bdi dir="ltr">{track.fileName}</bdi>
+                            </span>
+                            <span className="detail-subtitle-badge">{badgeText}</span>
+                            {onTranslateSubtitle && isSrt && (
+                              <button
+                                type="button"
+                                className="detail-subtitle-translate"
+                                disabled={!driveOnline || translatingSubFile !== null}
+                                onClick={() => void handleTranslateSubtitle(track)}
+                                title={`使用 AI 翻译「${track.fileName}」`}
+                              >
+                                <Languages size={12} />
+                                <span>AI 翻译</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 {!driveOnline && <div className="offline">请接入「{driveName}」后播放。</div>}
               </section>
 

@@ -14,6 +14,7 @@ const SUB_EXTS = new Set(['.vtt', '.srt', '.ass', '.ssa']);
 
 function detectLanguageLabel(fileName: string): { label: string; lang: string } {
   const lower = fileName.toLowerCase();
+  if (/(bilingual|双语|雙語)/.test(lower)) return { label: '双语字幕', lang: 'zh' };
   if (/(chs|zh-cn|sc|gb|简体|简中)/.test(lower)) return { label: '简体中文', lang: 'zh' };
   if (/(cht|zh-tw|tc|big5|繁体|繁體|繁中)/.test(lower)) return { label: '繁體中文', lang: 'zh-Hant' };
   if (/(zh|cn|chi|中字|中文)/.test(lower)) return { label: '中文字幕', lang: 'zh' };

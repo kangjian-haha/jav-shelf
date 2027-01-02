@@ -74,6 +74,31 @@ describe('desktop AI settings and translation', () => {
     await expect(ai.translator(input)(['a', 'b'])).rejects.toThrow('不一致');
   });
 
+  it('recovers from batch mismatch by bisecting, unwrapping fences/containers, and preserving non-lexical cues', async () => {
+    const request = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      const userObj = JSON.parse(body.messages[1].content) as Record<string, string>;
+      const keys = Object.keys(userObj);
+      if (keys.length === 4) {
+        // Simulate DeepSeek dropping one key on a larger batch
+        return Response.json({ choices: [{ message: { content: '{"0":"一","1":"二","2":"三"}' } }] });
+      }
+      if (keys.length === 2 && userObj['0'] === 'おはよう') {
+        // Simulate markdown code fence + wrapper container object
+        return Response.json({
+          choices: [{ message: { content: '```json\n{"translations":{"0":"早上好","1":"谢谢"}}\n```' } }],
+        });
+      }
+      const mapped = Object.fromEntries(keys.map(k => [k, `译:${userObj[k]}`]));
+      return Response.json({ choices: [{ message: { content: JSON.stringify(mapped) } }] });
+    });
+    const ai = new AiService(root, vault, request);
+    ai.save(input, [], true);
+    const out = await ai.translator(input)(['おはよう', 'ありがとう', '...', '待って', '100', 'はい']);
+    expect(out).toEqual(['早上好', '谢谢', '...', '译:待って', '100', '译:はい']);
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
   it('allows local Ollama without a key and reports HTTP errors', async () => {
     const ai = new AiService(root, vault, async () => new Response(null, { status: 429 }));
     await expect(ai.listModels({ ...input, provider: 'ollama', url: 'http://127.0.0.1:11434/v1', key: '' })).rejects.toThrow('429');

@@ -315,6 +315,24 @@ async function registerPlugins(server: RunningServer, uiUrl: string) {
     });
     return selection.canceled ? [] : selection.filePaths;
   });
+  ipcMain.handle('plugins:resolve-subtitle-path', (event, fileId: string, fileName: string) => {
+    requireDesktop(event);
+    const cleaned = typeof fileName === 'string' ? fileName.trim() : '';
+    if (!cleaned || path.basename(cleaned) !== cleaned || /[\\/]/.test(cleaned) || cleaned === '.' || cleaned === '..') {
+      throw new Error('无效的字幕文件名');
+    }
+    if (path.extname(cleaned).toLowerCase() !== '.srt') {
+      throw new Error('目前仅支持翻译 UTF-8 SRT 字幕');
+    }
+    const file = server.repo.getMovieFileById(fileId);
+    if (!file?.driveOnline) throw new Error('文件不存在或所在硬盘离线');
+    const videoDir = path.dirname(path.join(file.driveRootPath, file.relativePath));
+    const subtitlePath = path.join(videoDir, cleaned);
+    if (path.dirname(subtitlePath) !== videoDir || !fs.existsSync(subtitlePath) || !fs.statSync(subtitlePath).isFile()) {
+      throw new Error('找不到对应的外挂字幕文件');
+    }
+    return subtitlePath;
+  });
   ipcMain.handle('plugins:run', async (event, action: PluginAction) => {
     requireDesktop(event);
     switch (action.type) {

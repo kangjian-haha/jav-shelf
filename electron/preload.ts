@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('javShelfDesktop', {
     gpuInfo: () => ipcRenderer.invoke('ai:gpu'),
     translate: (movieId, service, includePlot) => ipcRenderer.invoke('ai:translate', movieId, service, includePlot),
     pickFiles: (kind) => ipcRenderer.invoke('plugins:pick-files', kind),
+    resolveSubtitlePath: (fileId, fileName) => ipcRenderer.invoke('plugins:resolve-subtitle-path', fileId, fileName),
     run: (action) => ipcRenderer.invoke('plugins:run', action),
     subscribe: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, state: PluginState) => callback(state);

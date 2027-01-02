@@ -883,6 +883,102 @@
   display: block;
 }
 
+.detail-subtitles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.detail-subtitles-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.detail-subtitles-heading .mono {
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.detail-subtitle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 116px;
+  overflow-y: auto;
+}
+
+.detail-subtitle-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: var(--radius-md);
+  background: var(--bg-rail);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.detail-subtitle-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.detail-subtitle-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.detail-subtitle-translate {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--accent-emerald-soft);
+  color: var(--accent-emerald);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.detail-subtitle-translate:hover:not(:disabled) {
+  border-color: var(--accent-emerald);
+}
+
+.detail-subtitle-translate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.detail-subtitle-translate:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .detail-quick-card {
   border-top: 1px solid var(--border-default);
   padding-top: 12px;
