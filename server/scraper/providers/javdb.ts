@@ -359,51 +359,86 @@ export function parseJavDbDetailHtml(
     }
   };
 
-  const previewAnchors = $(
-    '.preview-images a.tile-item, .tile-images a.tile-item, .preview-images a[data-fancybox="gallery"], .tile-images a[data-fancybox="gallery"]',
-  );
-  previewAnchors.each((_, el) => {
-    const $el = $(el);
-    if ($el.hasClass('preview-video') || $el.hasClass('preview-video-container')) return;
-    const href = $el.attr('href')?.trim() || '';
-    if (href && isTrailerHref(href)) return;
-
-    const dataHref = $el.attr('data-src')?.trim() || $el.attr('data-href')?.trim() || '';
-    const img = $el.find('img').first();
-    if (img.hasClass('video-cover')) return;
-
-    const imgSrc =
-      img.attr('data-src')?.trim() ||
-      img.attr('data-original')?.trim() ||
-      img.attr('data-lazy-src')?.trim() ||
-      img.attr('src')?.trim() ||
-      null;
-
-    const fullCandidate =
-      (href && !href.startsWith('#') && !href.startsWith('javascript:') && isImageLikeUrl(href) ? href : null) ||
-      (dataHref && isImageLikeUrl(dataHref) ? dataHref : null);
-
-    const thumbCandidate =
-      imgSrc && !imgSrc.startsWith('data:') && !/\/covers\//i.test(imgSrc) ? imgSrc : null;
-
-    addStill(fullCandidate, thumbCandidate);
-  });
-
-  if (extrafanartUrls.length === 0) {
-    $('.preview-images img, .tile-images img').each((_, el) => {
-      const $img = $(el);
-      if ($img.hasClass('video-cover') || $img.closest('.preview-video, .preview-video-container').length > 0) {
-        return;
+  // Scope strictly to the official preview-images gallery (preferring .video-detail > :nth-child(3)),
+  // never touching 5th+ children such as .video-detail > div:nth-child(5) > div > article > div.message-body.
+  const EXCLUDED_STILL_ANCESTOR = '#reviews, .review-items, .comments';
+  const videoDetail = $('.video-detail').first();
+  const pickPreviewContainer = () => {
+    if (videoDetail.length > 0) {
+      const children = videoDetail.children();
+      // Exact :nth-child(3) match first (supports both direct .preview-images and Bulma article/.message-body wrapper)
+      const third = children.eq(2);
+      if (third.length > 0) {
+        const thirdPreview = third.is('.preview-images') ? third : third.find('.preview-images').first();
+        if (thirdPreview.length > 0) return thirdPreview;
       }
-      const src =
-        $img.attr('data-src')?.trim() ||
-        $img.attr('data-original')?.trim() ||
-        $img.attr('data-lazy-src')?.trim() ||
-        $img.attr('src')?.trim() ||
+      // Fallback: only inspect earlier children (indices 0..3) and stop before magnets / 5th+ sections
+      for (let i = 0; i < Math.min(children.length, 4); i++) {
+        const child = children.eq(i);
+        if (child.is('#magnets-content') || child.find('#magnets-content').length > 0) break;
+        const hit = child.is('.preview-images') ? child : child.find('.preview-images').first();
+        if (hit.length > 0 && hit.closest(EXCLUDED_STILL_ANCESTOR).length === 0) return hit;
+      }
+      return null;
+    }
+    const standalone = $('.preview-images')
+      .filter((_, el) => $(el).closest(EXCLUDED_STILL_ANCESTOR).length === 0)
+      .first();
+    return standalone.length > 0 ? standalone : null;
+  };
+  const previewContainer = pickPreviewContainer();
+
+  if (previewContainer) {
+    const previewAnchors = previewContainer
+      .find('a.tile-item, a[data-fancybox="gallery"]')
+      .filter((_, el) => $(el).closest(EXCLUDED_STILL_ANCESTOR).length === 0);
+
+    previewAnchors.each((_, el) => {
+      const $el = $(el);
+      if ($el.hasClass('preview-video') || $el.hasClass('preview-video-container')) return;
+      const href = $el.attr('href')?.trim() || '';
+      if (href && (isTrailerHref(href) || /\/(?:v|actors)\//i.test(href))) return;
+
+      const dataHref = $el.attr('data-src')?.trim() || $el.attr('data-href')?.trim() || '';
+      const img = $el.find('img').first();
+      if (img.hasClass('video-cover')) return;
+
+      const imgSrc =
+        img.attr('data-src')?.trim() ||
+        img.attr('data-original')?.trim() ||
+        img.attr('data-lazy-src')?.trim() ||
+        img.attr('src')?.trim() ||
         null;
-      if (!src || src.startsWith('data:') || /\/covers\//i.test(src)) return;
-      addStill(src, null);
+
+      const fullCandidate =
+        (href && !href.startsWith('#') && !href.startsWith('javascript:') && isImageLikeUrl(href) ? href : null) ||
+        (dataHref && isImageLikeUrl(dataHref) ? dataHref : null);
+
+      const thumbCandidate =
+        imgSrc && !imgSrc.startsWith('data:') && !/\/covers\//i.test(imgSrc) ? imgSrc : null;
+
+      addStill(fullCandidate, thumbCandidate);
     });
+
+    if (extrafanartUrls.length === 0) {
+      previewContainer
+        .find('img')
+        .filter((_, el) => $(el).closest(EXCLUDED_STILL_ANCESTOR).length === 0)
+        .each((_, el) => {
+          const $img = $(el);
+          if ($img.hasClass('video-cover') || $img.closest('.preview-video, .preview-video-container').length > 0) {
+            return;
+          }
+          const src =
+            $img.attr('data-src')?.trim() ||
+            $img.attr('data-original')?.trim() ||
+            $img.attr('data-lazy-src')?.trim() ||
+            $img.attr('src')?.trim() ||
+            null;
+          if (!src || src.startsWith('data:') || /\/covers\//i.test(src)) return;
+          addStill(src, null);
+        });
+    }
   }
 
   const cleanTitle = cleanJavDbTitle(titleRaw, canonicalCode);
@@ -427,7 +462,7 @@ export function parseJavDbDetailHtml(
     communityRatingCount,
     posterUrl: fanartUrl,
     fanartUrl,
-    extrafanartUrls: extrafanartUrls.slice(0, 12),
+    extrafanartUrls,
     ...(Object.keys(extrafanartFallbacks).length > 0 ? { extrafanartFallbacks } : {}),
     actors,
     actorGenders,

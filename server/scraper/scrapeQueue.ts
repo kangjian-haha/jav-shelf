@@ -580,7 +580,7 @@ export class ScrapeQueue {
     if (!fanartPath && posterPath) fanartPath = posterPath;
 
     const rawExtras = Array.isArray(metadata.extrafanartUrls) ? metadata.extrafanartUrls : [];
-    const maxExtras = Math.min(rawExtras.length, 8);
+    const maxExtras = rawExtras.length;
     const results: (string | null)[] = new Array(maxExtras).fill(null);
     let stillError: string | undefined;
 

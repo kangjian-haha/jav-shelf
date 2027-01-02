@@ -365,4 +365,67 @@ describe('JavDbProvider helpers', () => {
       ),
     ).toBe('https://javdb.com/search?q=x&f=actor');
   });
+
+  it('extracts all official preview stills from .video-detail > div:nth-child(3) without capping at 8/12 and excludes div:nth-child(5) message-body galleries', () => {
+    const officialAnchors = Array.from({ length: 15 }, (_, i) => `
+      <a class="tile-item" href="https://c0.jdbstatic.com/samples/ab/AB_${i + 1}.jpg" data-fancybox="gallery">
+        <img src="https://c0.jdbstatic.com/samples/ab/AB_${i + 1}_s.jpg" />
+      </a>
+    `).join('');
+
+    const html = `
+      <body>
+        <section>
+          <div>
+            <div class="video-detail">
+              <div class="header-wrap"><h2 class="title is-4"><strong>STILL-015</strong><strong class="current-title">全量剧照测试</strong></h2></div>
+              <div class="video-meta-panel">
+                <div class="column-video-cover"><img class="video-cover" src="https://c0.jdbstatic.com/covers/ab/AB.jpg" /></div>
+              </div>
+              <div class="columns">
+                <div class="column">
+                  <article class="message video-panel">
+                    <div class="message-body">
+                      <div class="tile-images preview-images">
+                        ${officialAnchors}
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              </div>
+              <div class="magnets-panel"></div>
+              <div class="columns">
+                <div class="column">
+                  <article class="message video-panel">
+                    <div class="message-body">
+                      <div class="tile-images preview-images">
+                        <a class="tile-item" href="https://c0.jdbstatic.com/reviews/noise_1.jpg" data-fancybox="gallery">
+                          <img src="https://c0.jdbstatic.com/reviews/noise_1_s.jpg" />
+                        </a>
+                        <a class="tile-item" href="https://c0.jdbstatic.com/reviews/noise_2.jpg" data-fancybox="gallery">
+                          <img src="https://c0.jdbstatic.com/reviews/noise_2_s.jpg" />
+                        </a>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </body>
+    `;
+
+    const parsed = parseJavDbDetailHtml(html, 'STILL-015', 'https://javdb.com');
+    expect(parsed).not.toBeNull();
+    expect(parsed!.extrafanartUrls).toHaveLength(15);
+    expect(parsed!.extrafanartUrls[0]).toBe('https://c0.jdbstatic.com/samples/ab/AB_1.jpg');
+    expect(parsed!.extrafanartUrls[14]).toBe('https://c0.jdbstatic.com/samples/ab/AB_15.jpg');
+    expect(parsed!.extrafanartUrls.some((u) => u.includes('noise_'))).toBe(false);
+
+    // Even if div:nth-child(3) has no preview-images and div:nth-child(5) has .preview-images, return empty
+    const noOfficialHtml = html.replace(officialAnchors, '').replace('tile-images preview-images', 'empty-box');
+    const parsedNoOfficial = parseJavDbDetailHtml(noOfficialHtml, 'STILL-015', 'https://javdb.com');
+    expect(parsedNoOfficial!.extrafanartUrls).toEqual([]);
+  });
 });

@@ -1231,7 +1231,7 @@ export function registerApiRoutes(
     };
   }>(
     '/api/integration/import-metadata',
-    { bodyLimit: 36 * 1024 * 1024 },
+    { bodyLimit: 64 * 1024 * 1024 },
     async (request, reply) => {
       const body = request.body ?? {};
       const meta = body.metadata;
@@ -1422,8 +1422,7 @@ export function registerApiRoutes(
         // Preview stills (extrafanart)
         const savedStills: string[] = [];
         if (Array.isArray(meta.stillsDataUrls) && meta.stillsDataUrls.length > 0) {
-          const maxStills = Math.min(meta.stillsDataUrls.length, 12);
-          for (let i = 0; i < maxStills; i++) {
+          for (let i = 0; i < meta.stillsDataUrls.length; i++) {
             const file = saveClippedImage(
               meta.stillsDataUrls[i],
               paths.extrafanartDir,
@@ -1435,8 +1434,7 @@ export function registerApiRoutes(
         } else if (Array.isArray(meta.stillsUrls) && meta.stillsUrls.length > 0) {
           fs.mkdirSync(paths.extrafanartDir, { recursive: true });
           const urls = meta.stillsUrls
-            .filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u.trim()))
-            .slice(0, 8);
+            .filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u.trim()));
           for (let i = 0; i < urls.length; i++) {
             const urlStr = urls[i].trim();
             const baseName = `${safeId}-${stamp}-${i + 1}`;

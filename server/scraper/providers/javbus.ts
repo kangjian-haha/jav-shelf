@@ -166,7 +166,7 @@ export class JavBusProvider implements ScraperProvider {
       durationSec,
       posterUrl,
       fanartUrl,
-      extrafanartUrls: extrafanartUrls.slice(0, 12),
+      extrafanartUrls,
       actors,
       actorGenders,
       ...(Object.keys(actorUrls).length > 0 ? { actorUrls } : {}),

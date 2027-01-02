@@ -99,7 +99,6 @@ ${matchLines.join('\n')}
   const DEFAULT_SERVER = ${JSON.stringify(origin)};
   const STORAGE_KEY_SERVER = 'jav_shelf_server_url';
   const STORAGE_KEY_HIDE_OWNED = 'jav_shelf_hide_owned';
-  const MAX_STILLS = 8;
 
   let serverUrl = (GM_getValue(STORAGE_KEY_SERVER, DEFAULT_SERVER) || DEFAULT_SERVER).replace(/\\/+$/, '');
   let hideOwned = Boolean(GM_getValue(STORAGE_KEY_HIDE_OWNED, false));
@@ -738,28 +737,75 @@ ${matchLines.join('\n')}
       }
     };
 
-    document
-      .querySelectorAll(
-        '.preview-images a.tile-item, .tile-images a.tile-item, .preview-images a[data-fancybox="gallery"], .tile-images a[data-fancybox="gallery"]',
-      )
-      .forEach((a) => {
-        if (a.classList.contains('preview-video') || a.classList.contains('preview-video-container')) return;
-        const href = (a.getAttribute('href') || '').trim();
-        if (href === '#preview-video' || /\\.(mp4|m3u8|webm)(?:[?#]|$)/i.test(href)) return;
-        const img = a.querySelector('img');
-        if (img?.classList.contains('video-cover')) return;
-        const dataHref = (a.getAttribute('data-src') || a.getAttribute('data-href') || '').trim();
-        const imgSrc =
-          img?.getAttribute('data-src') ||
-          img?.getAttribute('data-original') ||
-          img?.getAttribute('data-lazy-src') ||
-          img?.getAttribute('src');
-        const fullUrl =
-          (href && !href.startsWith('#') && !href.startsWith('javascript:') && isImageLike(href) ? href : null) ||
-          (dataHref && isImageLike(dataHref) ? dataHref : null) ||
-          (imgSrc && !/\\/covers\\//i.test(imgSrc) ? imgSrc : null);
-        if (fullUrl) addStill(fullUrl);
-      });
+    // Scope strictly to the official preview-images gallery (preferring .video-detail > :nth-child(3)),
+    // never touching 5th+ children such as .video-detail > div:nth-child(5) > div > article > div.message-body.
+    const excludedAncestor = '#reviews, .review-items, .comments';
+    const videoDetail = document.querySelector('.video-detail');
+    const pickPreviewContainer = () => {
+      if (videoDetail) {
+        const children = Array.from(videoDetail.children);
+        const third = children[2];
+        if (third) {
+          const thirdPreview = third.classList.contains('preview-images')
+            ? third
+            : third.querySelector('.preview-images');
+          if (thirdPreview) return thirdPreview;
+        }
+        for (let i = 0; i < Math.min(children.length, 4); i++) {
+          const child = children[i];
+          if (child.id === 'magnets-content' || child.querySelector('#magnets-content')) break;
+          const hit = child.classList.contains('preview-images')
+            ? child
+            : child.querySelector('.preview-images');
+          if (hit && !hit.closest(excludedAncestor)) return hit;
+        }
+        return null;
+      }
+      for (const node of document.querySelectorAll('.preview-images')) {
+        if (!node.closest(excludedAncestor)) return node;
+      }
+      return null;
+    };
+    const previewContainer = pickPreviewContainer();
+
+    if (previewContainer) {
+      previewContainer
+        .querySelectorAll('a.tile-item, a[data-fancybox="gallery"]')
+        .forEach((a) => {
+          if (a.closest(excludedAncestor)) return;
+          if (a.classList.contains('preview-video') || a.classList.contains('preview-video-container')) return;
+          const href = (a.getAttribute('href') || '').trim();
+          if (href === '#preview-video' || /\\.(mp4|m3u8|webm)(?:[?#]|$)/i.test(href) || /\\/(?:v|actors)\\//i.test(href)) return;
+          const img = a.querySelector('img');
+          if (img?.classList.contains('video-cover')) return;
+          const dataHref = (a.getAttribute('data-src') || a.getAttribute('data-href') || '').trim();
+          const imgSrc =
+            img?.getAttribute('data-src') ||
+            img?.getAttribute('data-original') ||
+            img?.getAttribute('data-lazy-src') ||
+            img?.getAttribute('src');
+          const fullUrl =
+            (href && !href.startsWith('#') && !href.startsWith('javascript:') && isImageLike(href) ? href : null) ||
+            (dataHref && isImageLike(dataHref) ? dataHref : null) ||
+            (imgSrc && !/\\/covers\\//i.test(imgSrc) ? imgSrc : null);
+          if (fullUrl) addStill(fullUrl);
+        });
+
+      if (stillsUrls.length === 0) {
+        previewContainer.querySelectorAll('img').forEach((img) => {
+          if (img.closest(excludedAncestor)) return;
+          if (img.classList.contains('video-cover') || img.closest('.preview-video, .preview-video-container')) return;
+          const src =
+            img.getAttribute('data-src') ||
+            img.getAttribute('data-original') ||
+            img.getAttribute('data-lazy-src') ||
+            img.getAttribute('src');
+          if (src && !src.startsWith('data:') && !/\\/covers\\//i.test(src)) {
+            addStill(src);
+          }
+        });
+      }
+    }
 
     return {
       source: 'userscript-javdb',
@@ -779,7 +825,7 @@ ${matchLines.join('\n')}
       actorUrls,
       genres,
       coverUrl,
-      stillsUrls: stillsUrls.slice(0, MAX_STILLS),
+      stillsUrls,
     };
   }
 
@@ -892,7 +938,7 @@ ${matchLines.join('\n')}
       actorUrls,
       genres,
       coverUrl,
-      stillsUrls: stillsUrls.slice(0, MAX_STILLS),
+      stillsUrls,
     };
   }
 
@@ -919,7 +965,7 @@ ${matchLines.join('\n')}
       const coverDataUrl = meta.coverUrl ? await fetchImageAsDataUrl(meta.coverUrl) : null;
 
       const stillsDataUrls = [];
-      const stillTargets = (meta.stillsUrls || []).slice(0, MAX_STILLS);
+      const stillTargets = meta.stillsUrls || [];
       if (stillTargets.length > 0) {
         let doneCount = 0;
         const queue = stillTargets.map((url, idx) => ({ url, idx }));
